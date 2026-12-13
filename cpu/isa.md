@@ -70,8 +70,8 @@ LIT24) reaches the I/O and the block RAM directly. **[assumption]**
 | addresses (64 bits)                       | what |
 |-------------------------------------------|------|
 | 0x0000_0000_0000_0000 - 0x0000_0000_007F_FFFF | SDRAM, 8 MB, through the cache |
-| 0xFFFF_FFFF_F000_0000 - 0xFFFF_FFFF_F000_1FFF | block RAM, 8 KB: the boot loader |
-| 0xFFFF_FFFF_FFFF_0000 - 0xFFFF_FFFF_FFFF_FFFF | I/O, 64 KB (the same devices as flo32) |
+| 0xFFFF_FFFF_F000_0000 - 0xFFFF_FFFF_F000_3FFF | block RAM, 16 KB: the boot loader (a line wide, 8 blocks hold 16 KB as cheaply as 8) |
+| 0xFFFF_FFFF_FFFF_0000 - 0xFFFF_FFFF_FFFF_FFFF | I/O, 64 KB (64 bits wide, as the data port: every load and store size works there; flo32's devices adapted to it) |
 | anything else, and every non-canonical address | nothing: reads 0, writes ignored (as flo32) |
 
     LIT16 -0x10000      ; T = 0xFFFF_FFFF_FFFF_0000, the first I/O address (3 bytes)
@@ -163,6 +163,29 @@ long, padding is needed half as often.
   the tag: CAR reads T - 1, CDR T + 7; CONS steps L by 16.
 - LPUSH / LPOP move LSP by 8.
 
+### Trimmed to save LUTs (decided 2026-12-11)
+
+The 64-bit execute stage came out at twice flo32's size, so four parts were made
+smaller. Measured in `stage3` (yosys 0.33, `-nowidelut`): from 8,181 to 7,443 LUT, from
+1,338 to 986 ALU cells, from 1,975 to 1,655 flip-flops.
+
+- **The stack limits are 32 bits** (PSPL, PSPH, RSPL, RSPH, LSPL, LSPH and the
+  interrupts' set). They read as 0 above bit 31, and the checks compare bits 31..3 of
+  the pointers: the stacks live in the 8 MB of SDRAM. (Before: about 1,100 LUT and
+  550 ALU cells more.)
+- **MIN2 .. MAXU2, MIN3 .. MAXU3 and ABS are two steps** of the sequencer: a compare,
+  then a select in execute. Their flags are now those of the compare (C Z N V), not Z
+  and N of the result. The opcodes and their operands do not change.
+
+      MIN  dst, a, b:  CMP a, b;   dst = GT ? b : a      (MAX: LT, MINU: HI, MAXU: CC)
+      ABS  dst, src:   CMP src, 0; dst = MI ? 0 - src : src
+
+- **MUL and SMUL are two steps**: the on-chip multipliers' output registers hold the
+  four 32 x 32 products a tick, the second step adds them. This is for the clock, not
+  the size.
+- CLZ and PCNT stay in the ALU: at 64 bits they cost about 80 LUT.
+- The register file r0 .. r31 is in block RAM (decode; invisible to programs).
+
 ### Not changed
 
 Every other opcode, its operand bytes and its flags, the special registers and their
@@ -197,8 +220,8 @@ Changes against flo32 are in the operation text; **new** marks the two new opcod
 | 0x13   | 1      | SBC      | T = S - T - (1 - C), pop the parameter stack into S; flags C Z N V (6502) |
 | 0x14   | 1      | CSUB     | T = T - S if that needs no borrow, else T unchanged; flags C Z N V |
 | 0x15   | 1      | DIVS     | one step of a 128 / 64 division on {C, T, TMPL} by S: subtract if it fits, then shift; flag C |
-| 0x16   | 1      | MUL      | {S, T} = S * T, unsigned, 128 bits (S = high cell, T = low cell); flags Z N |
-| 0x17   | 1      | SMUL     | {S, T} = S * T, signed, 128 bits (S = high cell, T = low cell); flags Z N |
+| 0x16   | 1      | MUL      | {S, T} = S * T, unsigned, 128 bits (S = high cell, T = low cell); flags Z N **flo64: two steps** |
+| 0x17   | 1      | SMUL     | {S, T} = S * T, signed, 128 bits (S = high cell, T = low cell); flags Z N **flo64: two steps** |
 | 0x18   | 1      | AND      | T = S & T, pop the parameter stack into S; flags C Z N V (V = bit 62) |
 | 0x19   | 1      | OR       | T = S \| T, pop the parameter stack into S; flags C Z N V (V = bit 62) |
 | 0x1A   | 1      | XOR      | T = S ^ T, pop the parameter stack into S; flags C Z N V (V = bit 62) |
@@ -275,7 +298,7 @@ Changes against flo32 are in the operation text; **new** marks the two new opcod
 | 0x86   | 3      | ENTER2   | ENTER with a 16-bit unsigned n cells (bytes 1, 2) |
 | 0x87   | 3      | TTAG     | Z = ((T & mask) == value), mask byte 1, value byte 2 (the low 8 bits of T); only Z changes |
 | 0x88   | 3      | NEXT2    | if reg != 0 (byte 1): reg = reg - 1 and jump to the next instruction + an 8-bit signed offset (byte 2); else for R drop R; no flags |
-| 0x89   | 3      | ABS      | byte 1 = 00 dst: dst = \|src\| (byte 2); flags Z N V (V: 0x8000_0000_0000_0000), C unchanged |
+| 0x89   | 3      | ABS      | byte 1 = 00 dst: dst = \|src\| (byte 2), 0x8000_0000_0000_0000 stays; **flo64: two steps, flags C Z N V of src - 0** |
 | 0x89   | 3      | CLZ      | byte 1 = 01 dst: dst = the number of leading 0 bits of src (64 for 0); flags Z N |
 | 0x89   | 3      | PCNT     | byte 1 = 10 dst: dst = the number of 1 bits of src; flags Z N |
 | 0x8A   | 3      | ADDI2    | byte 1 = 00 reg: reg = reg + a signed 8-bit constant (byte 2); flags C Z N V |
@@ -297,10 +320,10 @@ Changes against flo32 are in the operation text; **new** marks the two new opcod
 | 0x9A   | 3      | ASR2     | dst = dst >> src[5:0], the sign kept; flags as ASRI |
 | 0x9B   | 3      | ROL2     | dst rotated left by src[5:0]; flags as ROLI |
 | 0x9C   | 3      | ROR2     | dst rotated right by src[5:0]; flags as RORI |
-| 0xA0   | 3      | MIN2     | dst = the smaller of dst, src (signed); flags Z N |
-| 0xA1   | 3      | MAX2     | dst = the larger of dst, src (signed); flags Z N |
-| 0xA2   | 3      | MINU2    | dst = the smaller of dst, src (unsigned); flags Z N |
-| 0xA3   | 3      | MAXU2    | dst = the larger of dst, src (unsigned); flags Z N |
+| 0xA0   | 3      | MIN2     | dst = the smaller of dst, src (signed); **flo64: two steps, flags C Z N V of dst - src** |
+| 0xA1   | 3      | MAX2     | dst = the larger of dst, src (signed); **flo64: two steps, flags of dst - src** |
+| 0xA2   | 3      | MINU2    | dst = the smaller of dst, src (unsigned); **flo64: two steps, flags of dst - src** |
+| 0xA3   | 3      | MAXU2    | dst = the larger of dst, src (unsigned); **flo64: two steps, flags of dst - src** |
 | 0xC0   | 4      | LIT24    | T = a 24-bit signed constant (bytes 1 .. 3) |
 | 0xC1   | 4      | CBRL     | if the condition (byte 1 bits 7..4) holds: jump to the next instruction + a 20-bit signed offset |
 | 0xC2   | 4      | JSRL     | call, as JSRS, with a 24-bit signed offset |
@@ -323,10 +346,10 @@ Changes against flo32 are in the operation text; **new** marks the two new opcod
 | 0xDA   | 4      | ASR3     | dst = src1 >> src2[5:0], the sign kept |
 | 0xDB   | 4      | ROL3     | dst = src1 rotated left by src2[5:0] |
 | 0xDC   | 4      | ROR3     | dst = src1 rotated right by src2[5:0] |
-| 0xE0   | 4      | MIN3     | dst = the smaller of src1, src2 (signed); flags Z N |
-| 0xE1   | 4      | MAX3     | dst = the larger of src1, src2 (signed); flags Z N |
-| 0xE2   | 4      | MINU3    | dst = the smaller of src1, src2 (unsigned); flags Z N |
-| 0xE3   | 4      | MAXU3    | dst = the larger of src1, src2 (unsigned); flags Z N |
+| 0xE0   | 4      | MIN3     | dst = the smaller of src1, src2 (signed); **flo64: two steps, flags C Z N V of src1 - src2** |
+| 0xE1   | 4      | MAX3     | dst = the larger of src1, src2 (signed); **flo64: two steps, flags of src1 - src2** |
+| 0xE2   | 4      | MINU3    | dst = the smaller of src1, src2 (unsigned); **flo64: two steps, flags of src1 - src2** |
+| 0xE3   | 4      | MAXU3    | dst = the larger of src1, src2 (unsigned); **flo64: two steps, flags of src1 - src2** |
 
 Free for later: 1-byte 0x3C .. 0x3F; 2-byte 0x4E, 0x4F, 0x58 .. 0x7E; 3-byte 0x8D ..
 0x8F, 0x9D .. 0x9F, 0xA4 .. 0xBF; 4-byte 0xC9 .. 0xCF, 0xDD .. 0xDF, 0xE4 .. 0xFF.
