@@ -1,0 +1,16 @@
+// top.cst: the pins of the Tang Console (Tang Mega 138K module) for hello.
+// From the Tang Console examples (clock V22 at 50 MHz; the serial port V14 / U15 and
+// the button AB13 as used on the Console 60K, the same dock and module pins).
+// To be checked against Sipeed's schematic when the board is here.
+
+// the 50 MHz oscillator
+IO_LOC  "clk" V22;
+IO_PORT "clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+
+// a user button, low while pressed
+IO_LOC  "rst_n" AB13;
+IO_PORT "rst_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+
+// the serial port to the board's USB debugger (V14 is its RXD, not used here)
+IO_LOC  "uart_tx" U15;
+IO_PORT "uart_tx" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;

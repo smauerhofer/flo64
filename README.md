@@ -13,12 +13,24 @@ RAM loads it into the DDR3.
 
 ## Where it stands
 
-2026-12-21: a fresh start. Nothing is written yet but this README, the plan
-(`docs/plan.md`) and the license. The first attempt (for the Tang Nano 20K, which did not
-fit) is kept outside the repository, in `../flo64_old`, as a source of parts.
+2026-12-21: a fresh start. The first attempt (for the Tang Nano 20K, which did not
+fit) is kept outside the repository, in `../flo64_old`, as a source of parts. The Tang
+Console 138K is ordered, not here yet.
 
-**Open decision:** the toolchain, Gowin EDA or the open tools (Yosys, nextpnr-himbaechel,
-Apicula). See `docs/plan.md`, step 0.
+**Toolchain (being tried):** Gowin EDA 1.9.11.03 Education, from the MINGW64 shell
+through `gw_sh` (`docs/plan.md`, step 0). Icarus Verilog for the test benches,
+openFPGALoader to load the board.
+
+The first test is `hello`: "flo64" on the serial port once a second. Its test bench
+passes; built with `gw_sh`, it tells whether the toolchain works for this chip.
+
+| file | what |
+|------|------|
+| `hello/hello.v` | sends "flo64", CR, LF once every second, 115,200 baud |
+| `hello/top.v`, `hello/top.cst`, `hello/top.sdc` | the Console's clock (V22, 50 MHz), button (AB13), serial port (U15) |
+| `hello/build.tcl` | Gowin EDA without the GUI: `gw_sh build.tcl` -> `impl/pnr/hello.fs` |
+| `hello/hello_tb.v` | the test bench: receives the message twice and checks it |
+| `hello/Makefile.txt` | `make sim`, `make board`, `make load`, `make clean` |
 
 ## What is where (planned, as in flo32)
 
@@ -46,8 +58,11 @@ Each folder will have its test benches and a `Makefile.txt`: rename it to `Makef
 
 - A Sipeed Tang Console 138K, a USB-C cable, an HDMI monitor, a microSD card.
 - Later: a CH9350 module (keyboard and mouse), optionally a LAN8720 module and a DS3231.
-- The FPGA toolchain (to be decided), Icarus Verilog for the test benches, `make`,
-  Python 3, the .NET 10 SDK for the toolchain.
+- Gowin EDA (Education edition, free; `IDE/bin` on the PATH for `gw_sh`), the OSS CAD
+  Suite for Icarus Verilog and openFPGALoader, `make`, Python 3, the .NET 10 SDK for the
+  toolchain.
+- On Windows: Zadig, to give the board debugger's Interface 0 the WinUSB driver
+  (openFPGALoader); Interface 1 keeps the FTDI driver (the COM port).
 
 ## How it is written
 
