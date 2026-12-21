@@ -59,5 +59,6 @@ with `sdramtest` and `leds`.
 | 2026-12-21 | Fresh start in `flo64`; the Tang Nano 20K attempt is kept in `../flo64_old`. |
 | 2026-12-21 | Toolchain: trying Gowin EDA 1.9.11.03 Education, from MINGW64 with `gw_sh`; the first test is `hello` (step 1.3 before 1.1, since the serial port's pins are known). Chip version assumed C. |
 | 2026-12-21 | The board is ordered; until it comes, builds only (no loading). |
+| 2026-12-21 | git keeps each folder's `Makefile`, never `Makefile.txt` (ignored). |
 | 2026-12-21 | `hello` builds with `gw_sh` for GW5AST-138C (`set_device -name GW5AST-138C GW5AST-LV138PG484AC1/I0`): the toolchain works. |
 | | Display modes and colour depths: open. |

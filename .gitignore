@@ -15,5 +15,5 @@ bin/
 obj/
 .vs/
 
-# a renamed Makefile.txt
-Makefile
+# the repository keeps the Makefile; Makefile.txt is only how a new one arrives
+Makefile.txt

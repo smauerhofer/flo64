@@ -35,7 +35,7 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `hello/top.v`, `hello/top.cst`, `hello/top.sdc` | the Console's clock (V22, 50 MHz), button (AB13), serial port (U15) |
 | `hello/build.tcl` | Gowin EDA without the GUI: `gw_sh build.tcl` -> `impl/pnr/hello.fs` |
 | `hello/hello_tb.v` | the test bench: receives the message twice and checks it |
-| `hello/Makefile.txt` | `make sim`, `make board`, `make load`, `make clean` |
+| `hello/Makefile` | `make sim`, `make board`, `make load`, `make clean` |
 
 ## What is where (planned, as in flo32)
 
@@ -56,8 +56,9 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `toolchain` | assembler, librarian, linker, image maker for flo64 (C#, .NET 10) |
 | `docs` | the plan, and notes on putting images onto the board |
 
-Each folder will have its test benches and a `Makefile.txt`: rename it to `Makefile`
-(`mv Makefile.txt Makefile`) before running make.
+Each folder will have its test benches and a `Makefile`. The repository keeps the
+`Makefile`; a new or changed one arrives as `Makefile.txt` and is renamed
+(`mv Makefile.txt Makefile`). `.gitignore` keeps `Makefile.txt` out of git.
 
 ## What you need
 
