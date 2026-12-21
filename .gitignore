@@ -1,0 +1,19 @@
+# build output
+build/
+impl/
+*.vvp
+*.vcd
+*.fst
+
+# Gowin EDA project state
+*.gprj.user
+*.process_config
+
+# Python, .NET
+__pycache__/
+bin/
+obj/
+.vs/
+
+# a renamed Makefile.txt
+Makefile
