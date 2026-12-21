@@ -23,6 +23,11 @@ with `sdramtest` and `leds`.
   one line.
 - Addresses: 1 GB needs 30 bits; physical addresses stay 32 bits, the PC 32 bits,
   sign-extended to 64.
+- A second memory, 32 bits wide: two TANG_SDRAM modules, one on each 40-pin header
+  (16-bit data bus each, 2 x 32 MB a module, up to 143 MHz), driven in step as one
+  32-bit SDRAM of 128 MB, about 570 MB/s peak. flo32's 32-bit SDRAM controller is the
+  starting point. Each header gets its own clock, address and control lines; both
+  modules' timing is checked on the board (`sdramtest`), starting slower than 143 MHz.
 
 ## Steps
 
@@ -46,8 +51,24 @@ with `sdramtest` and `leds`.
    clock and a glitch-free switch, the block grid from the mode, line buffers for the
    widest mode, 8-bit palette plus 16- and 32-bit colour, HDMI sound's N/CTS for each
    pixel clock.
-5. **The devices**: keyboard (CH9350), Ethernet (LAN8720), the RTC on the PMODs or the
-   40-pin headers; the SD card slot; the serial port through the BL616.
+5. **The devices**: keyboard (CH9350), Ethernet (LAN8720); the SD card slot; the serial
+   port through the BL616. The two 40-pin headers hold the SDRAM modules, so the
+   extra devices go on the two PMODs (16 signal pins, 3.3 V):
+   - **one I2C bus** (SCL, SDA) for the DS3231 RTC, its EEPROM, the PCA9685 and others
+     (about 8 to 10 modules; external pull-ups of about 4.7 kOhm if no module has them);
+   - **one SPI bus** (SCK, MOSI, MISO) with **8 chip selects** from a 74HC138 (or
+     74LVC138) decoder: 3 address pins and an enable pin. The enable keeps every
+     chip select high while the address changes, so no device sees a glitch;
+   - **7 interrupt inputs** (INT0 .. INT6), low-active, with the FPGA's pull-ups,
+     into the interrupt controller (flo32's `extint.v`).
+
+   | PMOD | pin 1 | pin 2 | pin 3 | pin 4 | pin 7 | pin 8 | pin 9 | pin 10 |
+   |------|-------|-------|-------|-------|-------|-------|-------|--------|
+   | 1 (SPI, as Digilent type 2A) | /CS_EN | MOSI | MISO | SCK | A0 | A1 | A2 | INT0 |
+   | 2 (I2C, as Digilent type 6)  | INT1 | INT2 | SCL | SDA | INT3 | INT4 | INT5 | INT6 |
+
+   Pins 5, 11 are ground, 6, 12 are 3.3 V. The FPGA pins behind them come from the
+   Console's schematic.
 6. **The software**: the toolchain for flo64, the boot loader (loads the kernel from the
    SD card), the FORTH kernel at 64-bit cells, app blocks guarded against loading twice.
 7. **Then the extras**: a bigger blitter, more sprites, a branch predictor.
@@ -59,6 +80,8 @@ with `sdramtest` and `leds`.
 | 2026-12-21 | Fresh start in `flo64`; the Tang Nano 20K attempt is kept in `../flo64_old`. |
 | 2026-12-21 | Toolchain: trying Gowin EDA 1.9.11.03 Education, from MINGW64 with `gw_sh`; the first test is `hello` (step 1.3 before 1.1, since the serial port's pins are known). Chip version assumed C. |
 | 2026-12-21 | The board is ordered; until it comes, builds only (no loading). |
+| 2026-12-21 | Two TANG_SDRAM modules for a 32-bit SDRAM (one comes with the Console, a second to buy). |
+| 2026-12-21 | PMODs: one I2C bus, one SPI bus with 8 chip selects through a 74HC138 (with enable), 7 interrupt inputs. |
 | 2026-12-21 | git keeps each folder's `Makefile`, never `Makefile.txt` (ignored). |
 | 2026-12-21 | `hello` builds with `gw_sh` for GW5AST-138C (`set_device -name GW5AST-138C GW5AST-LV138PG484AC1/I0`): the toolchain works. |
 | | Display modes and colour depths: open. |
