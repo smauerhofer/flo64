@@ -67,7 +67,7 @@ module hello #(
                 baud <= 0;
                 sh   <= {1'b1, msg(3'd0), 1'b0};
             end else
-                gap <= gap + 1;
+                gap <= gap + 32'd1;
         end else begin
             tx <= sh[0];
             if (baud == DIV - 1) begin
@@ -77,15 +77,15 @@ module hello #(
                     if (idx == LEN - 1)
                         busy <= 1'b0;
                     else begin
-                        idx <= idx + 1;
+                        idx <= idx + 3'd1;
                         sh  <= {1'b1, msg(idx + 3'd1), 1'b0};
                     end
                 end else begin
-                    bitn <= bitn + 1;
+                    bitn <= bitn + 4'd1;
                     sh   <= {1'b1, sh[9:1]};
                 end
             end else
-                baud <= baud + 1;
+                baud <= baud + 16'd1;
         end
     end
 endmodule

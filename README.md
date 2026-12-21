@@ -17,12 +17,17 @@ RAM loads it into the DDR3.
 fit) is kept outside the repository, in `../flo64_old`, as a source of parts. The Tang
 Console 138K is ordered, not here yet.
 
-**Toolchain (being tried):** Gowin EDA 1.9.11.03 Education, from the MINGW64 shell
-through `gw_sh` (`docs/plan.md`, step 0). Icarus Verilog for the test benches,
-openFPGALoader to load the board.
+**Toolchain:** Gowin EDA 1.9.11.03 Education, from the MINGW64 shell through `gw_sh`
+(`docs/plan.md`, step 0). Icarus Verilog for the test benches, openFPGALoader to load
+the board.
 
 The first test is `hello`: "flo64" on the serial port once a second. Its test bench
-passes; built with `gw_sh`, it tells whether the toolchain works for this chip.
+passes, and `gw_sh` builds it for the GW5AST-138C (2026-12-21): synthesis, place and
+route and `impl/pnr/hello.fs` without errors. Not yet on the board.
+
+The one warning left, PR1014 ("generic routing resource will be used to clock signal"),
+means the oscillator's pin V22 does not reach a global clock line directly. Harmless at
+these speeds; the computer will take its clocks from a PLL fed by V22.
 
 | file | what |
 |------|------|
