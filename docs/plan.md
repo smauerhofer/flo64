@@ -82,12 +82,17 @@ The details (modes, layers, formats, sprites, copper, registers): `../display/vi
   640 x 480 x2 gives 320 x 240.
 - **Colour depths:** 1, 2, 4, 8 bits through the palette; 16 bits (RGB565); 32 bits
   (ARGB8888). The palette's 256 entries are ARGB, so paletted pictures have alpha too.
-- **Three layers, back to front:**
-  1. the **text layer**, the background: cells of 8 x 8 or 8 x 16, a font of 256
-     characters chosen by the cell's code byte, the font by the cell's font byte;
-     the paper colour is the background. flo32's text window (OFFSET scrolling) stays.
-  2. the **graphics layer**, with alpha over the text.
-  3. the **sprites**, with alpha, on top.
+- **Layers:**
+  - the **text layer**: cells of 8 x 8 or 8 x 16, a font of 256 characters chosen by
+    the cell's code byte, the font by the cell's font byte; flo32's text window
+    (OFFSET scrolling) stays;
+  - the **graphics layer**, with alpha;
+  - **each cell chooses** with two flags in byte 1, after flo32's LAYER: bit 5 GFX
+    (the graphics in this cell, over the text), bit 4 FRONT (with GFX: the ink in
+    front of the graphics). Graphics alone: GFX with a blank character. Rows of plain
+    text fetch no graphics. BLINK and FLASH (bits 7, 6)
+    work as in flo32;
+  - the **sprites**, with alpha, in front of both.
   Text and graphics each have their own viewport and pixel-smooth scrolling in X and Y,
   wrapping round a virtual area larger than the screen.
 - **The screens in DDR3:** whole lines in 32-byte bursts into line buffers in block
@@ -177,7 +182,9 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-22 | Stack caches: 4 lines per stack, an SCF opcode per stack; DMA and blitter never touch the stacks. |
 | 2026-12-22 | Stack cache coherence: every load and store checks the windows (option A). LSP gets a stack cache too. |
 | 2026-12-22 | Stack pointer writes slide the window (line states free / clean / dirty / unloaded); five stack caches (PSP, RSP, LSP, iPSP, iRSP), no SCF on interrupts. |
-| 2026-12-22 | Video: 5 output modes with x1 / x2 / x3; 1 to 32-bit colour; layers text (back), graphics with alpha, sprites with alpha (front); copper; 128 sprites, patterns in DDR3; write-through with write-combining. Blitter: line-wide, in pixels, FILL / COPY / COPY-KEY / BLEND / ROPs / COLOUR-EXPAND / LINE / FRAME / STRETCH, clipping, command FIFO, synced start. |
+| 2026-12-22 | flo32's new cell layering taken over: LAYER (byte 1, bits 5..4) chooses text / graphics order per cell; BLINK and FLASH (bits 7, 6) as in flo32. |
+| 2026-12-22 | LAYER read as two independent flags: bit 5 GFX, bit 4 FRONT (0, 2, 3 as flo32's; LAYER 1 becomes GFX with a blank character). The cell stays 32 bits. |
+| 2026-12-22 | Video: 5 output modes with x1 / x2 / x3; 1 to 32-bit colour; layers text and graphics with alpha, sprites with alpha in front; copper; 128 sprites, patterns in DDR3; write-through with write-combining. Blitter: line-wide, in pixels, FILL / COPY / COPY-KEY / BLEND / ROPs / COLOUR-EXPAND / LINE / FRAME / STRETCH, clipping, command FIFO, synced start. |
 | 2026-12-21 | Two TANG_SDRAM modules for a 32-bit SDRAM (one comes with the Console, a second to buy). |
 | 2026-12-21 | PMODs: one I2C bus, one SPI bus with 8 chip selects through a 74HC138 (with enable), 7 interrupt inputs. |
 | 2026-12-21 | git keeps each folder's `Makefile`, never `Makefile.txt` (ignored). |

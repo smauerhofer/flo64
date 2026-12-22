@@ -16,8 +16,9 @@ The design of the video unit (2026-12-22). Nothing is built yet; this is what
 - The **fetch** reads the screens from the DDR3 in 32-byte bursts into line buffers in
   block RAM, one line ahead. The video unit has the highest priority at the DDR3
   controller.
-- Three **layers**, back to front: the **text** (the background), the **graphics**
-  with alpha, the **sprites** with alpha.
+- Two **layers**, text and graphics, whose order each text cell chooses for itself
+  (its flags GFX and FRONT, after flo32's LAYER), and the **sprites** with alpha in
+  front of both.
 - The **copper** writes registers at given lines, in the horizontal blank.
 
 ## Output modes
@@ -61,14 +62,38 @@ drawn. Outside its viewport a layer is transparent. Text and graphics each have 
 **virtual area** larger than the screen if wanted, and **pixel-smooth scrolling** in X
 and Y that wraps round it.
 
-Where the text layer shows nothing (outside its viewport, or switched off), the
-background colour **BACK** is shown.
-
 ### Composition
 
-    c = text pixel (or BACK)
-    c = graphics pixel over c, with its alpha
-    c = sprite 127 over c, ... , sprite 0 over c (sprite 0 in front)
+Each text cell says, with two flags in byte 1, what its pixels show:
+
+| bit | name | what |
+|---|---|---|
+| 5 | GFX | the graphics are drawn in this cell, with their alpha |
+| 4 | FRONT | with GFX: the ink is in front of the graphics; without GFX: no effect |
+
+| GFX, FRONT | the cell shows, front to back | flo32's LAYER |
+|---|---|---|
+| 0, 0 | the text alone: ink, paper | 0 |
+| 0, 1 | the text alone (FRONT does nothing without GFX) | (1 was "graphics alone") |
+| 1, 0 | the graphics over the text: the pixel with its alpha, over ink and paper | 2 |
+| 1, 1 | the ink over the graphics: ink, else the pixel with its alpha over the paper | 3 |
+
+- The flags are independent: `OR GFX` puts the graphics into cells and `AND NOT GFX`
+  takes them out, the text always stays; FRONT can be set beforehand and counts only
+  where GFX is set.
+- A character written the usual way (both flags 0) is plain text.
+- **The graphics alone** (flo32's LAYER 1): GFX with a blank character, a space: the
+  graphics over the paper.
+- With a palette whose entry 0 is transparent (alpha 0), an 8-bit picture behaves as
+  flo32's, where a pixel 0 lets the text through.
+- The flags belong to the character: they move with the text (smooth scrolling, the
+  text window, another TXT_BASE); the pixels do not.
+- Where there is no text (outside the text layer's viewport, or text off), the
+  graphics are drawn over the background colour BACK. Where there are no graphics
+  (outside their viewport, or graphics off), the pixel is transparent.
+- The sprites are in front of everything, sprite 127 at the back, sprite 0 in front:
+
+      c = sprite 127 over c, ... , sprite 0 over c
 
 **Alpha:** 8 bits, 255 opaque, 0 transparent. "src over dst" is
 `(a · src + (256 − a') · dst) / 256` per colour, with a' = a + (a >> 7), so that 255 is
@@ -82,12 +107,12 @@ reset) multiplies each pixel's own alpha.
 | byte | what |
 |---|---|
 | 0 | the character's code (0 .. 255) |
-| 1 | bits 3..0 the font (0 .. 15); bit 6 FLASH: ink and paper swap while blinking cells are shown (a cursor); bit 7 BLINK: the cell blinks; bits 5..4 not used |
+| 1 | bits 3..0 the font (0 .. 15); bit 4 FRONT, bit 5 GFX (see Composition); bit 6 FLASH (bit 14 of the word); bit 7 BLINK (bit 15 of the word) |
 | 2 | the paper colour (a palette number) |
 | 3 | the ink colour (a palette number) |
 
 The paper and the ink come from the palette; their alpha does not count (the text is
-the background).
+opaque).
 
 - **Cells of 8 x 8 or 8 x 16** (TXT_CTRL bit 1). At 1280 x 720 x1 with 8 x 16:
   160 x 45 cells; at 640 x 360 with 8 x 8: 80 x 45.
@@ -98,8 +123,18 @@ the background).
   goes round by TXT_OFFSET rows; scrolling the band up one row is OFFSET + 1 and one
   new row written. TXT_ROWS = 0: no band. The band counts in the rows of the screen,
   after the smooth scrolling.
-- **Blinking:** BLINK_RATE frames shown, then as many hidden (30 after reset; 0 no
-  blinking).
+- **BLINK and FLASH**, as in flo32: blinking characters are shown for RATE frames, then
+  hidden for RATE frames (30 after reset: once a second at 60 frames; 0: always shown).
+  HIDDEN (TXT_BLINK bit 8) changes in the vertical blank only.
+  - A **BLINK** character that is hidden is drawn all in its paper colour, and its ink
+    counts for no collision. With GFX and FRONT a hidden character lets the graphics
+    through.
+  - A **FLASH** character (a cursor) is drawn with ink and paper swapped while HIDDEN
+    is 0, and as it is while HIDDEN is 1; with RATE 0 it stays swapped. It changes its
+    colours, not its shape: its collisions are its ink's, whichever way it is drawn.
+- **The fetch:** a line's graphics are fetched only if a cell of it that is shown has a
+  GFX set (known once its text row is in), as in flo32: rows of plain text
+  cost no graphics from the DDR3.
 
 **The fonts:** 16 fonts of 256 characters in block RAM (the font RAM, 64 KB). Each
 character has 16 bytes, one a row, the top row first, bit 7 the pixel on the left;
