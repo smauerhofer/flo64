@@ -12,8 +12,9 @@ resolution**. The FORTH kernel is on the microSD card; a boot loader in the chip
 RAM loads it into the DDR3.
 
 **Memory:** the 1 GB of DDR3 on the module is the processor's primary memory, behind
-the cache (32-byte lines, one DDR3 burst a line). Two TANG_SDRAM modules on the 40-pin
-headers (32 bits together, 128 MB) are planned as a second memory.
+the cache (32-byte lines, one DDR3 burst a line). Optionally, two TANG_SDRAM modules on the
+40-pin headers (32 bits together, 128 MB) give a second memory; flo64 works without
+them.
 
 ## Where it stands
 

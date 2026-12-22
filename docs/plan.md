@@ -30,11 +30,16 @@ with `sdramtest` and `leds`.
   FORTH kernel) changes to 32 bytes.
 - Addresses: 1 GB needs 30 bits; physical addresses stay 32 bits, the PC 32 bits,
   sign-extended to 64.
-- A second memory, 32 bits wide: two TANG_SDRAM modules, one on each 40-pin header
-  (16-bit data bus each, 2 x 32 MB a module, up to 143 MHz), driven in step as one
-  32-bit SDRAM of 128 MB, about 570 MB/s peak. flo32's 32-bit SDRAM controller is the
-  starting point. Each header gets its own clock, address and control lines; both
-  modules' timing is checked on the board (`sdramtest`), starting slower than 143 MHz.
+- **Optional:** a second memory, 32 bits wide: two TANG_SDRAM modules, one on each
+  40-pin header (16-bit data bus each, 2 x 32 MB a module, up to 143 MHz), driven in
+  step as one 32-bit SDRAM of 128 MB, about 570 MB/s peak. flo32's 32-bit SDRAM
+  controller is the starting point. Each header gets its own clock, address and
+  control lines; both modules' timing is checked on the board (`sdramtest`), starting
+  slower than 143 MHz.
+  - flo64 works without it: nothing needs the SDRAM, the DDR3 holds everything. It is
+    a build option (`make board SDRAM=1`; off by default), and a register says whether
+    it is there, so software finds out.
+  - Without it, the two 40-pin headers stay free for other modules.
 
 ## Stack caches
 
@@ -51,7 +56,22 @@ with `sdramtest` and `leds`.
   below. A dirty bit per line; lines entirely below SP hold only popped values and are
   dropped without writing.
 - Spills and fills go through the D-cache.
-- **SCF** (stack cache flush): one opcode per stack, for software (debugging, safety).
+- **SCF** (stack cache flush), for software (debugging, safety): **a 2-byte opcode**,
+  the second byte says which stack caches are flushed, one bit each:
+
+  | bit of the 2nd byte | stack cache |
+  |---|---|
+  | 0 | PSP |
+  | 1 | RSP |
+  | 2 | LSP |
+  | 3 | iPSP |
+  | 4 | iRSP |
+  | 7..5 | 0 (reserved) |
+
+  `SCF 0x01` flushes the data stack's, `SCF 0x1F` all five. A flush writes the dirty
+  live lines through the D-cache; the lines stay in the stack cache, now clean, so the
+  next pushes and pops go on without a fill. The first byte is assigned with the
+  instruction set (`cpu/isa.md`).
 - DMA and the blitter never access the stacks.
 - **Five stack caches:** PSP, RSP, LSP and the interrupts' iPSP, iRSP (flo32's
   interrupt stacks). With I = 1 the interrupt pair is in use; the program's pair stays
@@ -183,6 +203,8 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-22 | Stack cache coherence: every load and store checks the windows (option A). LSP gets a stack cache too. |
 | 2026-12-22 | Stack pointer writes slide the window (line states free / clean / dirty / unloaded); five stack caches (PSP, RSP, LSP, iPSP, iRSP), no SCF on interrupts. |
 | 2026-12-22 | flo32's new cell layering taken over: LAYER (byte 1, bits 5..4) chooses text / graphics order per cell; BLINK and FLASH (bits 7, 6) as in flo32. |
+| 2026-12-22 | The SDRAM from the two 40-pin modules is optional (build option, off by default). |
+| 2026-12-22 | SCF: a 2-byte opcode, the second byte a mask of the five stack caches (bit 0 PSP, 1 RSP, 2 LSP, 3 iPSP, 4 iRSP). |
 | 2026-12-22 | LAYER read as two independent flags: bit 5 GFX, bit 4 FRONT (0, 2, 3 as flo32's; LAYER 1 becomes GFX with a blank character). The cell stays 32 bits. |
 | 2026-12-22 | Video: 5 output modes with x1 / x2 / x3; 1 to 32-bit colour; layers text and graphics with alpha, sprites with alpha in front; copper; 128 sprites, patterns in DDR3; write-through with write-combining. Blitter: line-wide, in pixels, FILL / COPY / COPY-KEY / BLEND / ROPs / COLOUR-EXPAND / LINE / FRAME / STRETCH, clipping, command FIFO, synced start. |
 | 2026-12-21 | Two TANG_SDRAM modules for a 32-bit SDRAM (one comes with the Console, a second to buy). |
