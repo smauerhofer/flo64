@@ -74,6 +74,8 @@ with `sdramtest` and `leds`.
 
 ### Video unit
 
+The details (modes, layers, formats, sprites, copper, registers): `../display/video.md`.
+
 - **Output modes:** 640 x 480, 800 x 600, 1024 x 768, 1280 x 720 at 60 Hz,
   1920 x 1080 at 30 Hz (the board's HDMI: up to 720p60 / 1080p30). Each mode shows its
   picture **x1, x2 or x3**: 1280 x 720 x2 and 1920 x 1080 x3 both give 640 x 360;
