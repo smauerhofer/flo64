@@ -82,6 +82,26 @@ with `sdramtest` and `leds`.
   - So no SCF is needed for stack pointer writes; the SCF opcodes are for debugging and
     safety.
 
+## Exceptions, interrupts and the vector table
+
+As in flo32, INTR n and EXC n (n one byte) and every exception and device interrupt
+are calls through **a vector table of 256 entries** at VEC. flo64 has **64
+exceptions** and **64 interrupts** (flo32: 16 and 16), so the ranges change:
+
+| n | what | flo32 |
+|---|---|---|
+| 0 | reset: the processor starts here; INTR 0 jumps here too | 0 |
+| 1 .. 63 | **exceptions** (EXC n); flo32's numbers kept: 1 an undefined opcode, 4 CONS with the heap full, 8 .. 13 the stack limits of PSP, RSP, LSP (also for iPSP, iRSP, which share the numbers of PSP, RSP); the rest free for new ones (to be assigned with `cpu/isa.md`, e.g. division by zero, a misaligned access, an access outside the memory) | 1 .. 15 |
+| 64 .. 127 | **device interrupts**: 64 + the interrupt controller's number (0 .. 63, step 5) | 16 .. 31 |
+| 128 .. 255 | **system calls** (INTR n from a program) | 48 .. 255 |
+
+- **8 bytes an entry** (flo32: 4), room for a long jump to anywhere in the 32-bit
+  address space; the table is 2 KB.
+- **VEC is 2 KB aligned** (bits 10..0 always 0), so an entry's address is VEC with 8n
+  put into bits 10..0, no adder, as in flo32.
+- The interrupt controller hands the processor 64 + its number; its registers are 64
+  bits (IRQ_FLAGS, IRQ_ENABLE, ...; step 5).
+
 ## Video and blitter
 
 ### Video unit
@@ -199,7 +219,8 @@ The details (operations, the queue, registers): `../display/blitter.md`.
    - The second 40-pin header: free for another expansion.
 
    **The interrupt controller: 64 interrupts**, its registers 64 bits wide (a flag and
-   an enable bit an interrupt). Lower numbers come first.
+   an enable bit an interrupt). Lower numbers come first. Interrupt k calls vector
+   64 + k (see "Exceptions, interrupts and the vector table").
 
    | number | interrupt |
    |---|---|
@@ -244,6 +265,7 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-22 | Stack cache coherence: every load and store checks the windows (option A). LSP gets a stack cache too. |
 | 2026-12-22 | Stack pointer writes slide the window (line states free / clean / dirty / unloaded); five stack caches (PSP, RSP, LSP, iPSP, iRSP), no SCF on interrupts. |
 | 2026-12-22 | flo32's new cell layering taken over: LAYER (byte 1, bits 5..4) chooses text / graphics order per cell; BLINK and FLASH (bits 7, 6) as in flo32. |
+| 2026-12-22 | 64 exceptions: the vector table of 256 entries is 0 reset, 1 .. 63 exceptions, 64 .. 127 device interrupts, 128 .. 255 system calls; 8 bytes an entry, VEC 2 KB aligned. |
 | 2026-12-22 | No SDRAM: the DDR3 is the only memory; both 40-pin headers free for expansion. |
 | 2026-12-22 | The first 40-pin header is the expansion header: 8 serial ports (TX/RX), SPI bus 1 with 8 chip selects (74HC138), I2C bus 1, 11 interrupt inputs. |
 | 2026-12-22 | The interrupt controller has 64 interrupts; its flag and enable registers are 64 bits. |
