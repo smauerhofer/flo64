@@ -36,6 +36,40 @@ with `sdramtest` and `leds`.
   starting point. Each header gets its own clock, address and control lines; both
   modules' timing is checked on the board (`sdramtest`), starting slower than 143 MHz.
 
+## Stack caches
+
+- One stack cache per stack (data stack PSP, return stack RSP, Lisp stack LSP),
+  **4 lines of 32 bytes** each (16 cells of 64 bits), below T, S and R in registers.
+  The stacks grow down.
+- **Coherence (A):** every load and store checks whether its address is inside a stack
+  cache's window (128 contiguous bytes: one range check per stack cache, in parallel
+  with the D-cache lookup); if so, it reads or writes the stack cache. FP-relative
+  locals, PSP/RSP-based LDR/STR and pointers to locals in any register are correct
+  without software rules.
+- The window slides by one line: a push past the top line spills the bottom line (if
+  dirty) and reuses it as the new top; a pop below the bottom line fills the line
+  below. A dirty bit per line; lines entirely below SP hold only popped values and are
+  dropped without writing.
+- Spills and fills go through the D-cache.
+- **SCF** (stack cache flush): one opcode per stack, for software (debugging, safety).
+- DMA and the blitter never access the stacks.
+- **Five stack caches:** PSP, RSP, LSP and the interrupts' iPSP, iRSP (flo32's
+  interrupt stacks). With I = 1 the interrupt pair is in use; the program's pair stays
+  as it is. **No SCF on interrupts or RTI.** All five windows are range-checked, so a
+  handler reading the program's stack through memory (the i-names) is correct.
+- **Line states:** free (entirely below SP), clean, dirty, unloaded (in the window,
+  read from memory on its first access).
+- **A write to a stack pointer slides the window**, one line a clock:
+  - SP goes down: the highest lines leave the window; dirty ones are written back. New
+    lines below the old SP are *free* after a push or ENTER (fresh space, no fill),
+    *unloaded* after any other write.
+  - SP goes up (pop, LEAVE, RET, an add): lines below the new SP become free, dropped
+    without writing; new lines above are *unloaded*.
+  - A far jump (a task switch with MOVR / MOV2) is the same over all 4 lines: dirty
+    live lines written back, the new window unloaded.
+  - So no SCF is needed for stack pointer writes; the SCF opcodes are for debugging and
+    safety.
+
 ## Steps
 
 0. **The toolchain.** Gowin EDA, or Yosys + nextpnr-himbaechel + Apicula. Try a blinky
@@ -89,6 +123,9 @@ with `sdramtest` and `leds`.
 | 2026-12-21 | The board is ordered; until it comes, builds only (no loading). |
 | 2026-12-22 | The DDR3 on the module is the processor's primary memory. |
 | 2026-12-22 | Cache lines of 32 bytes (one DDR3 burst), not flo32's 16. |
+| 2026-12-22 | Stack caches: 4 lines per stack, an SCF opcode per stack; DMA and blitter never touch the stacks. |
+| 2026-12-22 | Stack cache coherence: every load and store checks the windows (option A). LSP gets a stack cache too. |
+| 2026-12-22 | Stack pointer writes slide the window (line states free / clean / dirty / unloaded); five stack caches (PSP, RSP, LSP, iPSP, iRSP), no SCF on interrupts. |
 | 2026-12-21 | Two TANG_SDRAM modules for a 32-bit SDRAM (one comes with the Console, a second to buy). |
 | 2026-12-21 | PMODs: one I2C bus, one SPI bus with 8 chip selects through a 74HC138 (with enable), 7 interrupt inputs. |
 | 2026-12-21 | git keeps each folder's `Makefile`, never `Makefile.txt` (ignored). |
