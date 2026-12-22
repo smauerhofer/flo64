@@ -70,6 +70,53 @@ with `sdramtest` and `leds`.
   - So no SCF is needed for stack pointer writes; the SCF opcodes are for debugging and
     safety.
 
+## Video and blitter
+
+### Video unit
+
+- **Output modes:** 640 x 480, 800 x 600, 1024 x 768, 1280 x 720 at 60 Hz,
+  1920 x 1080 at 30 Hz (the board's HDMI: up to 720p60 / 1080p30). Each mode shows its
+  picture **x1, x2 or x3**: 1280 x 720 x2 and 1920 x 1080 x3 both give 640 x 360;
+  640 x 480 x2 gives 320 x 240.
+- **Colour depths:** 1, 2, 4, 8 bits through the palette; 16 bits (RGB565); 32 bits
+  (ARGB8888). The palette's 256 entries are ARGB, so paletted pictures have alpha too.
+- **Three layers, back to front:**
+  1. the **text layer**, the background: cells of 8 x 8 or 8 x 16, a font of 256
+     characters chosen by the cell's code byte, the font by the cell's font byte;
+     the paper colour is the background. flo32's text window (OFFSET scrolling) stays.
+  2. the **graphics layer**, with alpha over the text.
+  3. the **sprites**, with alpha, on top.
+  Text and graphics each have their own viewport and pixel-smooth scrolling in X and Y,
+  wrapping round a virtual area larger than the screen.
+- **The screens in DDR3:** whole lines in 32-byte bursts into line buffers in block
+  RAM; the video unit has the highest priority at the DDR3 controller (1280 x 720 at
+  32 bits and 60 Hz: about 220 MB/s).
+- **No tearing:** the base registers take a new value at the start of the vertical
+  blank (double buffering); an interrupt or a status bit says when.
+- **A copper:** a list in block RAM of "at line n, write v into register r", run in
+  the horizontal blank (palette changes, split screens, bases per band).
+- **Sprites:** 128, up to 32 a line; 16 x 16, 32 x 32 or 64 x 64; 8-bit through the
+  palette or 32-bit ARGB; x2 and x4, flips; collisions as in flo32. The patterns in
+  DDR3 (moved into block RAM later if enough is left).
+- **Coherence:** a write-through region for screens and patterns, its size in a
+  register (several MB), with flo32's write-combining: writes are gathered and go out
+  after a short delay or when a line is complete.
+- **One timing generator for HDMI and the RGB LCD connector.**
+
+### Blitter
+
+- Works on whole DDR3 lines (32 bytes a command): fills of several hundred MB/s.
+- In pixels (8, 16, 32 bits), not bytes; sizes up to 4095 x 4095; the colour key in
+  the pixel format.
+- **Operations:** FILL, COPY (both directions, any overlap), COPY-KEY, BLEND (alpha,
+  in DSP slices), raster ops (AND, OR, XOR, NOT), COLOUR-EXPAND (1 bit to ink and
+  paper, or ink only: text in any font into the graphics layer), LINE, FRAME, STRETCH.
+- A clipping rectangle in hardware.
+- A command queue (a FIFO of commands); an interrupt when the queue is empty.
+  *Open:* also a chained list of commands in memory.
+- Start in the vertical blank or at a given line.
+- Works in the write-through region, as in flo32.
+
 ## Steps
 
 0. **The toolchain.** Gowin EDA, or Yosys + nextpnr-himbaechel + Apicula. Try a blinky
@@ -126,6 +173,7 @@ with `sdramtest` and `leds`.
 | 2026-12-22 | Stack caches: 4 lines per stack, an SCF opcode per stack; DMA and blitter never touch the stacks. |
 | 2026-12-22 | Stack cache coherence: every load and store checks the windows (option A). LSP gets a stack cache too. |
 | 2026-12-22 | Stack pointer writes slide the window (line states free / clean / dirty / unloaded); five stack caches (PSP, RSP, LSP, iPSP, iRSP), no SCF on interrupts. |
+| 2026-12-22 | Video: 5 output modes with x1 / x2 / x3; 1 to 32-bit colour; layers text (back), graphics with alpha, sprites with alpha (front); copper; 128 sprites, patterns in DDR3; write-through with write-combining. Blitter: line-wide, in pixels, FILL / COPY / COPY-KEY / BLEND / ROPs / COLOUR-EXPAND / LINE / FRAME / STRETCH, clipping, command FIFO, synced start. |
 | 2026-12-21 | Two TANG_SDRAM modules for a 32-bit SDRAM (one comes with the Console, a second to buy). |
 | 2026-12-21 | PMODs: one I2C bus, one SPI bus with 8 chip selects through a 74HC138 (with enable), 7 interrupt inputs. |
 | 2026-12-21 | git keeps each folder's `Makefile`, never `Makefile.txt` (ignored). |
