@@ -20,8 +20,7 @@ with `sdramtest` and `leds`.
 
 - **The primary memory is the DDR3 on the Tang Mega 138K module** (1 GB, 32 bits,
   800 Mbit/s a pin): the processor's code and data, the FORTH kernel loaded from the
-  SD card, the stacks. The SDRAM below is a second memory, not the processor's main
-  one.
+  SD card, the stacks. It is the only memory besides the block RAM: no SDRAM.
 - The processor's registers, ALU and its port to the cache are 64 bits wide.
 - The cache's lines are **32 bytes** (flo32: 16): one DDR3 burst of 8 on the 32-bit bus
   fills or writes one line, one command of Gowin's controller (256 bits) a line. A
@@ -30,16 +29,9 @@ with `sdramtest` and `leds`.
   FORTH kernel) changes to 32 bytes.
 - Addresses: 1 GB needs 30 bits; physical addresses stay 32 bits, the PC 32 bits,
   sign-extended to 64.
-- **Optional:** a second memory, 32 bits wide: two TANG_SDRAM modules, one on each
-  40-pin header (16-bit data bus each, 2 x 32 MB a module, up to 143 MHz), driven in
-  step as one 32-bit SDRAM of 128 MB, about 570 MB/s peak. flo32's 32-bit SDRAM
-  controller is the starting point. Each header gets its own clock, address and
-  control lines; both modules' timing is checked on the board (`sdramtest`), starting
-  slower than 143 MHz.
-  - flo64 works without it: nothing needs the SDRAM, the DDR3 holds everything. It is
-    a build option (`make board SDRAM=1`; off by default), and a register says whether
-    it is there, so software finds out.
-  - Without it, the two 40-pin headers stay free for other modules.
+- **No second memory.** The optional 32-bit SDRAM from two TANG_SDRAM modules was
+  dropped (2026-12-22): the DDR3 is big enough, and the stack caches' sliding windows
+  take care of the stacks' speed. Both 40-pin headers are free for expansion.
 
 ## Stack caches
 
@@ -169,23 +161,72 @@ The details (operations, the queue, registers): `../display/blitter.md`.
    widest mode, 8-bit palette plus 16- and 32-bit colour, HDMI sound's N/CTS for each
    pixel clock.
 5. **The devices**: keyboard (CH9350), Ethernet (LAN8720); the SD card slot; the serial
-   port through the BL616. The two 40-pin headers hold the SDRAM modules, so the
-   extra devices go on the two PMODs (16 signal pins, 3.3 V):
-   - **one I2C bus** (SCL, SDA) for the DS3231 RTC, its EEPROM, the PCA9685 and others
+   port through the BL616 (UART0). Extra devices go on the two PMODs and on the first
+   40-pin header (the expansion header). All 3.3 V; the FPGA pins behind them come
+   from the Console's schematic.
+
+   **The PMODs** (16 signal pins):
+   - **I2C bus 0** (SCL, SDA) for the DS3231 RTC, its EEPROM, the PCA9685 and others
      (about 8 to 10 modules; external pull-ups of about 4.7 kOhm if no module has them);
-   - **one SPI bus** (SCK, MOSI, MISO) with **8 chip selects** from a 74HC138 (or
+   - **SPI bus 0** (SCK, MOSI, MISO) with **8 chip selects** from a 74HC138 (or
      74LVC138) decoder: 3 address pins and an enable pin. The enable keeps every
      chip select high while the address changes, so no device sees a glitch;
-   - **7 interrupt inputs** (INT0 .. INT6), low-active, with the FPGA's pull-ups,
-     into the interrupt controller (flo32's `extint.v`).
+   - **7 interrupt inputs** XINT0 .. XINT6.
 
    | PMOD | pin 1 | pin 2 | pin 3 | pin 4 | pin 7 | pin 8 | pin 9 | pin 10 |
    |------|-------|-------|-------|-------|-------|-------|-------|--------|
-   | 1 (SPI, as Digilent type 2A) | /CS_EN | MOSI | MISO | SCK | A0 | A1 | A2 | INT0 |
-   | 2 (I2C, as Digilent type 6)  | INT1 | INT2 | SCL | SDA | INT3 | INT4 | INT5 | INT6 |
+   | 1 (SPI, as Digilent type 2A) | /CS_EN | MOSI | MISO | SCK | A0 | A1 | A2 | XINT0 |
+   | 2 (I2C, as Digilent type 6)  | XINT1 | XINT2 | SCL | SDA | XINT3 | XINT4 | XINT5 | XINT6 |
 
-   Pins 5, 11 are ground, 6, 12 are 3.3 V. The FPGA pins behind them come from the
-   Console's schematic.
+   Pins 5, 11 are ground, 6, 12 are 3.3 V.
+
+   **The expansion header** (the first 40-pin header; 36 signal pins, the other 4
+   power and ground, as the DE10-Nano's GPIO header; to be checked on the schematic):
+
+   | what | pins | signals |
+   |---|---|---|
+   | **8 serial ports**, UART1 .. UART8, TX and RX | 16 | TX1 .. TX8, RX1 .. RX8 |
+   | **SPI bus 1**, 8 chip selects through a second 74HC138 | 7 | SCK1, MOSI1, MISO1, /CS_EN1, A0_1, A1_1, A2_1 |
+   | **I2C bus 1** | 2 | SCL1, SDA1 |
+   | **11 interrupt inputs** | 11 | XINT7 .. XINT17 |
+   | | **36** | |
+
+   - The serial ports: flo32's UART with its FIFOs, eight times; each port its own
+     speed (up to a few Mbaud), TX and RX only. RS-232 needs a level shifter (a
+     MAX3232 for two ports), RS-485 a transceiver a port.
+   - The interrupt inputs (XINT0 .. XINT17): low-active, the FPGA's pull-ups, so
+     open-drain outputs can share one; each set to level or falling edge.
+   - The second 40-pin header: free for another expansion.
+
+   **The interrupt controller: 64 interrupts**, its registers 64 bits wide (a flag and
+   an enable bit an interrupt). Lower numbers come first.
+
+   | number | interrupt |
+   |---|---|
+   | 0 .. 3 | timers 0 .. 3 |
+   | 4 | video (line, frame, collision, copper) |
+   | 5 | blitter |
+   | 6 | audio |
+   | 7 | keyboard and mouse (CH9350) |
+   | 8 | Ethernet |
+   | 9 | SD card |
+   | 10, 11 | SPI bus 0, SPI bus 1 |
+   | 12, 13 | I2C bus 0, I2C bus 1 |
+   | 14 | memory error (DDR3, stack limits) |
+   | 15 | reserved |
+   | 16 .. 24 | UART0 .. UART8, one each |
+   | 25 .. 31 | reserved |
+   | 32 .. 49 | XINT0 .. XINT17 (32 .. 38 the PMODs, 39 .. 49 the expansion header) |
+   | 50 .. 61 | reserved |
+   | 62, 63 | software interrupts |
+
+   | register | 64 bits |
+   |---|---|
+   | IRQ_FLAGS | an interrupt waits (read); writing 1 clears an edge-triggered one |
+   | IRQ_ENABLE | an interrupt may interrupt |
+   | IRQ_EDGE | XINTs: 1 falling edge, 0 level (low) |
+   | IRQ_SET | writing 1 raises a software interrupt (62, 63) |
+   | IRQ_NUMBER | read: the number of the first waiting, enabled interrupt (64: none) |
 6. **The software**: the toolchain for flo64, the boot loader (loads the kernel from the
    SD card), the FORTH kernel at 64-bit cells, app blocks guarded against loading twice.
 7. **Then the extras**: a bigger blitter, more sprites, a branch predictor.
@@ -203,11 +244,14 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-22 | Stack cache coherence: every load and store checks the windows (option A). LSP gets a stack cache too. |
 | 2026-12-22 | Stack pointer writes slide the window (line states free / clean / dirty / unloaded); five stack caches (PSP, RSP, LSP, iPSP, iRSP), no SCF on interrupts. |
 | 2026-12-22 | flo32's new cell layering taken over: LAYER (byte 1, bits 5..4) chooses text / graphics order per cell; BLINK and FLASH (bits 7, 6) as in flo32. |
-| 2026-12-22 | The SDRAM from the two 40-pin modules is optional (build option, off by default). |
+| 2026-12-22 | No SDRAM: the DDR3 is the only memory; both 40-pin headers free for expansion. |
+| 2026-12-22 | The first 40-pin header is the expansion header: 8 serial ports (TX/RX), SPI bus 1 with 8 chip selects (74HC138), I2C bus 1, 11 interrupt inputs. |
+| 2026-12-22 | The interrupt controller has 64 interrupts; its flag and enable registers are 64 bits. |
+| 2026-12-22 | The SDRAM from the two 40-pin modules is optional (build option, off by default). Later the same day: dropped. |
 | 2026-12-22 | SCF: a 2-byte opcode, the second byte a mask of the five stack caches (bit 0 PSP, 1 RSP, 2 LSP, 3 iPSP, 4 iRSP). |
 | 2026-12-22 | LAYER read as two independent flags: bit 5 GFX, bit 4 FRONT (0, 2, 3 as flo32's; LAYER 1 becomes GFX with a blank character). The cell stays 32 bits. |
 | 2026-12-22 | Video: 5 output modes with x1 / x2 / x3; 1 to 32-bit colour; layers text and graphics with alpha, sprites with alpha in front; copper; 128 sprites, patterns in DDR3; write-through with write-combining. Blitter: line-wide, in pixels, FILL / COPY / COPY-KEY / BLEND / ROPs / COLOUR-EXPAND / LINE / FRAME / STRETCH, clipping, command FIFO, synced start. |
-| 2026-12-21 | Two TANG_SDRAM modules for a 32-bit SDRAM (one comes with the Console, a second to buy). |
+| 2026-12-21 | Two TANG_SDRAM modules for a 32-bit SDRAM (one comes with the Console, a second to buy). Dropped 2026-12-22. |
 | 2026-12-21 | PMODs: one I2C bus, one SPI bus with 8 chip selects through a 74HC138 (with enable), 7 interrupt inputs. |
 | 2026-12-21 | git keeps each folder's `Makefile`, never `Makefile.txt` (ignored). |
 | 2026-12-21 | `hello` builds with `gw_sh` for GW5AST-138C (`set_device -name GW5AST-138C GW5AST-LV138PG484AC1/I0`): the toolchain works. |
