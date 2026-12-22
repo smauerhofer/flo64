@@ -23,8 +23,11 @@ with `sdramtest` and `leds`.
   SD card, the stacks. The SDRAM below is a second memory, not the processor's main
   one.
 - The processor's registers, ALU and its port to the cache are 64 bits wide.
-- The cache's lines are 32 bytes: one DDR3 burst of 8 on the 32-bit bus fills or writes
-  one line.
+- The cache's lines are **32 bytes** (flo32: 16): one DDR3 burst of 8 on the 32-bit bus
+  fills or writes one line, one command of Gowin's controller (256 bits) a line. A
+  second 16 bytes cost only about 5 ns after the 60 to 100 ns to the first word. What
+  in flo32 assumes 16-byte lines (the cache instructions, alignment, the blitter, the
+  FORTH kernel) changes to 32 bytes.
 - Addresses: 1 GB needs 30 bits; physical addresses stay 32 bits, the PC 32 bits,
   sign-extended to 64.
 - A second memory, 32 bits wide: two TANG_SDRAM modules, one on each 40-pin header
@@ -85,6 +88,7 @@ with `sdramtest` and `leds`.
 | 2026-12-21 | Toolchain: trying Gowin EDA 1.9.11.03 Education, from MINGW64 with `gw_sh`; the first test is `hello` (step 1.3 before 1.1, since the serial port's pins are known). Chip version assumed C. |
 | 2026-12-21 | The board is ordered; until it comes, builds only (no loading). |
 | 2026-12-22 | The DDR3 on the module is the processor's primary memory. |
+| 2026-12-22 | Cache lines of 32 bytes (one DDR3 burst), not flo32's 16. |
 | 2026-12-21 | Two TANG_SDRAM modules for a 32-bit SDRAM (one comes with the Console, a second to buy). |
 | 2026-12-21 | PMODs: one I2C bus, one SPI bus with 8 chip selects through a 74HC138 (with enable), 7 interrupt inputs. |
 | 2026-12-21 | git keeps each folder's `Makefile`, never `Makefile.txt` (ignored). |
