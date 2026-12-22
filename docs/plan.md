@@ -107,6 +107,8 @@ The details (modes, layers, formats, sprites, copper, registers): `../display/vi
 
 ### Blitter
 
+The details (operations, the queue, registers): `../display/blitter.md`.
+
 - Works on whole DDR3 lines (32 bytes a command): fills of several hundred MB/s.
 - In pixels (8, 16, 32 bits), not bytes; sizes up to 4095 x 4095; the colour key in
   the pixel format.

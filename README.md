@@ -41,6 +41,7 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `hello/hello_tb.v` | the test bench: receives the message twice and checks it |
 | `hello/Makefile` | `make sim`, `make board`, `make load`, `make clean` |
 | `display/video.md` | the video unit's design: modes, layers, sprites, copper, registers (not built yet) |
+| `display/blitter.md` | the blitter's design: operations, the command queue, registers (not built yet) |
 
 ## What is where (planned, as in flo32)
 
