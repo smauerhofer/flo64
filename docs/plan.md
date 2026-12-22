@@ -18,6 +18,10 @@ with `sdramtest` and `leds`.
 
 ## Registers 64 bits, memory 32 bits
 
+- **The primary memory is the DDR3 on the Tang Mega 138K module** (1 GB, 32 bits,
+  800 Mbit/s a pin): the processor's code and data, the FORTH kernel loaded from the
+  SD card, the stacks. The SDRAM below is a second memory, not the processor's main
+  one.
 - The processor's registers, ALU and its port to the cache are 64 bits wide.
 - The cache's lines are 32 bytes: one DDR3 burst of 8 on the 32-bit bus fills or writes
   one line.
@@ -80,6 +84,7 @@ with `sdramtest` and `leds`.
 | 2026-12-21 | Fresh start in `flo64`; the Tang Nano 20K attempt is kept in `../flo64_old`. |
 | 2026-12-21 | Toolchain: trying Gowin EDA 1.9.11.03 Education, from MINGW64 with `gw_sh`; the first test is `hello` (step 1.3 before 1.1, since the serial port's pins are known). Chip version assumed C. |
 | 2026-12-21 | The board is ordered; until it comes, builds only (no loading). |
+| 2026-12-22 | The DDR3 on the module is the processor's primary memory. |
 | 2026-12-21 | Two TANG_SDRAM modules for a 32-bit SDRAM (one comes with the Console, a second to buy). |
 | 2026-12-21 | PMODs: one I2C bus, one SPI bus with 8 chip selects through a 74HC138 (with enable), 7 interrupt inputs. |
 | 2026-12-21 | git keeps each folder's `Makefile`, never `Makefile.txt` (ignored). |

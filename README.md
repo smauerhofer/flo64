@@ -11,6 +11,10 @@ It takes advantage of the bigger board: 138,240 LUT4, 340 block RAMs, 298 DSP sl
 resolution**. The FORTH kernel is on the microSD card; a boot loader in the chip's block
 RAM loads it into the DDR3.
 
+**Memory:** the 1 GB of DDR3 on the module is the processor's primary memory, behind
+the cache (32-byte lines, one DDR3 burst a line). Two TANG_SDRAM modules on the 40-pin
+headers (32 bits together, 128 MB) are planned as a second memory.
+
 ## Where it stands
 
 2026-12-21: a fresh start. The first attempt (for the Tang Nano 20K, which did not
