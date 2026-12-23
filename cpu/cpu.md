@@ -116,6 +116,38 @@ instruction first). I/O is accessed only after the check.
   (64 - k > LEVEL), from registers. Execute takes the INTR only if E = 1 and the device
   still asks; else it jumps back and nothing has happened.
 
+## The floating-point stages
+
+Beside stages 4 and 5; what they calculate is in `fpu.md`.
+
+    execute --+-- 4 memory -- 5 writeback
+              +-- F1 align -- F2 multiply -- F3 add -- F4 normalize -- F5 round -- write
+              +-- divide and square root, one at a time, about 30 ticks
+
+How many stages there are in the end, the clock decides. They take a new operation every
+tick. The multiplier is the FPU's own, not MUL's, so both can work at once.
+
+**Other instructions run on:**
+
+- Each register of the register file has a **pending** bit. It is set when an operation goes
+  into the FPU, for its destination, and cleared when the result is there.
+- **An instruction that reads or writes a pending register waits** in execute; no other does.
+  So results may come in any order, and none overwrites a newer one. F5 forwards to execute.
+- **Writing the result:** T, S, R and L have a write port for it. r0 .. r31 (block RAM) are
+  written when writeback has a free tick; after a few ticks without one, the pipeline holds
+  for one tick.
+- **An interrupt** does not wait for the FPU, but for R if R is pending, as it pushes R. The
+  results come in while the handler runs; an instruction there that needs such a register
+  waits as any other.
+- **Reading or writing FST** waits until the FPU is empty.
+- **An operation goes into the FPU only when execute passes it on.** So when an older
+  instruction in stage 4 fails, it has not begun yet, and is thrown away like any other.
+- Compare, minimum, maximum, negate and absolute value are done in execute, in one tick.
+
+**The exceptions stay precise:** DZ and NV are seen from the operands, in execute, before
+anything has changed. OF, UF and NX show only at the end: if one of them is enabled in FST,
+the operation holds execute until it is done, and then goes on or becomes `EXC n`.
+
 ## Stage 4: memory
 
 ### The checks
@@ -263,7 +295,8 @@ is part of the memory system (`../docs/plan.md`, step 2).
 
 Each part gets a test bench, run once when it is new.
 
-1. `stage3`: ALU, shifter, flags, conditions; `multest` for the multiplier.
+1. `stage3`: ALU, shifter, flags, conditions; `multest` for the multiplier. The FPU (`fpu`)
+   is a part of its own, tested against the PC's floats; it joins after step 6.
 2. `stage2`: register file, decoder, sequencer.
 3. `stage1`: fetch with the line store.
 4. `stage4`: the checks, the stack caches, the store buffer; the boot RAM as the only

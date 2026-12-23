@@ -471,3 +471,4 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-23 | Float compare: less N, equal Z and C, greater C, unordered (NaN) C and V; the assembler's names FEQ, FNE, FLT (MI), FLE (LS), FGT, FGE, FUN (VS). |
 | 2026-12-23 | Floats: always rounded to nearest (even in a tie), only conversions to integers choose; denormals in hardware; the status register FST (0x25) with five flags that stay. |
 | 2026-12-23 | Floating-point exceptions 16 .. 20 (NX, UF, OF, DZ, NV), each with an enable in FST, off after reset; precise: the instruction has changed nothing. |
+| 2026-12-23 | While the FPU works, other instructions run on; one that needs a pending result waits. With OF, UF or NX enabled the processor holds, so the exceptions stay precise; DZ and NV are seen at the start. |

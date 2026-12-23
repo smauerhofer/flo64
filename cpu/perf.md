@@ -22,7 +22,7 @@ to TICKS:
 | `0x10` | STEPS | execute passed on an instruction, or a step of a longer one |
 | `0x18` | EMPTY | execute had no instruction: after a jump, a fault, or while fetch waits for a line |
 | `0x20` | LUWAIT | execute waited for a value that a load just before it brings |
-| `0x28` | XWAIT | execute itself needed more ticks: MUL, SMUL |
+| `0x28` | XWAIT | execute itself needed more ticks: MUL, SMUL; or it waited for a result of the FPU |
 | `0x30` | MEMWAIT | stage 4 held the processor |
 | `0x38` | SLEEP | WAIT waited for an interrupt |
 

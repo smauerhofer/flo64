@@ -72,17 +72,61 @@ of these:
 FST is there once, not a second time for interrupts: a device's handler that calculates
 with floats saves it and sets it to 0. A task switch saves it if tasks use it differently.
 
+## Stages
+
+About five of its own (`cpu.md`, "The floating-point stages"), a new operation every tick;
+divide and square root take about 30 ticks. **Other instructions run on** meanwhile; only one
+that needs the result, or writes the same register, waits. With OF, UF or NX enabled the
+processor holds for each operation instead, so that the exceptions stay precise.
+
 ## Proposed
 
 - **Operations:** add, subtract, multiply, multiply-add (a * b + c), divide, square root,
   compare, conversion to and from integers. Floats of 32 bits are only converted, for
   loading and storing. Negate and absolute value change the sign bit only.
-- **Stages:** about five (align, multiply, add, normalize, round), a new operation every
-  tick; divide and square root about 30 ticks.
 - a * b + c reads three registers: r0 .. r31 need a third read port, another copy in 2 block
   RAMs of 32 bits.
 
+### The opcodes
+
+14 of the free ones, laid out as the integer instructions:
+
+| opcode | bytes | instruction | |
+|---|---|---|---|
+| 0x5A | 2 | byte 1 says which (below) | on the stack |
+| 0xB0 .. 0xB3 | 3 | FADD2, FSUB2, FMUL2, FDIV2 | dst = dst op src |
+| 0xB4 | 3 | FCMP2 | the flags of dst compared with src |
+| 0xB5 | 3 | opx 00 FMIN2, 01 FMAX2 | |
+| 0xB6 | 3 | the operations on one number, dst = op(src); byte 1 bits 7..6 and byte 2 bits 7..6 say which, as a number 0 .. 9 | |
+| 0xF0 .. 0xF3 | 4 | FADD3, FSUB3, FMUL3, FDIV3 | dst = src1 op src2 |
+| 0xF4 | 4 | opx 00 FMA3, 01 FMS3, 10 FNMA3 | dst = dst + src1 * src2; src1 * src2 - dst; dst - src1 * src2; rounded once |
+| 0xF5 | 4 | opx 00 FMIN3, 01 FMAX3 | |
+
+| 0xB6's number | name | |
+|---|---|---|
+| 0 | FSQRT | the square root |
+| 1 | FNEG | the sign bit inverted |
+| 2 | FABS | the sign bit 0 |
+| 3 | ITOF | a signed 64-bit integer to a float |
+| 4, 5, 6, 7 | FTOI, FTOIZ, FTOID, FTOIU | a float to a signed integer: nearest, towards 0, down, up |
+| 8 | FWIDE | a 32-bit float (bits 31..0) to 64 bits |
+| 9 | FNARROW | to a 32-bit float; the upper half 0 |
+
+0x5A's byte 1: 0 .. 9 the same ten on T; 16 FADD, 17 FSUB, 18 FMUL, 19 FDIV (T = S op T,
+pop S); 20 FCMP (S compared with T, both stay, as CMP); 21 FMIN, 22 FMAX (as FADD).
+
+- All operands are in the register file (r0 .. r31, T, S, R, L).
+- Only the compares change C Z N V.
+- A 32-bit float in memory: LDRW, FWIDE; back: FNARROW, STRW.
+
+      ; the sum of x[i] * y[i] in R; r1, r2 the addresses, r3 the count - 1
+      l:  LDR     T, r1
+          LDR     S, r2
+          ADDI2   r1, 8
+          ADDI2   r2, 8
+          FMA3    R, S, T
+          NEXT2   r3, l
+
 ## Open
 
-1. Whether other instructions run on while the FPU works.
-2. The opcodes.
+1. The opcodes, as proposed above.
