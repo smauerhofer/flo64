@@ -287,7 +287,7 @@ The details (operations, the queue, registers): `../display/blitter.md`.
    one burst a line; separate instruction and data caches, kept
    in step by hardware: a store drops its line from the instruction cache, and a fetch
    that misses there looks in the data cache first; a bigger boot block RAM.
-3. **The processor on the board**: flo32's five stages at 64 bits, the multiplier in DSP
+3. **The processor on the board** (its design: `../cpu/cpu.md`): flo32's five stages at 64 bits, the multiplier in DSP
    slices, a smoke test in the boot block RAM; then raise the clock.
 4. **The display, several resolutions**: a mode register and a table of timings
    (640 x 480, 800 x 600, 1024 x 768, 1280 x 720, 1920 x 1080 at 30 Hz), one PLL a pixel

@@ -2,8 +2,7 @@
 
 flo32's instruction set (`../../flo32/cpu/isa.md`) at 64 bits, with the changes decided
 in `../docs/plan.md`. Nothing is built yet. This file says what every instruction does;
-how the pipeline does it (stages, forwarding, ticks) comes into `cpu.md` with the
-processor.
+how the pipeline does it (stages, forwarding, ticks) is in `cpu.md`.
 
 A **cell** is 64 bits (8 bytes), a **word** 32 bits, a **halfword** 16 bits. Memory is
 little-endian.

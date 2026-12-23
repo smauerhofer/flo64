@@ -40,6 +40,7 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `hello/hello_tb.v` | the test bench: receives the message twice and checks it |
 | `hello/Makefile` | `make sim`, `make board`, `make load`, `make clean` |
 | `cpu/isa.md` | the instruction set (the processor is not built yet) |
+| `cpu/cpu.md` | the processor's design: pipeline, checks, stack caches, caches (not built yet) |
 | `computer/address-map.md` | the address map: DDR3, boot RAM, the devices |
 | `display/video.md` | the video unit's design: modes, layers, sprites, copper, registers (not built yet) |
 | `display/blitter.md` | the blitter's design: operations, the command queue, registers (not built yet) |
