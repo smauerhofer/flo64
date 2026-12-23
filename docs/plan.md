@@ -335,7 +335,7 @@ The details (operations, the queue, registers): `../display/blitter.md`.
      speed (up to a few Mbaud), TX and RX only. RS-232 needs a level shifter (a
      MAX3232 for two ports), RS-485 a transceiver a port.
    - The interrupt inputs (XINT0 .. XINT17): low-active, the FPGA's pull-ups, so
-     open-drain outputs can share one; each set to level or falling edge.
+     open-drain outputs can share one; each set to level or edge, low or high.
 
    **The second 40-pin header** (also 36 signal pins):
 
@@ -384,20 +384,14 @@ The details (operations, the queue, registers): `../display/blitter.md`.
    | UART0 .. UART8 | 64 bytes each, as flo32 (5.5 ms at 115,200 baud, 0.2 ms at 3 Mbaud) | the byte is lost, OVR is set |
    | SPI bus 0, 1, SD card, SPI flash | 16 bytes each | the clock stops until there is room: nothing is lost |
    | I2C bus 0, 1 | 16 bytes each | the same |
-   | keyboard and mouse | 8 keyboard reports, as flo32; the mouse's movements are added up | the report is lost, LOST is set |
+   | keyboard and mouse | 8 keyboard reports, as flo32; the mouse's movements are added up | the new report replaces the last one waiting, LOST is set |
 
    **A UART's receive interrupt** (flo32: at every byte) comes when the FIFO holds **32
    bytes**, or when it holds any and the line has been quiet for **4 characters** (40 bit
    times). The second reason stays until the FIFO is empty, so the handler reads until
    then.
 
-   | register | 64 bits |
-   |---|---|
-   | IRQ_FLAGS | an interrupt waits (read); writing 1 clears an edge-triggered one or a software interrupt (62, 63) |
-   | IRQ_ENABLE | an interrupt may interrupt |
-   | IRQ_EDGE | XINTs: 1 falling edge, 0 level (low) |
-   | IRQ_SET | writing 1 raises a software interrupt (62, 63) |
-   | IRQ_NUMBER | read: the number of the first waiting, enabled interrupt (64: none) |
+   Its registers: `../cpu/irqc.md`; the interrupt inputs: `../extint/extint.md`.
 6. **The software**: the toolchain for flo64, the boot loader (loads the kernel from the
    SD card), the FORTH kernel at 64-bit cells, app blocks guarded against loading twice.
 7. **Then the extras**: a bigger blitter, more sprites, a branch predictor.
@@ -463,3 +457,6 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-23 | The blitter's full queue has its own exception, 14 (instead of dropping the command and setting OVERRUN). |
 | 2026-12-23 | `timer/timer.md`: four timers as flo32's, their flags in a register of their own; TICKS, a 64-bit count of the clock since reset. |
 | 2026-12-23 | `computer/board.md`: VERSION, CLK_HZ, the buttons S1 (reset) and S2 as in flo32, two RGB LEDs (WS2812). |
+| 2026-12-23 | `spi/spi.md`, `i2c/i2c.md`: one SPI master for both buses, the SD card and the flash, with 16-byte FIFOs both ways and DATA64; I2C with a FIFO of 16 commands, clock stretching and a time-out. |
+| 2026-12-23 | `cpu/irqc.md`, `extint/extint.md`: the interrupt controller, with IRQ_ON and IRQ_OFF; the XINTs by level or edge, low or high, with a debounce filter. |
+| 2026-12-23 | `keyboard/keyboard.md`: KEYS and MOUSE are 64-bit registers, a report in one read; with the queue full the newest report replaces the last one waiting. |

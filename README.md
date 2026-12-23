@@ -42,6 +42,9 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `cpu/isa.md` | the instruction set (the processor is not built yet) |
 | `cpu/cpu.md` | the processor's design: pipeline, checks, stack caches, caches (not built yet) |
 | `computer/board.md` | the board's registers: version, clock, buttons, LEDs (not built yet) |
+| `spi/spi.md`, `i2c/i2c.md` | the SPI buses, the SD card and the flash; the I2C buses (not built yet) |
+| `cpu/irqc.md`, `extint/extint.md` | the interrupt controller and the interrupt inputs (not built yet) |
+| `keyboard/keyboard.md` | the keyboard and the mouse (not built yet) |
 | `timer/timer.md` | the timers and the 64-bit count of the clock (not built yet) |
 | `uart/uart.md` | the serial ports: registers, FIFOs, interrupt (not built yet) |
 | `computer/address-map.md` | the address map: DDR3, boot RAM, the devices |
@@ -60,8 +63,9 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `keyboard` | USB keyboard and mouse through a CH9350 module |
 | `net` | Ethernet (LAN8720 on RMII) |
 | `uart` | the serial port |
-| `sdcard` | the microSD card and the SPI flash |
-| `timer`, `extint`, `rtc` | timers, interrupt inputs, the DS3231 real-time clock |
+| `spi` | the two SPI buses, the microSD card and the SPI flash |
+| `i2c` | the two I2C buses |
+| `timer`, `extint` | timers, interrupt inputs |
 | `computer` | the whole computer: top, pins (`top.cst`), the address map, the boot loader |
 | `forth` | the FORTH kernel, on the SD card |
 | `toolchain` | assembler, librarian, linker, image maker for flo64 (C#, .NET 10) |

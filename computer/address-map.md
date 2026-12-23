@@ -62,7 +62,8 @@ are in the boot RAM.
 
 A device has a page of 4 KB (or more), so its base is 6 bytes to load and LDRW3 / STRW3
 reach its first 128 registers from it. The registers are 32 bits wide: **LDRW and STRW**.
-Only the interrupt controller's and the timers' TICKS are 64 bits: LDR and STR. I/O is never cached; the
+Some have 64 bits (the interrupt controller's, the timers' TICKS, the SPI's DATA64, KEYS
+and MOUSE): LDR and STR. I/O is never cached; the
 accesses happen one by one, in the program's order. None waits for something outside the
 FPGA; a store to a device without room raises exception 7, the blitter 14
 (`../cpu/isa.md`).
@@ -70,19 +71,19 @@ FPGA; a store to a device without room raises exception 7, the blitter 14
 | address | device | registers |
 |---|---|---|
 | `7000_0000` | the board: version, clock, buttons, LEDs | `board.md` |
-| `7000_1000` | the interrupt controller | below |
+| `7000_1000` | the interrupt controller | `../cpu/irqc.md` |
 | `7000_2000` | timers 0 .. 3, the clock ticks | `../timer/timer.md` |
 | `7000_3000` | the memory: the write-through region, the DDR3's state | below |
 | `7000_4000` | performance counters | to come (flo32's perf) |
 | `7000_5000` | sound | to come (flo32's audio) |
-| `7000_6000` | keyboard and mouse (CH9350) | to come (flo32's keyboard) |
-| `7000_7000` | the microSD card | to come (flo32's sdcard) |
-| `7000_8000` | SPI bus 0 (PMOD) | to come |
-| `7000_9000` | SPI bus 1 (expansion header) | to come |
-| `7000_A000` | I2C bus 0 (PMOD) | to come |
-| `7000_B000` | I2C bus 1 (expansion header) | to come |
-| `7000_C000` | the interrupt inputs XINT0 .. XINT17: their pins | to come |
-| `7000_D000` | the SPI flash | to come (flo32's sdcard) |
+| `7000_6000` | keyboard and mouse (CH9350) | `../keyboard/keyboard.md` |
+| `7000_7000` | the microSD card | `../spi/spi.md` |
+| `7000_8000` | SPI bus 0 (PMOD) | `../spi/spi.md` |
+| `7000_9000` | SPI bus 1 (expansion header) | `../spi/spi.md` |
+| `7000_A000` | I2C bus 0 (PMOD) | `../i2c/i2c.md` |
+| `7000_B000` | I2C bus 1 (expansion header) | `../i2c/i2c.md` |
+| `7000_C000` | the interrupt inputs XINT0 .. XINT17 | `../extint/extint.md` |
+| `7000_D000` | the SPI flash | `../spi/spi.md` |
 | `7000_E000` | Ethernet | to come (flo32's eth) |
 | `7000_F000` | the blitter | `../display/blitter.md` |
 | `7001_0000 + n * 1000` | UART n, n = 0 .. 8 (`7001_0000 - 7001_8FFF`) | `../uart/uart.md` |
@@ -90,16 +91,6 @@ FPGA; a store to a device without room raises exception 7, the blitter 14
 | `7002_1000 - 7002_1FFF` | Ethernet's send window | |
 | `7003_0000 - 7003_FFFF` | the sound's sample memory | |
 | `7010_0000 - 7011_FFFF` | the video unit | `../display/video.md` |
-
-### The interrupt controller (`7000_1000`, 64 bits each)
-
-| offset | register | (`../docs/plan.md`, step 5) |
-|---|---|---|
-| `0x00` | IRQ_FLAGS | an interrupt waits; writing 1 clears |
-| `0x08` | IRQ_ENABLE | may interrupt |
-| `0x10` | IRQ_EDGE | XINTs: edge or level |
-| `0x18` | IRQ_SET | raises a software interrupt |
-| `0x20` | IRQ_NUMBER | the first waiting, enabled interrupt |
 
 ### The memory (`7000_3000`)
 
