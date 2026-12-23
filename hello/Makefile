@@ -1,5 +1,4 @@
-# hello: the first test on the Tang Console 138K. Rename to Makefile first:
-#   mv Makefile.txt Makefile
+# hello: the first test on the Tang Console 138K.
 #
 #   make sim       the test bench (Icarus Verilog)
 #   make board     synthesis, place and route, bitstream (Gowin EDA's gw_sh)

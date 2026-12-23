@@ -61,9 +61,8 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `toolchain` | assembler, librarian, linker, image maker for flo64 (C#, .NET 10) |
 | `docs` | the plan, and notes on putting images onto the board |
 
-Each folder will have its test benches and a `Makefile`. The repository keeps the
-`Makefile`; a new or changed one arrives as `Makefile.txt` and is renamed
-(`mv Makefile.txt Makefile`). `.gitignore` keeps `Makefile.txt` out of git.
+Each folder will have its test benches and a `Makefile`, edited directly, in place.
+`CLAUDE.md` has the working rules for Claude.
 
 ## What you need
 
