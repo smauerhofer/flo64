@@ -461,3 +461,5 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-23 | `uart/uart.md`: the serial ports' registers; DIV in 1/16 ticks; the board's register CLK_HZ gives the processor's clock. |
 | 2026-12-23 | No access to a device waits. A store to a device without room raises exception 7 (EADDR: the register); the store has changed nothing, RTI tries it again. |
 | 2026-12-23 | The blitter's full queue has its own exception, 14 (instead of dropping the command and setting OVERRUN). |
+| 2026-12-23 | `timer/timer.md`: four timers as flo32's, their flags in a register of their own; TICKS, a 64-bit count of the clock since reset. |
+| 2026-12-23 | `computer/board.md`: VERSION, CLK_HZ, the buttons S1 (reset) and S2 as in flo32, two RGB LEDs (WS2812). |

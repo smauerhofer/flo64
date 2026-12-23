@@ -62,16 +62,16 @@ are in the boot RAM.
 
 A device has a page of 4 KB (or more), so its base is 6 bytes to load and LDRW3 / STRW3
 reach its first 128 registers from it. The registers are 32 bits wide: **LDRW and STRW**.
-Only the interrupt controller's are 64 bits: LDR and STR. I/O is never cached; the
+Only the interrupt controller's and the timers' TICKS are 64 bits: LDR and STR. I/O is never cached; the
 accesses happen one by one, in the program's order. None waits for something outside the
 FPGA; a store to a device without room raises exception 7, the blitter 14
 (`../cpu/isa.md`).
 
 | address | device | registers |
 |---|---|---|
-| `7000_0000` | the board: version, buttons, LEDs, clock ticks | to come |
+| `7000_0000` | the board: version, clock, buttons, LEDs | `board.md` |
 | `7000_1000` | the interrupt controller | below |
-| `7000_2000` | timers 0 .. 3 | to come (flo32's timer) |
+| `7000_2000` | timers 0 .. 3, the clock ticks | `../timer/timer.md` |
 | `7000_3000` | the memory: the write-through region, the DDR3's state | below |
 | `7000_4000` | performance counters | to come (flo32's perf) |
 | `7000_5000` | sound | to come (flo32's audio) |
@@ -90,14 +90,6 @@ FPGA; a store to a device without room raises exception 7, the blitter 14
 | `7002_1000 - 7002_1FFF` | Ethernet's send window | |
 | `7003_0000 - 7003_FFFF` | the sound's sample memory | |
 | `7010_0000 - 7011_FFFF` | the video unit | `../display/video.md` |
-
-### The board (`7000_0000`)
-
-| offset | register | what |
-|---|---|---|
-| `0x04` | CLK_HZ | read: the processor's clock in Hz, as the FPGA was built |
-
-The others are to come.
 
 ### The interrupt controller (`7000_1000`, 64 bits each)
 
