@@ -63,7 +63,9 @@ are in the boot RAM.
 A device has a page of 4 KB (or more), so its base is 6 bytes to load and LDRW3 / STRW3
 reach its first 128 registers from it. The registers are 32 bits wide: **LDRW and STRW**.
 Only the interrupt controller's are 64 bits: LDR and STR. I/O is never cached; the
-accesses happen one by one, in the program's order.
+accesses happen one by one, in the program's order. None waits for something outside the
+FPGA; a store to a device without room raises exception 7, the blitter 14
+(`../cpu/isa.md`).
 
 | address | device | registers |
 |---|---|---|
@@ -83,11 +85,19 @@ accesses happen one by one, in the program's order.
 | `7000_D000` | the SPI flash | to come (flo32's sdcard) |
 | `7000_E000` | Ethernet | to come (flo32's eth) |
 | `7000_F000` | the blitter | `../display/blitter.md` |
-| `7001_0000 + n * 1000` | UART n, n = 0 .. 8 (`7001_0000 - 7001_8FFF`) | to come (flo32's uart) |
+| `7001_0000 + n * 1000` | UART n, n = 0 .. 8 (`7001_0000 - 7001_8FFF`) | `../uart/uart.md` |
 | `7002_0000 - 7002_0FFF` | Ethernet's receive window | |
 | `7002_1000 - 7002_1FFF` | Ethernet's send window | |
 | `7003_0000 - 7003_FFFF` | the sound's sample memory | |
 | `7010_0000 - 7011_FFFF` | the video unit | `../display/video.md` |
+
+### The board (`7000_0000`)
+
+| offset | register | what |
+|---|---|---|
+| `0x04` | CLK_HZ | read: the processor's clock in Hz, as the FPGA was built |
+
+The others are to come.
 
 ### The interrupt controller (`7000_1000`, 64 bits each)
 
@@ -103,7 +113,7 @@ accesses happen one by one, in the program's order.
 
 | offset | register | what |
 |---|---|---|
-| `0x00` | MEM_STATUS | read: bit 0 the DDR3 is ready (calibrated); bit 1 an error (interrupt 14) |
+| `0x00` | MEM_STATUS | read: bit 0 the DDR3 is ready (calibrated); bit 1 an error (interrupt 0) |
 | `0x04` | WT_BASE | the write-through region's address, a multiple of its size; after reset `3C00_0000` |
 | `0x08` | WT_SIZE | its size, a power of two (0: no region); after reset `0400_0000` |
 | `0x0C` | BOOT_LOCK | bit 0: the boot RAM is read-only. Writing 1 sets it, writing 0 does nothing, reset clears it |

@@ -136,7 +136,7 @@ The last one is short, thanks to the address map (`../computer/address-map.md`);
                                 or a[31:21] = 0111_0000_000 )   I/O, 7000_0000 .. 701F_FFFF
     and not ( store and a[31:16] = 0 and BOOT_LOCK )
 
-Exceptions 2 and 3 write the address into EADDR.
+Exceptions 2 and 3 write the address into EADDR, as do 7 and 14 (The store buffer, below).
 
 **A fault of an INTR or EXC itself** (its push of R fails): the jump goes to entry 0
 instead, the undo as always, and E = 0, so no device comes in there. EADDR keeps the
@@ -190,6 +190,12 @@ right, without the second or the third nearly every run failed:
 
 One entry, as flo32. A store does not wait for the D-cache: the buffer takes it. The next
 store waits while the buffer is full. A store to the I/O waits until it is done.
+
+**Exceptions 7 and 14:** a device answers a store with `io_ready`, and with `io_full` if it
+has no room and has not taken it. Stage 4 has held the store and everything behind it
+until then, so this is a fault like those of the checks: the undo, then EXC 7 at the
+store, or EXC 14 if it was the blitter's page. The answer comes in a few ticks, always: no
+device may hold `io_ready` back for something outside the FPGA.
 
 ## The caches
 

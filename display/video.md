@@ -242,14 +242,18 @@ pixel clock (the shortest blank, mode 0, has 160).
 
 ## Interrupts
 
-| IRQ_STATUS bit | when | cleared by |
-|---|---|---|
-| 0 | the line interrupt: the end of the visible pixels of line IRQ_LINE (or every line, IRQ_CTRL bit 2) | writing 1 to bit 0 |
-| 1 | the frame interrupt: the start of the vertical blank, after the shadows are taken | writing 1 to bit 1 |
-| 2 | a sprite collision (SPR_CTRL bits 1, 2) | writing 1 to bit 2 |
-| 3 | the copper's IRQ | writing 1 to bit 3 |
+| IRQ_STATUS bit | interrupt | when | cleared by |
+|---|---|---|---|
+| 0 | 1 | the line interrupt: the end of the visible pixels of line IRQ_LINE (or every line, IRQ_CTRL bit 2) | writing 1 to bit 0 |
+| 1 | 4 | the frame interrupt: the start of the vertical blank, after the shadows are taken | writing 1 to bit 1 |
+| 2 | 4 | a sprite collision (SPR_CTRL bits 1, 2) | writing 1 to bit 2 |
+| 3 | 1 | the copper's IRQ | writing 1 to bit 3 |
 
 IRQ_CTRL bits 0, 1, 3 enable them; bit 2 makes the line interrupt come on every line.
+
+The video unit has two numbers of the interrupt controller: 1 (urgent: line, copper) and
+4 (frame, collisions), so the line interrupt can interrupt a frame handler. Each handler
+clears only its own bits.
 
 ## Registers
 

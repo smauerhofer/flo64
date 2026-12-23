@@ -97,8 +97,11 @@ Commands go into a **queue of 16**:
 2. Write CMD: the parameters and CMD are copied into the queue, and the blitter takes
    the commands in order.
 
-- STATUS's FREE says how many entries are free. A write to CMD with no entry free is
-  dropped and sets OVERRUN.
+- STATUS's FREE says how many entries are free. A write to CMD with no entry free raises
+  **exception 14**, the blitter's own (`../cpu/isa.md`, "A device without room"): nothing
+  is queued and nothing lost, and the handler's RTI writes CMD again. The parameters must
+  still be the same then: a program that shares the blitter with other tasks holds it
+  from the first parameter to CMD.
 - **DONE** is set when the queue is empty and the last command has finished; with
   CTRL's IE it is an interrupt. A command with CMD's IRQ set also sets DONE when it
   finishes, though more may follow.
@@ -152,8 +155,8 @@ registers are 32 bits wide.
 | offset | name | what |
 |---|---|---|
 | `0x00` | ID | read: the blitter's version |
-| `0x04` | STATUS | read: bit 0 BUSY (a command is being drawn), 1 DONE, 2 IE, 3 OVERRUN, 4 ERROR; bits 12..8 FREE (0 .. 16) |
-| `0x08` | ACK | write: bit 1 clears DONE, bit 3 OVERRUN, bit 4 ERROR |
+| `0x04` | STATUS | read: bit 0 BUSY (a command is being drawn), 1 DONE, 2 IE, 3 0, 4 ERROR; bits 12..8 FREE (0 .. 16) |
+| `0x08` | ACK | write: bit 1 clears DONE, bit 4 ERROR |
 | `0x0C` | CTRL | bit 0 IE (DONE interrupt), bit 1 EIE (ERROR interrupt); bit 31 ABORT (write 1) |
 | `0x20` | DST_BASE | the destination's pixel (0, 0) in DDR3 |
 | `0x24` | DST_STRIDE | bytes from one destination line to the next |
@@ -172,6 +175,6 @@ registers are 32 bits wide.
 | `0x60` | CLIP_MIN | bits 15..0 X0, 31..16 Y0 |
 | `0x64` | CLIP_MAX | bits 15..0 X1, 31..16 Y1 (included) |
 | `0x68` | SYNC_LINE | bits 11..0: the output line for SYNC 2 |
-| `0x70` | CMD | write: queue the command. bits 3..0 OP; 5..4 FMT; 9..6 ROP; 10 CLIP; 11 TRANSPARENT (EXPAND); 12 KEY (STRETCH); 14..13 SYNC; 15 IRQ |
+| `0x70` | CMD | write: queue the command (exception 14 when the queue is full). bits 3..0 OP; 5..4 FMT; 9..6 ROP; 10 CLIP; 11 TRANSPARENT (EXPAND); 12 KEY (STRETCH); 14..13 SYNC; 15 IRQ |
 
-The blitter's interrupt is one line of the interrupt controller (DONE and ERROR).
+The blitter's interrupt is number 7 of the interrupt controller (DONE and ERROR).

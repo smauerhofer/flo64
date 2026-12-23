@@ -24,7 +24,7 @@ little-endian.
 | loads and stores | 8, 16, 32 bits | 8, 16, 32, 64 bits; LDR3's constant offset in units of the size |
 | stack caches | | SCF (0x4D) flushes them |
 | vector table | 256 x 4 bytes | 256 x 8 bytes; exceptions 1 .. 63, devices 64 .. 127 |
-| exceptions | 1, 4, 8 .. 13 | also 2, 3, 5, 6; EADDR |
+| exceptions | 1, 4, 8 .. 13 | also 2, 3, 5, 6, 7, 14; EADDR |
 | an interrupt's return address | bit 31 = the I flag | ST in bits 44..32; RTI for every handler |
 | nested interrupts | the controller's ISR and EOI | LEVEL in ST, no EOI |
 
@@ -84,7 +84,7 @@ A register is named with 6 bits: bit 5 = 0 for r0 .. r31, 1 for a special regist
 | 0x21 | S | 64 | its second entry |
 | 0x22 | R | 64 | the top of the return stack |
 | 0x23 | L | 64 | the Lisp allocation pointer (else free to use) |
-| 0x24 | EADDR | 64 | read only: the address that failed (exceptions 2, 3) |
+| 0x24 | EADDR | 64 | read only: the address that failed (exceptions 2, 3, 7, 14) |
 | 0x25 | | | free |
 | 0x26 | FP | 32 | the frame pointer |
 | 0x27 | PC | 32 | read: the next instruction; written: a jump |
@@ -630,8 +630,8 @@ one of base and offset must then be outside it.
 
 ### Alignment and addresses
 
-An access must be at a multiple of its size (CONS: of 16), else it raises **exception 2**. An address
-is 32 bits, zero-extended: when the upper 32 bits are not 0, or nothing is at the address
+An access must be at a multiple of its size (CONS: of 16), else it raises
+**exception 2**. An address is 32 bits, zero-extended: when the upper 32 bits are not 0, or nothing is at the address
 (no boot RAM, DDR3 or I/O), the access raises **exception 3**; so does a store into the
 boot RAM once it is read-only (`../computer/address-map.md`). Both put the address into
 **EADDR**. This holds for every load and store, the stacks' and the Lisp instructions'
@@ -639,6 +639,22 @@ included. The instruction has then changed nothing; so one of several steps chec
 addresses in the first.
 
 No load or store changes a flag.
+
+### A device without room
+
+**No access to a device waits** for something outside the FPGA. A store (STRB .. STR3) to
+a register that has no room for it, such as a UART's DATA with the send FIFO full, raises
+**exception 7**; the blitter has its own, **exception 14**, for a command (a store to CMD)
+with its queue full. EADDR = the register's address. The store has changed nothing, nothing is
+lost, and R holds the address of the store. So the handler has the choice:
+
+- **RTI** runs the store again. Until there is room it raises the exception again, and
+  interrupts are taken in between (if E = 1): the program waits, the processor does not.
+  FORTH's handler does a PAUSE first, so other tasks run meanwhile.
+- or it goes on after the store (R + its length), or ends the program (THROW).
+
+A program that looks first (TXF) never gets it. A load never raises it: a FIFO without
+data gives 0. The device's description says which registers raise it.
 
 ### Code that a program writes
 
@@ -774,11 +790,12 @@ a JMPL or a JMPM to its handler.
 | 4 | CONS: the heap is full |
 | 5 | a jump, call or RET to an address outside the memory |
 | 6 | division by zero (reserved for a later DIV) |
-| 7 | free |
+| 7 | a store to a device that has no room for it (EADDR) |
 | 8, 9 | PSP overflow, underflow |
 | 10, 11 | RSP overflow, underflow |
 | 12, 13 | LSP overflow, underflow |
-| 14 .. 63 | free |
+| 14 | a command to the blitter with its queue full (EADDR) |
+| 15 .. 63 | free |
 | 64 .. 127 | the devices: 64 + the interrupt controller's number (`../docs/plan.md`, step 5) |
 | 128 .. 255 | system calls |
 

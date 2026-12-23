@@ -199,7 +199,9 @@ exceptions** and **64 interrupts** (flo32: 16 and 16), so the ranges change:
   | 5 | a jump, call or RET to an address outside the memory | new |
   | 6 | division by zero: reserved for a later DIV (today only `EXC 6`) | new |
   | 8 .. 13 | the stack limits of PSP, RSP, LSP (iPSP, iRSP share the numbers of PSP, RSP) | as flo32 |
-  | 7, 14 .. 63 | free | |
+  | 7 | a store to a device that has no room for it (a UART's full send FIFO): nothing is lost, RTI tries it again | new |
+  | 14 | a command to the blitter with its queue full: as 7, nothing is lost | new |
+  | 15 .. 63 | free | |
 
   - All are found before the instruction changes anything. R = the address of the failing
     instruction; for 5 the bad address itself.
@@ -207,8 +209,8 @@ exceptions** and **64 interrupts** (flo32: 16 and 16), so the ranges change:
     interrupt) saves ST in bits 44..32 of the return address; **RTI** ends every handler:
     the flags, E, I and LEVEL as they were. RET keeps the handler's flags (a system call that
     answers in them).
-  - **EADDR**, a new special register (read with MOVR): the address that failed, set by 2
-    and 3. Its selector is 0x24.
+  - **EADDR**, a new special register (read with MOVR): the address that failed, set by 2,
+    3, 7 and 14. Its selector is 0x24.
   - 2 is always on. A tagged pointer used with LDR / STR must lose its tag first; CAR,
     CDR, RPLACA and RPLACD make aligned addresses themselves.
   - **A fault while entering an exception** (EXC's push of R with RSP outside the memory
@@ -329,7 +331,7 @@ The details (operations, the queue, registers): `../display/blitter.md`.
    | **11 interrupt inputs** | 11 | XINT7 .. XINT17 |
    | | **36** | |
 
-   - The serial ports: flo32's UART with its FIFOs, eight times; each port its own
+   - The serial ports (`../uart/uart.md`): flo32's UART with its FIFOs, eight times; each port its own
      speed (up to a few Mbaud), TX and RX only. RS-232 needs a level shifter (a
      MAX3232 for two ports), RS-485 a transceiver a port.
    - The interrupt inputs (XINT0 .. XINT17): low-active, the FPGA's pull-ups, so
@@ -351,22 +353,43 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 
    | number | interrupt |
    |---|---|
-   | 0 .. 3 | timers 0 .. 3 |
-   | 4 | video (line, frame, collision, copper) |
-   | 5 | blitter |
-   | 6 | audio |
-   | 7 | keyboard and mouse (CH9350) |
-   | 8 | Ethernet |
+   | 0 | memory error (DDR3); the stack limits are exceptions 8 .. 13 |
+   | 1 | video: line and copper |
+   | 2, 3 | timers 0, 1: precise ones |
+   | 4 | video: frame and sprite collisions |
+   | 5 | sound |
+   | 6 | Ethernet |
+   | 7 | blitter |
+   | 8 | keyboard and mouse (CH9350) |
    | 9 | SD card |
    | 10, 11 | SPI bus 0, SPI bus 1 |
    | 12, 13 | I2C bus 0, I2C bus 1 |
-   | 14 | memory error (DDR3); the stack limits are exceptions 8 .. 13 |
-   | 15 | reserved |
-   | 16 .. 24 | UART0 .. UART8, one each |
-   | 25 .. 31 | reserved |
+   | 14 .. 22 | UART0 .. UART8, one each |
+   | 23, 24 | timers 2, 3: slow ones, for example for switching tasks |
+   | 25 | the board's buttons |
+   | 26 .. 31 | reserved |
    | 32 .. 49 | XINT0 .. XINT17 (32 .. 38 the PMODs, 39 .. 49 the expansion header) |
    | 50 .. 61 | reserved |
    | 62, 63 | software interrupts |
+
+   The order decides who may interrupt whose handler. The video unit has two numbers, as
+   a device cannot interrupt its own handler: a long frame handler would hold up the line
+   interrupt, which has only the horizontal blank (4 to 6 us).
+
+   **Every serial device has a receive FIFO**, so its handler may come late, and its
+   interrupt need not be high in the order:
+
+   | device | receive FIFO | when it is full |
+   |---|---|---|
+   | UART0 .. UART8 | 64 bytes each, as flo32 (5.5 ms at 115,200 baud, 0.2 ms at 3 Mbaud) | the byte is lost, OVR is set |
+   | SPI bus 0, 1, SD card, SPI flash | 16 bytes each | the clock stops until there is room: nothing is lost |
+   | I2C bus 0, 1 | 16 bytes each | the same |
+   | keyboard and mouse | 8 keyboard reports, as flo32; the mouse's movements are added up | the report is lost, LOST is set |
+
+   **A UART's receive interrupt** (flo32: at every byte) comes when the FIFO holds **32
+   bytes**, or when it holds any and the line has been quiet for **4 characters** (40 bit
+   times). The second reason stays until the FIFO is empty, so the handler reads until
+   then.
 
    | register | 64 bits |
    |---|---|
@@ -432,3 +455,9 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-23 | A fault while entering an exception or interrupt: entry 0, no push, E = 0; the other registers and EADDR stay. |
 | 2026-12-23 | CONS raises exception 2 when L - 1 is not a multiple of 16. |
 | 2026-12-23 | The processor's starting values (`cpu/cpu.md`): I-cache and D-cache 32 KB each, 2 ways; MUL and SMUL in 3 ticks; 50 MHz, raised later. |
+| 2026-12-23 | The order of the interrupts: memory error, video line, timers 0 and 1, video frame, sound, Ethernet, blitter, keyboard, SD card, SPI, I2C, UARTs, timers 2 and 3, buttons; XINTs from 32, software 62, 63. |
+| 2026-12-23 | Every serial device has a receive FIFO: UARTs 64 bytes, SPI, SD card, flash and I2C 16 bytes (their clock stops when it is full), the keyboard 8 reports. |
+| 2026-12-23 | A UART's receive interrupt: 32 bytes in the FIFO, or any bytes and a pause of 4 characters. |
+| 2026-12-23 | `uart/uart.md`: the serial ports' registers; DIV in 1/16 ticks; the board's register CLK_HZ gives the processor's clock. |
+| 2026-12-23 | No access to a device waits. A store to a device without room raises exception 7 (EADDR: the register); the store has changed nothing, RTI tries it again. |
+| 2026-12-23 | The blitter's full queue has its own exception, 14 (instead of dropping the command and setting OVERRUN). |
