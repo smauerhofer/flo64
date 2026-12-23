@@ -40,7 +40,7 @@ If several fit, MEMWAIT counts.
 
 | offset | counter | |
 |---|---|---|
-| `0x58` | INSTRS | instructions done. An UNEXT that goes on is not one: fetch does it at no cost |
+| `0x58` | INSTRS | instructions done |
 | `0x60` | JUMPS | fetch was sent elsewhere by decode or execute: jumps and calls taken, RTI |
 | `0x68` | STACKS | accesses to memory that a stack cache answered, pushes and pops too |
 | `0x70` | LOADS | loads that no stack cache answered |

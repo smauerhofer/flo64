@@ -309,8 +309,8 @@ and blue change places).
 
 ## Memory and bandwidth
 
-- Screens and patterns must be in the cache's **write-through region** (its base and
-  size are cache registers): writes go to the DDR3 through flo32's write-combining,
+- Screens and patterns must be in the **write-through region** (WT_BASE and WT_SIZE,
+  `../computer/address-map.md`): writes go to the DDR3 through flo32's write-combining,
   gathered and sent after a short delay or when a line is complete.
 - What a line takes from the DDR3 (32-bit graphics, x1):
 

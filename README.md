@@ -24,6 +24,10 @@ Console 138K is ordered, not here yet.
 (`docs/plan.md`, step 0). Icarus Verilog for the test benches, openFPGALoader to load
 the board.
 
+2026-12-23: the instruction set, the processor, the address map and every device have a
+description (the table below), checked against each other. The next step is the processor's
+first part, `cpu/stage3`.
+
 The first test is `hello`: "flo64" on the serial port once a second. Its test bench
 passes, and `gw_sh` builds it for the GW5AST-138C (2026-12-21): synthesis, place and
 route and `impl/pnr/hello.fs` without errors. Not yet on the board.

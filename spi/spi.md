@@ -99,5 +99,6 @@ the 74HC138 allow bus 0 and 1 to be, only the board will show.
             STR     T, r5
             ADDI2   r5, 8
             NEXT2   r6, next
+            ...                         ; wait until BUSY = 0, then take the CRC: DATA twice
 
 At 25 MHz the 512 bytes take 164 us, 8 bytes 2.6 us.

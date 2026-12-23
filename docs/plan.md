@@ -194,7 +194,7 @@ exceptions** and **64 interrupts** (flo32: 16 and 16), so the ranges change:
   |---|---|---|
   | 1 | an undefined opcode | as flo32 |
   | 2 | a misaligned load or store: LDR / STR not at a multiple of 8, LDRW / STRW of 4, LDRH / STRH of 2; CONS with L - 1 not at a multiple of 16 | new (flo32 ignores the low address bits) |
-  | 3 | a load or store outside the memory: no DDR3, boot RAM or I/O at the address, or its upper 32 bits are not 0; a store into the boot RAM after the boot | new |
+  | 3 | a load or store outside the memory: no DDR3, boot RAM or I/O at the address, or its upper 32 bits are not 0; a store into the boot RAM after the boot; a push or pop in the I/O | new |
   | 4 | CONS with the heap full | as flo32 |
   | 5 | a jump, call or RET to an address outside the memory | new |
   | 6 | division by zero: reserved for a later DIV (today only `EXC 6`) | new |
@@ -463,3 +463,5 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-23 | `audio/audio.md`: flo32's sound (queue, two banks, tone, volume), banks of 16 KB, any sample rate up to 48,000 with interpolation, a PLL of its own for 48,000 samples a second. |
 | 2026-12-23 | `net/net.md`: flo32's MAC with 16 receive and 4 send buffers, frames at offset 2 of the windows (so IP's fields are aligned), the PHY's registers through hardware. |
 | 2026-12-23 | `cpu/perf.md`: 21 performance counters of 48 bits, for the ticks, the caches and the stack caches; MAIN leaves out the interrupts' handlers. |
+| 2026-12-23 | All descriptions checked against each other. Fixed: the memory error's flag can be cleared; a reset does not load the boot RAM again, so the loader sets its variables itself; the write-through region is not kept in the D-cache; BOOT_LOCK waits for the stack caches' last line. |
+| 2026-12-23 | A push or pop with its cell in the I/O raises exception 3. A device's register accessed with a wrong width: a load gives 0, a store does nothing, no side effects. |

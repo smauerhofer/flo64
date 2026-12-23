@@ -54,7 +54,7 @@ instruction first). I/O is accessed only after the check.
   from it takes 1 tick more, not a DDR3 access.
 - **The end of the line** (the line rule): bytes past it read as 0, the PC goes on at the
   next line.
-- **UNEXT** is taken in fetch as a jump, at no cost; its end costs 2 ticks.
+- **UNEXT** is taken in fetch as a jump, so it costs only its own tick; its end costs 2 more.
 - **RET** takes the PC to R[31:0] in fetch when no older instruction still writes R; else
   execute does it. **SKIP** takes the PC to the next line.
 - **Exception 5:** code may be only below `$4000_0000` (boot RAM, DDR3), so the test is
@@ -127,13 +127,14 @@ In this order; the first that fails counts:
 | a push, pop, ENTER or LEAVE past an enabled limit | 8 .. 13 |
 | CONS: L > HLIM | 4 |
 | the address is not a multiple of the size (CONS: L - 1 not a multiple of 16) | 2 |
-| the address has nothing behind it, or a store into the locked boot RAM | 3 |
+| the address has nothing behind it, a store into the locked boot RAM, a push or pop in the I/O | 3 |
 
 The last one is short, thanks to the address map (`../computer/address-map.md`); a is the
 64-bit address:
 
     good = a[63:32] = 0  and  ( a[31:30] = 00                  boot RAM, DDR3
-                                or a[31:21] = 0111_0000_000 )   I/O, 7000_0000 .. 701F_FFFF
+                                or a[31:21] = 0111_0000_000     I/O, 7000_0000 .. 701F_FFFF,
+                                   and not a push or pop )      but no stack
     and not ( store and a[31:16] = 0 and BOOT_LOCK )
 
 Exceptions 2 and 3 write the address into EADDR, as do 7 and 14 (The store buffer, below).
@@ -144,7 +145,8 @@ first fault's address.
 
 ### Where an access goes
 
-1. a **stack cache** that has the line: its data in the same tick;
+1. a **stack cache** that has the line: its data in the same tick (never for an address in
+   the I/O);
 2. else the **store buffer**, if it has all the bytes;
 3. else **boot RAM**, the **D-cache** or the **I/O**, by the address.
 
@@ -159,9 +161,10 @@ holds nothing.
   slot has its line's address (bits 31..7) and its state (free, clean, dirty, unloaded).
   "Is the address in this window" is then one comparison a cache.
 - **The spill buffer**, one line: a dirty line that leaves the window goes into it in one
-  tick, and from there to the D-cache when that is free. Stage 4 waits only when a second
+  tick, and from there to the D-cache when that is free (the boot loader's stacks: to the
+  boot RAM, a cell a tick). A store to BOOT_LOCK waits until it is empty. Stage 4 waits only when a second
   line leaves before the first is gone.
-- An **unloaded** line is read from the D-cache at its first access.
+- An **unloaded** line is read from the D-cache (or the boot RAM) at its first access.
 
 A model (Python, random pushes, pops, frames, loads, stores and task switches on three
 stacks side by side, 400 runs of 20,000 steps) found three rules; with them every run was
@@ -191,6 +194,9 @@ right, without the second or the third nearly every run failed:
 One entry, as flo32. A store does not wait for the D-cache: the buffer takes it. The next
 store waits while the buffer is full. A store to the I/O waits until it is done.
 
+**The width:** an access to the I/O carries its size. A device ignores a store of a size that
+is not the register's and answers such a load with 0 (`isa.md`).
+
 **Exceptions 7 and 14:** a device answers a store with `io_ready`, and with `io_full` if it
 has no room and has not taken it. Stage 4 has held the store and everything behind it
 until then, so this is a fault like those of the checks: the undo, then EXC 7 at the
@@ -204,7 +210,7 @@ device may hold `io_ready` back for something outside the FPGA.
 | size | 32 KB | 32 KB |
 | ways | 2 | 2 |
 | line | 32 bytes | 32 bytes |
-| writes | none | write-back; through in the write-through region |
+| writes | none | write-back; the write-through region is not kept (below) |
 | data | 16 block RAMs | 16 block RAMs |
 
 - **A D-cache hit takes 1 tick** (flo32: 2). The block RAMs take their address at the end of
@@ -213,6 +219,10 @@ device may hold `io_ready` back for something outside the FPGA.
 - **No byte enables:** flo32 found them unreliable on the board with the open tools. A
   store of less than a cell reads the cell with the tag and writes the whole cell back.
 - **A miss** reads one line, one DDR3 burst of 8. A dirty line goes out after that.
+- **The write-through region** (`../computer/address-map.md`) is not kept in the D-cache, but
+  for the line read last, as the blitter writes there too (`../display/blitter.md`). Stores go
+  to the write-combining buffer; a load of a line that still waits there sees the newest
+  bytes.
 - **The I-cache asks the D-cache first** when it lacks a line, as the newest code may be
   only there; stage 4 goes before it.
 - **Store snoop:** the I-cache's tags have a second read port; a store drops its line.

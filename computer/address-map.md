@@ -37,8 +37,13 @@ there raises exception 3, so also a write through a pointer that is 0. Loads and
 still work. Until then it can be written, as the loader needs data and stacks before the
 DDR3 is ready.
 
+**A reset does not load the boot RAM again,** only loading the FPGA does. So after a press of
+S1 the loader finds its data as it left them: it must set every variable itself, and never
+write over its code or its constants.
+
 Before it sets BOOT_LOCK the loader moves PSP and RSP to the DDR3, and the stack caches'
-lines of the old stacks must be written back or dropped.
+lines of the old stacks must be written back: writing the two pointers does that, and the
+store to BOOT_LOCK waits for it (`../cpu/cpu.md`).
 
 The DDR3 follows at once, so JMPL and JSRL (8 MB) reach from the boot RAM into the kernel
 and back, and LIT24 (4 bytes) loads any address in the first 8 MB.
@@ -56,13 +61,14 @@ of two in size, at a multiple of its size, so one comparison of the upper bits f
 64 MB hold eight screens of 1920 x 1080 in 32 bits (8.3 MB each).
 
 The stacks must be in the DDR3, outside the write-through region; only the boot loader's
-are in the boot RAM.
+are in the boot RAM. A push or pop in the I/O raises exception 3.
 
 ## The I/O
 
 A device has a page of 4 KB (or more), so its base is 6 bytes to load and LDRW3 / STRW3
 reach its first 128 registers from it. The registers are 32 bits wide: **LDRW and STRW**.
-Some have 64 bits, for LDR and STR; the device's page says which. I/O is never cached; the
+Some have 64 bits, for LDR and STR; the device's page says which. With another width a load
+gives 0 and a store does nothing (`../cpu/isa.md`). I/O is never cached; the
 accesses happen one by one, in the program's order. None waits for something outside the
 FPGA; a store to a device without room raises exception 7, the blitter 14
 (`../cpu/isa.md`).
@@ -95,7 +101,7 @@ FPGA; a store to a device without room raises exception 7, the blitter 14
 
 | offset | register | what |
 |---|---|---|
-| `0x00` | MEM_STATUS | read: bit 0 the DDR3 is ready (calibrated); bit 1 an error (interrupt 0) |
+| `0x00` | MEM_STATUS | read: bit 0 the DDR3 is ready (calibrated); bit 1 an error (interrupt 0; stays 1), writing 1 clears it |
 | `0x04` | WT_BASE | the write-through region's address, a multiple of its size; after reset `3C00_0000` |
 | `0x08` | WT_SIZE | its size, a power of two (0: no region); after reset `0400_0000` |
 | `0x0C` | BOOT_LOCK | bit 0: the boot RAM is read-only. Writing 1 sets it, writing 0 does nothing, reset clears it |

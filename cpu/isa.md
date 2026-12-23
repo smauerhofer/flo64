@@ -504,8 +504,7 @@ tests the register itself. No flags change.
 
 MUL is unsigned, SMUL signed; the low cell is the same. Z = the 128-bit product is 0, N =
 its bit 127; C and V stay. (Forth's UM* and M* leave the high cell on top: SWAP after
-it.) `*` alone is MUL NIP. How many ticks it takes is decided with the processor (a
-64 x 64 multiply needs several DSP slices).
+it.) `*` alone is MUL NIP. It takes 3 ticks (`cpu.md`).
 
 ### DIVS (0x15)
 
@@ -633,7 +632,8 @@ one of base and offset must then be outside it.
 An access must be at a multiple of its size (CONS: of 16), else it raises
 **exception 2**. An address is 32 bits, zero-extended: when the upper 32 bits are not 0, or nothing is at the address
 (no boot RAM, DDR3 or I/O), the access raises **exception 3**; so does a store into the
-boot RAM once it is read-only (`../computer/address-map.md`). Both put the address into
+boot RAM once it is read-only (`../computer/address-map.md`), and so does a push or pop
+(ENTER, LEAVE, LPUSH, LPOP too) with its cell in the I/O: no stack can be there. Both put the address into
 **EADDR**. This holds for every load and store, the stacks' and the Lisp instructions'
 included. The instruction has then changed nothing; so one of several steps checks all its
 addresses in the first.
@@ -655,6 +655,13 @@ lost, and R holds the address of the store. So the handler has the choice:
 
 A program that looks first (TXF) never gets it. A load never raises it: a FIFO without
 data gives 0. The device's description says which registers raise it.
+
+### The width of an access to a device
+
+A device's register is read and written with its own width: LDRW and STRW, or LDR and STR
+for one of 64 bits. With any other width a load gives 0 and a store does nothing, and
+neither has a side effect: no byte leaves a FIFO, no flag is cleared, no exception 7. The
+device's page says where other widths are allowed (Ethernet's windows, the sound's banks).
 
 ### Code that a program writes
 
@@ -786,7 +793,7 @@ a JMPL or a JMPM to its handler.
 | 0 | reset; INTR 0 jumps here too |
 | 1 | an undefined opcode |
 | 2 | a misaligned load or store (EADDR) |
-| 3 | a load or store outside the memory, or a store into the read-only boot RAM (EADDR) |
+| 3 | a load or store outside the memory, a store into the read-only boot RAM, a push or pop in the I/O (EADDR) |
 | 4 | CONS: the heap is full |
 | 5 | a jump, call or RET to an address outside the memory |
 | 6 | division by zero (reserved for a later DIV) |
@@ -843,10 +850,10 @@ which has changed nothing. For exception 5 the failing instruction is the one th
 there: the address in R is the bad one, and the jump or call before it is done.
 
 INTR and EXC are not checked against the stack limits, so a handler can always be entered
-(leave a few cells free below RSPL and iRSPL). If the push itself fails (RSP misaligned or
-outside the memory), the processor jumps to entry 0 without a push, with E = 0. All other
+(leave a few cells free below RSPL and iRSPL). If the push itself fails (RSP misaligned,
+outside the memory or in the I/O), the processor jumps to entry 0 without a push, with E = 0. All other
 registers stay as they were, EADDR too: it keeps the address of the first fault, if that
-was an exception 2 or 3. The code at entry 0 must load the stack pointers before it uses a
+was an exception 2, 3, 7 or 14. The code at entry 0 must load the stack pointers before it uses a
 stack. (After the boot VEC is the kernel's table, so its entry 0 is reached only this way
 or by INTR 0, not by a reset.)
 
