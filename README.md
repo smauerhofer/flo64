@@ -44,6 +44,7 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `computer/board.md` | the board's registers: version, clock, buttons, LEDs (not built yet) |
 | `spi/spi.md`, `i2c/i2c.md` | the SPI buses, the SD card and the flash; the I2C buses (not built yet) |
 | `cpu/irqc.md`, `extint/extint.md` | the interrupt controller and the interrupt inputs (not built yet) |
+| `cpu/perf.md` | the performance counters (not built yet) |
 | `keyboard/keyboard.md` | the keyboard and the mouse (not built yet) |
 | `audio/audio.md` | the sound (not built yet) |
 | `net/net.md` | Ethernet (not built yet) |

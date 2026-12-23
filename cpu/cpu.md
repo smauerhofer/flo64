@@ -241,7 +241,7 @@ What an instruction costs when its code and data are in the caches:
 
 **What is left to gain:** `ADD ADD` waits 1 tick, as the second needs the S that the first
 one loads. A register with the cell at PSP + 8 (the third of the stack) would save it.
-Later, once the processor runs and the counters show what it brings.
+Later, once the processor runs and the counters (`perf.md`) show what it brings.
 
 ## Clocks
 

@@ -462,3 +462,4 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-23 | `keyboard/keyboard.md`: KEYS and MOUSE are 64-bit registers, a report in one read; with the queue full the newest report replaces the last one waiting. |
 | 2026-12-23 | `audio/audio.md`: flo32's sound (queue, two banks, tone, volume), banks of 16 KB, any sample rate up to 48,000 with interpolation, a PLL of its own for 48,000 samples a second. |
 | 2026-12-23 | `net/net.md`: flo32's MAC with 16 receive and 4 send buffers, frames at offset 2 of the windows (so IP's fields are aligned), the PHY's registers through hardware. |
+| 2026-12-23 | `cpu/perf.md`: 21 performance counters of 48 bits, for the ticks, the caches and the stack caches; MAIN leaves out the interrupts' handlers. |
