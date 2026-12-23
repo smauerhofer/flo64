@@ -201,7 +201,9 @@ exceptions** and **64 interrupts** (flo32: 16 and 16), so the ranges change:
   | 8 .. 13 | the stack limits of PSP, RSP, LSP (iPSP, iRSP share the numbers of PSP, RSP) | as flo32 |
   | 7 | a store to a device that has no room for it (a UART's full send FIFO): nothing is lost, RTI tries it again | new |
   | 14 | a command to the blitter with its queue full: as 7, nothing is lost | new |
-  | 15 .. 63 | free | |
+  | 15 | free | |
+  | 16 .. 20 | floating point (`../cpu/fpu.md`): NX rounded, UF too small, OF too big, DZ division by 0, NV invalid; each only if enabled in FST | new |
+  | 21 .. 63 | free | |
 
   - All are found before the instruction changes anything. R = the address of the failing
     instruction; for 5 the bad address itself.
@@ -466,3 +468,6 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-23 | All descriptions checked against each other. Fixed: the memory error's flag can be cleared; a reset does not load the boot RAM again, so the loader sets its variables itself; the write-through region is not kept in the D-cache; BOOT_LOCK waits for the stack caches' last line. |
 | 2026-12-23 | A push or pop with its cell in the I/O raises exception 3. A device's register accessed with a wrong width: a load gives 0, a store does nothing, no side effects. |
 | 2026-12-23 | The processor gets an FPU for 64-bit floats, with stages of its own (`cpu/fpu.md`, under discussion). The floats live in the normal registers and stacks. |
+| 2026-12-23 | Float compare: less N, equal Z and C, greater C, unordered (NaN) C and V; the assembler's names FEQ, FNE, FLT (MI), FLE (LS), FGT, FGE, FUN (VS). |
+| 2026-12-23 | Floats: always rounded to nearest (even in a tie), only conversions to integers choose; denormals in hardware; the status register FST (0x25) with five flags that stay. |
+| 2026-12-23 | Floating-point exceptions 16 .. 20 (NX, UF, OF, DZ, NV), each with an enable in FST, off after reset; precise: the instruction has changed nothing. |

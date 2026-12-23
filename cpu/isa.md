@@ -24,7 +24,8 @@ little-endian.
 | loads and stores | 8, 16, 32 bits | 8, 16, 32, 64 bits; LDR3's constant offset in units of the size |
 | stack caches | | SCF (0x4D) flushes them |
 | vector table | 256 x 4 bytes | 256 x 8 bytes; exceptions 1 .. 63, devices 64 .. 127 |
-| exceptions | 1, 4, 8 .. 13 | also 2, 3, 5, 6, 7, 14; EADDR |
+| exceptions | 1, 4, 8 .. 13 | also 2, 3, 5, 6, 7, 14, 16 .. 20; EADDR |
+| floating point | | 64-bit floats in the normal registers (`fpu.md`, under discussion) |
 | an interrupt's return address | bit 31 = the I flag | ST in bits 44..32; RTI for every handler |
 | nested interrupts | the controller's ISR and EOI | LEVEL in ST, no EOI |
 
@@ -85,7 +86,7 @@ A register is named with 6 bits: bit 5 = 0 for r0 .. r31, 1 for a special regist
 | 0x22 | R | 64 | the top of the return stack |
 | 0x23 | L | 64 | the Lisp allocation pointer (else free to use) |
 | 0x24 | EADDR | 64 | read only: the address that failed (exceptions 2, 3, 7, 14) |
-| 0x25 | | | free |
+| 0x25 | FST | 13 | the float status: flags and enables (`fpu.md`) |
 | 0x26 | FP | 32 | the frame pointer |
 | 0x27 | PC | 32 | read: the next instruction; written: a jump |
 | 0x28 | TMPL | 64 | the low half for DIVS, MULS |
@@ -802,7 +803,9 @@ a JMPL or a JMPM to its handler.
 | 10, 11 | RSP overflow, underflow |
 | 12, 13 | LSP overflow, underflow |
 | 14 | a command to the blitter with its queue full (EADDR) |
-| 15 .. 63 | free |
+| 15 | free |
+| 16 .. 20 | floating point: rounded, too small, too big, division by 0, invalid; only if enabled in FST (`fpu.md`) |
+| 21 .. 63 | free |
 | 64 .. 127 | the devices: 64 + the interrupt controller's number (`../docs/plan.md`, step 5) |
 | 128 .. 255 | system calls |
 
