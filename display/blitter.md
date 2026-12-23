@@ -77,9 +77,10 @@ and destination bit d:
 | `0x6` | src XOR dst | | `0xF` | 1 |
 
 **Alpha** (BLEND, FILL-BLEND), as in the video unit: 255 opaque, 0 transparent;
-`(a · src + (256 − a') · dst) / 256` per colour with a' = a + (a >> 7), in DSP slices.
-On a 32-bit destination its alpha becomes `a + dst_a · (256 − a') / 256`. A 16-bit
-destination has no alpha.
+`(a' · src + (256 − a') · dst) / 256` per colour with a' = a + (a >> 7), in DSP slices.
+On a 32-bit destination its alpha becomes `a + (dst_a · b' + 128) / 256` with b = 255 − a
+and b' = b + (b >> 7): an opaque destination stays opaque. A 16-bit destination has no
+alpha.
 
 **LINE** and **FRAME** keep the destination line they are in and write it when they
 leave it: a flat line goes at the speed of a fill, a steep one about one DDR3 access a
@@ -138,7 +139,8 @@ So a picture can be drawn behind the beam in a single screen, without tearing.
 |---|---|
 | FILL | several hundred MB/s to 1 GB/s: a 1280 x 720 32-bit screen in a few ms |
 | COPY, COPY-KEY | half of FILL (a read and a write a line) |
-| BLEND, ROP | about COPY's: the destination is read as well |
+| FILL-BLEND | about COPY's (a read and a write a line) |
+| BLEND, ROP | about two thirds of COPY's: the destination is read as well (two reads and a write a line) |
 
 ## Registers
 

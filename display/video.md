@@ -96,9 +96,9 @@ Each text cell says, with two flags in byte 1, what its pixels show:
       c = sprite 127 over c, ... , sprite 0 over c
 
 **Alpha:** 8 bits, 255 opaque, 0 transparent. "src over dst" is
-`(a · src + (256 − a') · dst) / 256` per colour, with a' = a + (a >> 7), so that 255 is
-fully opaque; in DSP slices. A layer's or a sprite's global alpha (ALPHA, 255 after
-reset) multiplies each pixel's own alpha.
+`(a' · src + (256 − a') · dst) / 256` per colour, with a' = a + (a >> 7) (0 .. 256, as in
+flo32), so that 255 is fully opaque; in DSP slices. A layer's or a
+sprite's global alpha (ALPHA, 255 after reset) multiplies each pixel's own alpha.
 
 ### The text layer
 
@@ -132,9 +132,10 @@ opaque).
   - A **FLASH** character (a cursor) is drawn with ink and paper swapped while HIDDEN
     is 0, and as it is while HIDDEN is 1; with RATE 0 it stays swapped. It changes its
     colours, not its shape: its collisions are its ink's, whichever way it is drawn.
-- **The fetch:** a line's graphics are fetched only if a cell of it that is shown has a
-  GFX set (known once its text row is in), as in flo32: rows of plain text
-  cost no graphics from the DDR3.
+- **The fetch:** a line's graphics are fetched only if they can be seen: a cell of it
+  that is shown has GFX set (known once its text row is in), or part of the graphics'
+  viewport on this line has no text over it (outside the text's viewport, or text off).
+  So, as in flo32, rows of plain text cost no graphics from the DDR3.
 
 **The fonts:** 16 fonts of 256 characters in block RAM (the font RAM, 64 KB). Each
 character has 16 bytes, one a row, the top row first, bit 7 the pixel on the left;
@@ -176,7 +177,7 @@ numbers and sets SPR_STATUS bit 0 (OVERFLOW).
 |---|---|---|
 | +0 | 15..0 | X (signed, picture pixels; the sprite's left edge) |
 | | 31..16 | Y (signed; its top edge) |
-| +4 | 31..0 | PATTERN: the pattern's address in DDR3 (a multiple of 32) |
+| +4 | 31..0 | PATTERN: the pattern's address in DDR3 (a multiple of 32; for 16 x 16 with 8 bits, of 16) |
 | +8 | 0 | ENABLE |
 | | 2..1 | SIZE: 0 16 x 16, 1 32 x 32, 2 64 x 64 |
 | | 3 | FMT: 0 8 bits through the palette (0 transparent, as in flo32), 1 ARGB8888 |
@@ -185,7 +186,7 @@ numbers and sets SPR_STATUS bit 0 (OVERFLOW).
 | | 9..8 | SCALEY: the same |
 | | 23..16 | PAL_OFS: added to an 8-bit pattern's numbers (but 0) |
 | | 31..24 | ALPHA: the sprite's global alpha |
-| +12 | 15..0 | PSTRIDE: bytes from one pattern row to the next (0: the rows packed, SIZE x bytes a pixel); a sprite sheet with several patterns side by side |
+| +12 | 15..0 | PSTRIDE: bytes from one pattern row to the next (0: the rows packed, SIZE x bytes a pixel); a sprite sheet with several patterns side by side. A multiple of 32; for 16 x 16 with 8 bits, of 16 |
 | | 31..16 | not used |
 
 - **The patterns are in DDR3** (in the write-through region). For each line the video
@@ -206,8 +207,16 @@ taken at the start of the vertical blank. STATUS bit 1 (PENDING) says a shadow i
 waiting; the frame interrupt comes when it has been taken. Double buffering: draw
 into the hidden screen, write GFX_BASE, wait for the frame interrupt.
 
-The copper writes the registers themselves, not their shadows: its writes count on
-the next line.
+The copper writes the registers themselves, not their shadows. When its writes count
+depends on what the register does, as the fetch is a line of the picture ahead:
+
+- what is used while a line is drawn (the palette, BACK, GFX_CTRL's ALPHA and PAL_OFS):
+  on the next output line;
+- what steers the graphics' fetch (GFX_BASE, GFX_STRIDE, GFX_VSIZE, GFX_SCROLL): on the
+  first line of the picture not fetched yet, the one after the next. For a new
+  GFX_BASE from output line n on, WAIT for line n - 1 - SCALE (SCALE 1, 2 or 3);
+- what steers the text's fetch (TXT_BASE, TXT_STRIDE, TXT_VSIZE): on the first row of
+  cells not fetched yet.
 
 ## The copper
 
@@ -283,7 +292,8 @@ All registers are 32 bits wide.
 
 After reset: MODE 3 (1280 x 720), SCALE x2 (640 x 360), HDMI on; text on with 8 x 8
 cells, 80 x 45, viewport the whole picture; graphics, sprites and copper off; the
-palette and fonts 0 .. 4 as in flo32.
+palette's colours and fonts 0 .. 4 as in flo32 (flo32's palette entries are ABGR: red
+and blue change places).
 
 ## Memory and bandwidth
 

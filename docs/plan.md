@@ -26,12 +26,14 @@ with `sdramtest` and `leds`.
   fills or writes one line, one command of Gowin's controller (256 bits) a line. A
   second 16 bytes cost only about 5 ns after the 60 to 100 ns to the first word. What
   in flo32 assumes 16-byte lines (the cache instructions, alignment, the blitter, the
-  FORTH kernel) changes to 32 bytes.
+  FORTH kernel) changes to 32 bytes. *Open:* CJMPL (a jump within the line) has a
+  4-bit target, which reaches only 16 of the 32 bytes.
 - Addresses: 1 GB needs 30 bits; physical addresses stay 32 bits, the PC 32 bits,
   sign-extended to 64.
 - **No second memory.** The optional 32-bit SDRAM from two TANG_SDRAM modules was
   dropped (2026-12-22): the DDR3 is big enough, and the stack caches' sliding windows
-  take care of the stacks' speed. Both 40-pin headers are free for expansion.
+  take care of the stacks' speed. So both 40-pin headers are free of memory: the first
+  is the expansion header (step 5), the second is not assigned yet.
 
 ## Stack caches
 
@@ -43,10 +45,12 @@ with `sdramtest` and `leds`.
   with the D-cache lookup); if so, it reads or writes the stack cache. FP-relative
   locals, PSP/RSP-based LDR/STR and pointers to locals in any register are correct
   without software rules.
-- The window slides by one line: a push past the top line spills the bottom line (if
-  dirty) and reuses it as the new top; a pop below the bottom line fills the line
-  below. A dirty bit per line; lines entirely below SP hold only popped values and are
-  dropped without writing.
+- The window slides by one line ("lower" and "higher" are addresses; the top of the
+  stack is at the low end): a push below the lowest line writes back the highest line
+  (if dirty) and reuses it as the new lowest; a pop above the highest line drops the
+  lowest line and reuses it as the new highest, read from memory on its first access.
+  A dirty bit per line; lines entirely below SP hold only popped values and are dropped
+  without writing.
 - Spills and fills go through the D-cache.
 - **SCF** (stack cache flush), for software (debugging, safety): **a 2-byte opcode**,
   the second byte says which stack caches are flushed, one bit each:
@@ -69,8 +73,10 @@ with `sdramtest` and `leds`.
   interrupt stacks). With I = 1 the interrupt pair is in use; the program's pair stays
   as it is. **No SCF on interrupts or RTI.** All five windows are range-checked, so a
   handler reading the program's stack through memory (the i-names) is correct.
-- **Line states:** free (entirely below SP), clean, dirty, unloaded (in the window,
-  read from memory on its first access).
+- **Line states:** free (nothing in it to keep: entirely below SP, or fresh space after
+  a push or ENTER; never read from memory, dropped without writing), clean, dirty,
+  unloaded (in the window, read from memory on its first access). A write makes a free
+  line dirty.
 - **A write to a stack pointer slides the window**, one line a clock:
   - SP goes down: the highest lines leave the window; dirty ones are written back. New
     lines below the old SP are *free* after a push or ENTER (fresh space, no fill),
@@ -79,8 +85,7 @@ with `sdramtest` and `leds`.
     without writing; new lines above are *unloaded*.
   - A far jump (a task switch with MOVR / MOV2) is the same over all 4 lines: dirty
     live lines written back, the new window unloaded.
-  - So no SCF is needed for stack pointer writes; the SCF opcodes are for debugging and
-    safety.
+  - So no SCF is needed for stack pointer writes; SCF is for debugging and safety.
 
 ## Exceptions, interrupts and the vector table
 
@@ -92,7 +97,7 @@ exceptions** and **64 interrupts** (flo32: 16 and 16), so the ranges change:
 |---|---|---|
 | 0 | reset: the processor starts here; INTR 0 jumps here too | 0 |
 | 1 .. 63 | **exceptions** (EXC n); flo32's numbers kept: 1 an undefined opcode, 4 CONS with the heap full, 8 .. 13 the stack limits of PSP, RSP, LSP (also for iPSP, iRSP, which share the numbers of PSP, RSP); the rest free for new ones (to be assigned with `cpu/isa.md`, e.g. division by zero, a misaligned access, an access outside the memory) | 1 .. 15 |
-| 64 .. 127 | **device interrupts**: 64 + the interrupt controller's number (0 .. 63, step 5) | 16 .. 31 |
+| 64 .. 127 | **device interrupts**: 64 + the interrupt controller's number (0 .. 63, step 5) | 16 .. 31 (32 .. 47 free for more) |
 | 128 .. 255 | **system calls** (INTR n from a program) | 48 .. 255 |
 
 - **8 bytes an entry** (flo32: 4), room for a long jump to anywhere in the 32-bit
@@ -110,8 +115,8 @@ The details (modes, layers, formats, sprites, copper, registers): `../display/vi
 
 - **Output modes:** 640 x 480, 800 x 600, 1024 x 768, 1280 x 720 at 60 Hz,
   1920 x 1080 at 30 Hz (the board's HDMI: up to 720p60 / 1080p30). Each mode shows its
-  picture **x1, x2 or x3**: 1280 x 720 x2 and 1920 x 1080 x3 both give 640 x 360;
-  640 x 480 x2 gives 320 x 240.
+  picture **x1 or x2**, 1920 x 1080 also **x3**: 1280 x 720 x2 and
+  1920 x 1080 x3 both give 640 x 360; 640 x 480 x2 gives 320 x 240.
 - **Colour depths:** 1, 2, 4, 8 bits through the palette; 16 bits (RGB565); 32 bits
   (ARGB8888). The palette's 256 entries are ARGB, so paletted pictures have alpha too.
 - **Layers:**
@@ -150,8 +155,9 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 - In pixels (8, 16, 32 bits), not bytes; sizes up to 4095 x 4095; the colour key in
   the pixel format.
 - **Operations:** FILL, COPY (both directions, any overlap), COPY-KEY, BLEND (alpha,
-  in DSP slices), raster ops (AND, OR, XOR, NOT), COLOUR-EXPAND (1 bit to ink and
-  paper, or ink only: text in any font into the graphics layer), LINE, FRAME, STRETCH.
+  in DSP slices), FILL-BLEND (a see-through panel), raster ops (AND, OR, XOR, NOT),
+  COLOUR-EXPAND (1 bit to ink and paper, or ink only: text in any font into the
+  graphics layer), LINE, FRAME, STRETCH.
 - A clipping rectangle in hardware.
 - A command queue (a FIFO of commands); an interrupt when the queue is empty.
   *Open:* also a chained list of commands in memory.
@@ -178,11 +184,11 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 4. **The display, several resolutions**: a mode register and a table of timings
    (640 x 480, 800 x 600, 1024 x 768, 1280 x 720, 1920 x 1080 at 30 Hz), one PLL a pixel
    clock and a glitch-free switch, the block grid from the mode, line buffers for the
-   widest mode, 8-bit palette plus 16- and 32-bit colour, HDMI sound's N/CTS for each
-   pixel clock.
+   widest mode, 1 to 8 bits through the palette plus 16- and 32-bit colour, HDMI
+   sound's N/CTS for each pixel clock.
 5. **The devices**: keyboard (CH9350), Ethernet (LAN8720); the SD card slot; the serial
-   port through the BL616 (UART0). Extra devices go on the two PMODs and on the first
-   40-pin header (the expansion header). All 3.3 V; the FPGA pins behind them come
+   port through the BL616 (UART0). Extra devices go on the two PMODs and on the 40-pin
+   headers (the first is the expansion header). All 3.3 V; the FPGA pins behind them come
    from the Console's schematic.
 
    **The PMODs** (16 signal pins):
@@ -216,7 +222,9 @@ The details (operations, the queue, registers): `../display/blitter.md`.
      MAX3232 for two ports), RS-485 a transceiver a port.
    - The interrupt inputs (XINT0 .. XINT17): low-active, the FPGA's pull-ups, so
      open-drain outputs can share one; each set to level or falling edge.
-   - The second 40-pin header: free for another expansion.
+   - The second 40-pin header: not assigned yet. *Open:* the Ethernet module (LAN8720,
+     RMII) has no pins on the PMODs or the first header, so it would go here; the
+     CH9350 needs only a serial port (one of UART1 .. UART8, or pins here).
 
    **The interrupt controller: 64 interrupts**, its registers 64 bits wide (a flag and
    an enable bit an interrupt). Lower numbers come first. Interrupt k calls vector
@@ -233,7 +241,7 @@ The details (operations, the queue, registers): `../display/blitter.md`.
    | 9 | SD card |
    | 10, 11 | SPI bus 0, SPI bus 1 |
    | 12, 13 | I2C bus 0, I2C bus 1 |
-   | 14 | memory error (DDR3, stack limits) |
+   | 14 | memory error (DDR3); the stack limits are exceptions 8 .. 13 |
    | 15 | reserved |
    | 16 .. 24 | UART0 .. UART8, one each |
    | 25 .. 31 | reserved |
@@ -261,20 +269,20 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-21 | The board is ordered; until it comes, builds only (no loading). |
 | 2026-12-22 | The DDR3 on the module is the processor's primary memory. |
 | 2026-12-22 | Cache lines of 32 bytes (one DDR3 burst), not flo32's 16. |
-| 2026-12-22 | Stack caches: 4 lines per stack, an SCF opcode per stack; DMA and blitter never touch the stacks. |
+| 2026-12-22 | Stack caches: 4 lines per stack, an SCF opcode per stack (later the same day: one SCF with a mask); DMA and blitter never touch the stacks. |
 | 2026-12-22 | Stack cache coherence: every load and store checks the windows (option A). LSP gets a stack cache too. |
 | 2026-12-22 | Stack pointer writes slide the window (line states free / clean / dirty / unloaded); five stack caches (PSP, RSP, LSP, iPSP, iRSP), no SCF on interrupts. |
-| 2026-12-22 | flo32's new cell layering taken over: LAYER (byte 1, bits 5..4) chooses text / graphics order per cell; BLINK and FLASH (bits 7, 6) as in flo32. |
+| 2026-12-22 | flo32's new cell layering taken over: LAYER (byte 1, bits 5..4) chooses text / graphics order per cell; BLINK and FLASH (bits 7, 6) as in flo32. Later the same day: read as the flags GFX and FRONT. |
 | 2026-12-22 | 64 exceptions: the vector table of 256 entries is 0 reset, 1 .. 63 exceptions, 64 .. 127 device interrupts, 128 .. 255 system calls; 8 bytes an entry, VEC 2 KB aligned. |
-| 2026-12-22 | No SDRAM: the DDR3 is the only memory; both 40-pin headers free for expansion. |
+| 2026-12-22 | No SDRAM: the DDR3 is the only memory; no memory on the 40-pin headers. |
 | 2026-12-22 | The first 40-pin header is the expansion header: 8 serial ports (TX/RX), SPI bus 1 with 8 chip selects (74HC138), I2C bus 1, 11 interrupt inputs. |
 | 2026-12-22 | The interrupt controller has 64 interrupts; its flag and enable registers are 64 bits. |
 | 2026-12-22 | The SDRAM from the two 40-pin modules is optional (build option, off by default). Later the same day: dropped. |
 | 2026-12-22 | SCF: a 2-byte opcode, the second byte a mask of the five stack caches (bit 0 PSP, 1 RSP, 2 LSP, 3 iPSP, 4 iRSP). |
 | 2026-12-22 | LAYER read as two independent flags: bit 5 GFX, bit 4 FRONT (0, 2, 3 as flo32's; LAYER 1 becomes GFX with a blank character). The cell stays 32 bits. |
-| 2026-12-22 | Video: 5 output modes with x1 / x2 / x3; 1 to 32-bit colour; layers text and graphics with alpha, sprites with alpha in front; copper; 128 sprites, patterns in DDR3; write-through with write-combining. Blitter: line-wide, in pixels, FILL / COPY / COPY-KEY / BLEND / ROPs / COLOUR-EXPAND / LINE / FRAME / STRETCH, clipping, command FIFO, synced start. |
+| 2026-12-22 | Video: 5 output modes with x1 / x2 (1920 x 1080 also x3); 1 to 32-bit colour; layers text and graphics with alpha, sprites with alpha in front; copper; 128 sprites, patterns in DDR3; write-through with write-combining. Blitter: line-wide, in pixels, FILL / COPY / COPY-KEY / BLEND / ROPs / COLOUR-EXPAND / LINE / FRAME / STRETCH, clipping, command FIFO, synced start. |
 | 2026-12-21 | Two TANG_SDRAM modules for a 32-bit SDRAM (one comes with the Console, a second to buy). Dropped 2026-12-22. |
 | 2026-12-21 | PMODs: one I2C bus, one SPI bus with 8 chip selects through a 74HC138 (with enable), 7 interrupt inputs. |
 | 2026-12-21 | git keeps each folder's `Makefile`, never `Makefile.txt` (ignored). |
 | 2026-12-21 | `hello` builds with `gw_sh` for GW5AST-138C (`set_device -name GW5AST-138C GW5AST-LV138PG484AC1/I0`): the toolchain works. |
-| | Display modes and colour depths: open. |
+| 2026-12-23 | Descriptions checked: stack limits are exceptions only, not interrupt 14; stack cache lines uncovered by a pop are read on their first access; alpha uses a' = a + (a >> 7) on both sides, as flo32. |
