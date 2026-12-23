@@ -16,11 +16,11 @@ module stage3_tb;
     reg  [63:0] a, b, tmpl, wy, wt;
     reg         cin, anyy, anyt;
     reg  [7:0]  wf;                    // {mask, flags}
-    wire [63:0] y, ty;
+    wire [63:0] y, ys, ty;
     wire [3:0]  fl;
     wire [18:0] ctl;
     aluctl dec (.op(op), .ctl(ctl));
-    alu dut (.ctl(ctl), .a(a), .b(b), .cin(cin), .tmpl(tmpl), .y(y), .tmpl_y(ty), .flags(fl));
+    alu dut (.ctl(ctl), .a(a), .b(b), .cin(cin), .tmpl(tmpl), .y(y), .ys(ys), .tmpl_y(ty), .flags(fl));
 
     // ---------------------------------------------------------------- the multiplier
     reg          sgn, rz, rn;
@@ -61,6 +61,7 @@ module stage3_tb;
         while (r == 10) begin
             #1;
             na = na + 1;
+            if ((op < 14) & (op != 7) & (ys !== wy)) begin $display("op %h: ys", op); bad; end
             if ((!anyy & (y !== wy)) | (!anyt & (ty !== wt)) | (((fl ^ wf[3:0]) & wf[7:4]) !== 4'h0)) begin
                 $display("op %h a %h b %h cin %b tmpl %h: y %h (%h) tmpl %h (%h) VNZC %b (%b)",
                          op, a, b, cin, tmpl, y, wy, ty, wt, fl, wf[3:0]);

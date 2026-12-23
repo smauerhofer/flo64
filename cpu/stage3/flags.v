@@ -1,5 +1,5 @@
 // flags.v: the flags C, Z, N, V of the flo64 processor, in stage 3 (execute): bits 3..0
-// of ST. (E, I and LEVEL, the rest of ST, come with the interrupts.)
+// of ST. (E, I and LEVEL, the rest of ST: status.v.)
 //
 //   f = {V, N, Z, C}. Decode gives each instruction a mask: bit k = 1: flag k takes the
 //   ALU's. The register is written as the instruction leaves execute (en), so the next

@@ -91,6 +91,8 @@ module alu (
     input  wire        cin,
     input  wire [63:0] tmpl,
     output wire [63:0] y,
+    output wire [63:0] ys,             // y of the adder and the logic only: for addresses, the
+                                       // registers of execute and the second write
     output wire [63:0] tmpl_y,
     output wire [3:0]  flags
 );
@@ -148,8 +150,8 @@ module alu (
     wire [6:0] y2 = kind[0] ? pcnt : clz;
 
     // ---------------------------------------------------------------- the result
-    assign y = ({64{s_sum}} & {dtop, dlow})
-             | ({64{s_lg}}  & lg)
+    assign ys = s_lg ? lg : {dtop, dlow};
+    assign y = ({64{s_sum | s_lg}} & ys)
              | ({64{s_sh}}  & y1)
              | ({64{s_sl}}  & {dlow, tmpl[63]})
              | ({64{s_sr}}  & {cy, sum[63:1]})

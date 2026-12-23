@@ -5,17 +5,18 @@
 //   registers, and from there, XORed down to one bit in two steps, to a pin, so that
 //   nothing is optimized away and only the path through the part is long.
 //   WHAT = 0: alu.v with the flags register and a condition; 1: mul.v; 2: the shifter;
-//          3: count.v
+//          3: count.v; 4: path.v, execute's parts connected
 
 module timing #(parameter WHAT = 0) (
     input  wire clk,
     input  wire si,
     output reg  so
 );
-    reg  [203:0] sr;
-    always @(posedge clk) sr <= {sr[202:0], si};
+    localparam W = (WHAT == 4) ? 480 : 204;
+    reg  [W-1:0] sr;
+    always @(posedge clk) sr <= {sr[W-2:0], si};
     // the operands' registers of their own, as in the processor
-    reg  [203:0] x;
+    reg  [W-1:0] x;
     always @(posedge clk) x <= sr;
 
     wire [135:0] out;
@@ -29,7 +30,7 @@ module timing #(parameter WHAT = 0) (
             aluctl d (.op(sr[5:0]), .ctl(c0));
             always @(posedge clk) ctl <= c0;
             alu u (.ctl(ctl), .a(x[69:6]), .b(x[133:70]), .cin(f[0]), .tmpl(x[197:134]),
-                   .y(y), .tmpl_y(ty), .flags(fl));
+                   .y(y), .ys(), .tmpl_y(ty), .flags(fl));
             flags r (.clk(clk), .reset(1'b0), .en(x[198]), .mask(x[202:199]), .alu_flags(fl),
                      .load(x[203]), .old(x[202:199]), .f(f));
             cond c (.cond(x[202:199]), .f(f), .tz(x[198]), .take(take));
@@ -44,6 +45,8 @@ module timing #(parameter WHAT = 0) (
             wire        c, v;
             shifter u (.kind(x[2:0]), .v(x[66:3]), .n(x[72:67]), .cin(x[73]), .y(y), .c(c), .ovf(v));
             assign out = {70'h0, c, v, y};
+        end else if (WHAT == 4) begin : g
+            path u (.clk(clk), .d(sr), .out(out));     // it has its own registers
         end else begin : g
             wire [6:0] l, p;
             count u (.a(x[63:0]), .clz(l), .pcnt(p));

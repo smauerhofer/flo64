@@ -37,8 +37,8 @@ it at the start of its tick. When a check fails (`fault`), in that same tick:
 
 So the instruction has changed nothing, as `isa.md` demands.
 
-**The undo record** goes with an instruction into stage 4: the old value of the stack
-pointer it changes, the old FP, the old ST (13 bits). Nothing more is needed: an
+**The undo record** goes with an instruction into stage 4: the old values of PSP
+and RSP (of the bank in use), LSP, FP and ST (13 bits). Nothing more is needed: an
 instruction that uses the memory changes no other register of execute, and the register
 file is written only in stage 5.
 
@@ -93,6 +93,8 @@ instruction first). I/O is accessed only after the check.
 - **Forwarding** as flo32: an operand comes from stage 4's register, from writeback or from
   the register file; which one is decided a tick early. A value loaded from memory can be
   used one instruction later without waiting; the next instruction waits 1 tick.
+  An instruction that goes on must do the writes it has announced, so NEXT2 at its end
+  writes its counter's 0 again.
 - **ALU:** adder, logic, compare: 64 bits. V = 0 for the logic operations. TADD, TSUB,
   TTAG, CSUB, DIVS, MULS use the same adder.
 - **Shifter:** a funnel of 6 stages (flo32 used the multiplier: LUTs were scarce there). It
@@ -109,6 +111,10 @@ instruction first). I/O is accessed only after the check.
 - **The registers outside the register file:** PSP, RSP, FP, LSP, iPSP, iRSP, the limits,
   HLIM, VEC (32 bits each), TMPL, TMPH (64), ST, and the internal TMP (64). A write
   drops the upper half; the flags come from the 64-bit result before.
+- **Reading one of them** as an operand: the value is chosen a tick early, as the instruction
+  comes from decode, with a write of the instruction before passed on (`sread.v`). So no
+  large multiplexer is in front of the ALU. **Reading ST or TMPL takes 1 tick more** (MOVR T,
+  ST; MOVR T, TMPL; PUSHF), as these two are written from the very end of the ALU.
 - **The stack pointers** have their own small adder: +8, -8, or ENTER's size. A push or a
   pop does not use the ALU's.
 - **ST** holds C Z N V, E, I, LEVEL. INTR and EXC write R = {19 zeros, ST, address}; RTI
@@ -301,8 +307,9 @@ is part of the memory system (`../docs/plan.md`, step 2).
 
 Each part gets a test bench, run once when it is new.
 
-1. `stage3`: ALU, shifter, flags, conditions, multiplier (done, below); then forwarding, the
-   stack pointers and the other registers of execute. The FPU (`fpu`)
+1. `stage3`: ALU, shifter, flags, conditions, multiplier, forwarding, the stack
+   pointers and the other registers of execute (done, below). `execute.v`, which connects
+   them, comes with `stage2`, as the decoder's control word decides its shape. The FPU (`fpu`)
    is a part of its own, tested against the PC's floats; it joins after step 6.
 2. `stage2`: register file, decoder, sequencer.
 3. `stage1`: fetch with the line store.
@@ -316,19 +323,36 @@ Each part gets a test bench, run once when it is new.
 
 ## What is built
 
-**`stage3`** (2026-12-23): the parts of execute without forwarding. `make test` there checks
-them against `model.py`, written from `isa.md`: 181,040 ALU tests, 48,648 products, all
-conditions and the flags, without an error. `make timing` puts each part between registers
+**`stage3`** (2026-12-23): all parts of execute, not yet connected. `make -j3 test` there checks
+them, without an error:
+
+- the ALU and the multiplier against `model.py`, written from `isa.md`: 181,040 ALU tests,
+  48,648 products, all conditions and the flags
+- forwarding with a small random pipeline: 149,480 instructions with stalls, waits for
+  loads, jumps and 6,199 faults
+- the stack pointers, limits, ST and the others with random operations against a model:
+  108,263 checks, all six stack exceptions, 30,591 times undone
+
+`make timing` puts each part between registers
 and through Gowin's place and route, for the slow corner of the chip:
 
 | part | files | LUTs | DSP blocks | highest clock |
 |---|---|---|---|---|
-| the ALU with shifter, counters, flags and conditions | `alu.v`, `shifter.v`, `count.v`, `flags.v`, `cond.v` | 3,089 | 0 | 76.7 MHz (13.0 ns) |
+| the ALU with shifter, counters, flags and conditions | `alu.v`, `shifter.v`, `count.v`, `flags.v`, `cond.v` | 3,100 | 0 | 77.0 MHz (13.0 ns) |
 | the shifter alone | `shifter.v` | 1,741 | 0 | 79.6 MHz |
 | the counters alone | `count.v` | 208 | 0 | 118 MHz |
 | the multiplier | `mul.v` | 406 | 12 | 97.6 MHz |
+| **the whole path** of execute, without the multiplier | the ALU's and `forward.v`, `sread.v`, `stackregs.v`, `limits.v`, `status.v`, `specials.v` | 6,514 | 0 | **52.8 MHz** (18.9 ns) |
 
-The LUTs include a few for the test around the part. At 50 MHz (20 ns) the ALU leaves 7 ns
-for forwarding, which comes in front of it. Two changes brought it from 56 to 77 MHz: the
-control wires from decode, and a zero flag that does not wait for the adder's carry. Not yet
-tried on the board.
+The LUTs include a few for the test around the part. Two changes brought the
+ALU from 56 to 77 MHz: the control wires from decode, and a zero flag that does not wait
+for the adder's carry.
+
+**The whole path** (`timing/path.v`) is forwarding, the ALU, its result back into forwarding
+and into the stack pointers, a jump, the stack check in stage 4 and its undo. 50 MHz are
+met with 1.1 ns to spare. That is little: in the full processor stage 4's stall and its
+other checks come into the same tick, and the chip is fuller. The longest path is an
+operand from forwarding through the adder. If it gets too long, the forwarding of a value
+written into a stack pointer or taken as a jump's address can wait a tick.
+
+Not yet tried on the board.

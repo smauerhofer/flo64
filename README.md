@@ -26,7 +26,7 @@ the board.
 
 2026-12-23: the instruction set, the processor, the address map and every device have a
 description (the table below), checked against each other. The processor's first part, the ALU,
-shifter, flags, conditions and multiplier of `cpu/stage3`, is written and simulated, and
+shifter, flags, conditions, multiplier, forwarding and stack pointers of `cpu/stage3`, is written and simulated, and
 Gowin gives its size and speed (`cpu/cpu.md`, "What is built"). Not yet on the board.
 
 The first test is `hello`: "flo64" on the serial port once a second. Its test bench
@@ -46,7 +46,7 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `hello/Makefile` | `make sim`, `make board`, `make load`, `make clean` |
 | `cpu/isa.md` | the instruction set |
 | `cpu/cpu.md` | the processor's design: pipeline, checks, stack caches, caches; what is built |
-| `cpu/stage3` | execute's parts: `alu.v`, `shifter.v`, `count.v`, `cond.v`, `flags.v`, `mul.v`; `stage3_tb.v` and `model.py` test them; `make test`, `make timing` |
+| `cpu/stage3` | execute's parts: `alu.v`, `shifter.v`, `count.v`, `cond.v`, `flags.v`, `mul.v`, forwarding `forward.v`, its registers `sread.v`, `stackregs.v`, `limits.v`, `status.v`, `specials.v`; tested by `stage3_tb.v` with `model.py` and by `regs_tb.v`; `make test`, `make timing` |
 | `computer/board.md` | the board's registers: version, clock, buttons, LEDs (not built yet) |
 | `spi/spi.md`, `i2c/i2c.md` | the SPI buses, the SD card and the flash; the I2C buses (not built yet) |
 | `cpu/irqc.md`, `extint/extint.md` | the interrupt controller and the interrupt inputs (not built yet) |
