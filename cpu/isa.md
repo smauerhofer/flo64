@@ -25,7 +25,7 @@ little-endian.
 | stack caches | | SCF (0x4D) flushes them |
 | vector table | 256 x 4 bytes | 256 x 8 bytes; exceptions 1 .. 63, devices 64 .. 127 |
 | exceptions | 1, 4, 8 .. 13 | also 2, 3, 5, 6, 7, 14, 16 .. 20; EADDR |
-| floating point | | 64-bit floats in the normal registers (`fpu.md`, under discussion) |
+| floating point | | 64-bit floats in the normal registers: 0x5A, 0xB0 .. 0xB6, 0xF0 .. 0xF5 (`fpu.md`) |
 | an interrupt's return address | bit 31 = the I flag | ST in bits 44..32; RTI for every handler |
 | nested interrupts | the controller's ISR and EOI | LEVEL in ST, no EOI |
 
@@ -254,6 +254,7 @@ into S; "push R" and "pop R" the same on the return stack.
 | 0x57 | 2 | CMPR | the flags of - | C Z N V |
 | 0x58 | 2 | LSLI, LSRI, ASLI, ASRI | T shifted by a constant 0 .. 63 | C Z N V |
 | 0x59 | 2 | ROLI, RORI, ROCLI, ROCRI | T rotated by a constant 0 .. 63 | C Z N V |
+| 0x5A | 2 | FADD, FSUB, FMUL, FDIV, FCMP, ... | floating point on T and S | FCMP: C Z N V |
 | 0x7F | 2 | CLRC .. SETE | EXT: clear or set one flag, or E | one |
 | 0x80 | 3 | LIT16 | T = a signed 16-bit constant | |
 | 0x81 | 3 | CBR | conditional branch, 12-bit offset | |
@@ -288,6 +289,13 @@ into S; "push R" and "pop R" the same on the return stack.
 | 0xA1 | 3 | MAX2 | the larger, signed | C Z N V |
 | 0xA2 | 3 | MINU2 | the smaller, unsigned | C Z N V |
 | 0xA3 | 3 | MAXU2 | the larger, unsigned | C Z N V |
+| 0xB0 | 3 | FADD2 | dst = dst + src, floats | |
+| 0xB1 | 3 | FSUB2 | dst = dst - src | |
+| 0xB2 | 3 | FMUL2 | dst = dst * src | |
+| 0xB3 | 3 | FDIV2 | dst = dst / src | |
+| 0xB4 | 3 | FCMP2 | the flags of dst compared with src | C Z N V |
+| 0xB5 | 3 | FMIN2, FMAX2 | dst = the smaller, the larger float | |
+| 0xB6 | 3 | FSQRT2 .. FNARROW2 | dst = an operation on the float src | |
 | 0xC0 | 4 | LIT24 | T = a signed 24-bit constant | |
 | 0xC1 | 4 | CBRL | conditional branch, 20-bit offset | |
 | 0xC2 | 4 | JSRL | call, 24-bit offset | |
@@ -319,6 +327,12 @@ into S; "push R" and "pop R" the same on the return stack.
 | 0xE1 | 4 | MAX3 | the larger, signed | C Z N V |
 | 0xE2 | 4 | MINU3 | the smaller, unsigned | C Z N V |
 | 0xE3 | 4 | MAXU3 | the larger, unsigned | C Z N V |
+| 0xF0 | 4 | FADD3 | dst = src1 + src2, floats | |
+| 0xF1 | 4 | FSUB3 | dst = src1 - src2 | |
+| 0xF2 | 4 | FMUL3 | dst = src1 * src2 | |
+| 0xF3 | 4 | FDIV3 | dst = src1 / src2 | |
+| 0xF4 | 4 | FMA3, FMS3, FNMA3 | multiply and add to dst, rounded once | |
+| 0xF5 | 4 | FMIN3, FMAX3 | dst = the smaller, the larger float | |
 
 Flags that are not named do not change. flo32's 0x41 (CJMPL), 0x45 (LITH) and 0x47 (SHI)
 stay undefined, so that old code raises exception 1.
@@ -578,6 +592,76 @@ Every one exists by 1 (0x20 .. 0x27), by a constant and by a register:
 - Z and N of the result.
 - V: LSL and ASL 1 if v * 2^n does not fit in 64 bits (signed), i.e. the top n + 1 bits
   of v are not all equal; the others 0. With V = 0 LSL and ASL give the same result.
+
+## Floating point
+
+Floats have 64 bits (IEEE 754 double) and lie in the register file and on the stacks as any
+cell. Rounding, special results, the status FST and exceptions 16 .. 20 are in `fpu.md`. All
+operands are in the register file (r0 .. r31, T, S, R, L). Only the compares change C Z N V.
+
+### On the stack (0x5A)
+
+    byte 1   the operation, 0 .. 255; one not named here does nothing
+
+| byte 1 | instruction | |
+|---|---|---|
+| 0 | FSQRT | T = the square root of T |
+| 1 | FNEG | T with its sign bit inverted |
+| 2 | FABS | T with its sign bit 0 |
+| 3 | ITOF | the signed 64-bit integer in T to a float |
+| 4 | FTOI | the float in T to a signed integer, rounded to the nearest (the even one in a tie) |
+| 5 | FTOIZ | towards 0 |
+| 6 | FTOID | down |
+| 7 | FTOIU | up |
+| 8 | FWIDE | the 32-bit float in T[31:0] to 64 bits |
+| 9 | FNARROW | T to a 32-bit float; T[63:32] = 0 |
+| 16 | FADD | T = S + T, pop S |
+| 17 | FSUB | T = S - T, pop S |
+| 18 | FMUL | T = S * T, pop S |
+| 19 | FDIV | T = S / T, pop S |
+| 20 | FCMP | the flags of S compared with T; both stay |
+| 21 | FMIN | T = the smaller of S and T, pop S |
+| 22 | FMAX | T = the larger, pop S |
+
+### With registers (0xB0 .. 0xB6, 0xF0 .. 0xF5)
+
+Layout as ADD2 and ADD3; opx is 00 where nothing else is said.
+
+    0xB5   FMIN2 dst, src            opx 00 FMIN2, 01 FMAX2
+    0xB6   FSQRT2 .. FNARROW2 dst, src
+           byte 1   bits 7..6: the operation's bits 3..2    bits 5..0: dst
+           byte 2   bits 7..6: the operation's bits 1..0    bits 5..0: src
+           the operation: 0 .. 9 as on the stack
+    0xF4   byte 1   opx, dst    byte 2   src1    byte 3   src2
+           opx 00 FMA3    dst = dst + src1 * src2
+               01 FMS3    dst = src1 * src2 - dst
+               10 FNMA3   dst = dst - src1 * src2
+    0xF5   opx 00 FMIN3, 01 FMAX3
+
+### Compare
+
+FCMP, FCMP2: less N = 1; equal Z = 1, C = 1; greater C = 1; unordered (one is NaN) C = 1,
+V = 1; the other flags 0. The assembler has names for the conditions that fit:
+
+| FEQ | FNE | FLT | FLE | FGT | FGE | FUN |
+|---|---|---|---|---|---|---|
+| EQ | NE | MI | LS | GT | GE | VS |
+
+    FCMP                ; S < T ?
+    SET   FLT           ; T = -1 if so, 0 if not, also for NaN
+
+### Examples
+
+    LDRW    T, r3       ; a 32-bit float from memory
+    FWIDE
+
+    ; the sum of x[i] * y[i] in R; r1, r2 the addresses, r3 the count - 1
+    l:  LDR     T, r1
+        LDR     S, r2
+        ADDI2   r1, 8
+        ADDI2   r2, 8
+        FMA3    R, S, T
+        NEXT2   r3, l
 
 ## Loads and stores
 
@@ -1029,3 +1113,6 @@ up. `LDR3 T, LSP, 8` reads its top. The interrupts do not use it.
 | CELL+ | ( a -- a+8 ) | INCW |
 | CELLS | ( n -- 8n ) | LSLI 3 |
 | execute | ( a -- ) | PUSH DROP EXEC |
+| F+ F- F* F/ | ( a b -- c ) | FADD, FSUB, FMUL, FDIV |
+| F< | ( a b -- f ) | FCMP NIP SET FLT |
+| S>F, F>S | ( n -- r ), ( r -- n ) | ITOF, FTOIZ |

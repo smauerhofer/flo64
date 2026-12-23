@@ -100,11 +100,14 @@ The instruction set is in `../cpu/isa.md`; here are the decisions behind it.
   | 0x4E, 0x4F | 2 | CJMPL0, CJMPL1 |
   | 0x58 | 2 | LSLI, LSRI, ASLI, ASRI |
   | 0x59 | 2 | ROLI, RORI, ROCLI, ROCRI |
+  | 0x5A | 2 | floating point on the stack |
   | 0x9D, 0x9E, 0x9F | 3 | ASL2, ROCL2, ROCR2 |
+  | 0xB0 .. 0xB6 | 3 | floating point: FADD2 .. FNARROW2 |
   | 0xC7 | 4 | LITX24 |
   | 0xCA | 4 | JSRM |
   | 0xCB | 4 | JMPM |
   | 0xDD, 0xDE, 0xDF | 4 | ASL3, ROCL3, ROCR3 |
+  | 0xF0 .. 0xF5 | 4 | floating point: FADD3 .. FMAX3 |
 
   flo32's 0x41 (CJMPL), 0x45 (LITH) and 0x47 (SHI) stay undefined, so that old code
   raises exception 1.
@@ -467,8 +470,9 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-23 | `cpu/perf.md`: 21 performance counters of 48 bits, for the ticks, the caches and the stack caches; MAIN leaves out the interrupts' handlers. |
 | 2026-12-23 | All descriptions checked against each other. Fixed: the memory error's flag can be cleared; a reset does not load the boot RAM again, so the loader sets its variables itself; the write-through region is not kept in the D-cache; BOOT_LOCK waits for the stack caches' last line. |
 | 2026-12-23 | A push or pop with its cell in the I/O raises exception 3. A device's register accessed with a wrong width: a load gives 0, a store does nothing, no side effects. |
-| 2026-12-23 | The processor gets an FPU for 64-bit floats, with stages of its own (`cpu/fpu.md`, under discussion). The floats live in the normal registers and stacks. |
+| 2026-12-23 | The processor gets an FPU for 64-bit floats, with stages of its own (`cpu/fpu.md`). The floats live in the normal registers and stacks. |
 | 2026-12-23 | Float compare: less N, equal Z and C, greater C, unordered (NaN) C and V; the assembler's names FEQ, FNE, FLT (MI), FLE (LS), FGT, FGE, FUN (VS). |
 | 2026-12-23 | Floats: always rounded to nearest (even in a tie), only conversions to integers choose; denormals in hardware; the status register FST (0x25) with five flags that stay. |
 | 2026-12-23 | Floating-point exceptions 16 .. 20 (NX, UF, OF, DZ, NV), each with an enable in FST, off after reset; precise: the instruction has changed nothing. |
 | 2026-12-23 | While the FPU works, other instructions run on; one that needs a pending result waits. With OF, UF or NX enabled the processor holds, so the exceptions stay precise; DZ and NV are seen at the start. |
+| 2026-12-23 | Floating-point opcodes: 0x5A (17 operations on the stack), 0xB0 .. 0xB6, 0xF0 .. 0xF5 with multiply-add. The FPU's design is complete. |
