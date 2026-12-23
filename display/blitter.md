@@ -146,7 +146,7 @@ So a picture can be drawn behind the beam in a single screen, without tearing.
 
 ## Registers
 
-Offsets from the blitter's base address (in the address map, not decided yet). All
+Offsets from the blitter's base address, `7000_F000` (`../computer/address-map.md`). All
 registers are 32 bits wide.
 
 | offset | name | what |

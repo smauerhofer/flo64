@@ -631,12 +631,25 @@ one of base and offset must then be outside it.
 
 An access must be at a multiple of its size, else it raises **exception 2**. An address
 is 32 bits, zero-extended: when the upper 32 bits are not 0, or nothing is at the address
-(no DDR3, boot RAM or I/O), the access raises **exception 3**. Both put the address into
+(no boot RAM, DDR3 or I/O), the access raises **exception 3**; so does a store into the
+boot RAM once it is read-only (`../computer/address-map.md`). Both put the address into
 **EADDR**. This holds for every load and store, the stacks' and the Lisp instructions'
 included. The instruction has then changed nothing; so one of several steps checks all its
 addresses in the first.
 
 No load or store changes a flag.
+
+### Code that a program writes
+
+A program may write code and run it (the FORTH compiler, `DOES>`, the boot loader). The
+hardware keeps the instruction cache in step: every store drops the line it changes from
+the instruction cache and from fetch, also when that line is just being filled; and a
+line that the instruction cache lacks comes from the data cache if it is there.
+
+- The new code is seen **from the next jump, call or return on**: the instructions right
+  behind the store may already be in the pipeline.
+- **Not seen:** what the blitter writes, and what is still in a stack cache. Neither may
+  hold code.
 
 ## Jumps, calls and loops
 
@@ -747,16 +760,16 @@ loop at the start of a line. The bytes after it can be reached by a jump only.
 ### The vector table
 
 Entry n is at **VEC + 8n**, 256 entries of 8 bytes. VEC is 2 KB aligned (bits 10..0 are
-0, a write drops them). After reset VEC is the start of the boot RAM (its address comes
-with the address map), and the processor starts at entry 0. An entry is normally a JMPL
-or a JMPM to its handler.
+0, a write drops them). After reset VEC is 0, the start of the boot RAM
+(`../computer/address-map.md`), and the processor starts at entry 0. An entry is normally
+a JMPL or a JMPM to its handler.
 
 | n | what |
 |---|---|
 | 0 | reset; INTR 0 jumps here too |
 | 1 | an undefined opcode |
 | 2 | a misaligned load or store (EADDR) |
-| 3 | a load or store outside the memory (EADDR) |
+| 3 | a load or store outside the memory, or a store into the read-only boot RAM (EADDR) |
 | 4 | CONS: the heap is full |
 | 5 | a jump, call or RET to an address outside the memory |
 | 6 | division by zero (reserved for a later DIV) |

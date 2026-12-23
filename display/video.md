@@ -253,7 +253,7 @@ IRQ_CTRL bits 0, 1, 3 enable them; bit 2 makes the line interrupt come on every 
 
 ## Registers
 
-Offsets from the video unit's base address (in the address map, not decided yet).
+Offsets from the video unit's base address, `7010_0000` (`../computer/address-map.md`).
 All registers are 32 bits wide.
 
 | offset | name | what |

@@ -108,6 +108,7 @@ The instruction set is in `../cpu/isa.md`; here are the decisions behind it.
 
   flo32's 0x41 (CJMPL), 0x45 (LITH) and 0x47 (SHI) stay undefined, so that old code
   raises exception 1.
+- **The address map:** `../computer/address-map.md`.
 - Addresses: 1 GB needs 30 bits; physical addresses stay 32 bits, the PC 32 bits,
   **zero-extended** to 64: the upper 32 bits of an address in a register are 0.
 - **No second memory.** The optional 32-bit SDRAM from two TANG_SDRAM modules was
@@ -190,7 +191,7 @@ exceptions** and **64 interrupts** (flo32: 16 and 16), so the ranges change:
   |---|---|---|
   | 1 | an undefined opcode | as flo32 |
   | 2 | a misaligned load or store: LDR / STR not at a multiple of 8, LDRW / STRW of 4, LDRH / STRH of 2 | new (flo32 ignores the low address bits) |
-  | 3 | a load or store outside the memory: no DDR3, boot RAM or I/O at the address, or its upper 32 bits are not 0 | new |
+  | 3 | a load or store outside the memory: no DDR3, boot RAM or I/O at the address, or its upper 32 bits are not 0; a store into the boot RAM after the boot | new |
   | 4 | CONS with the heap full | as flo32 |
   | 5 | a jump, call or RET to an address outside the memory | new |
   | 6 | division by zero: reserved for a later DIV (today only `EXC 6`) | new |
@@ -283,7 +284,9 @@ The details (operations, the queue, registers): `../display/blitter.md`.
    4. **DDR3** (`ddr3test`): calibration, then patterns over the whole 1 GB. The biggest
       new piece; simulated against a DDR3 model.
 2. **The memory system on DDR3**: the controller in its own clock domain, the cache with
-   one burst a line; separate instruction and data caches; a bigger boot block RAM.
+   one burst a line; separate instruction and data caches, kept
+   in step by hardware: a store drops its line from the instruction cache, and a fetch
+   that misses there looks in the data cache first; a bigger boot block RAM.
 3. **The processor on the board**: flo32's five stages at 64 bits, the multiplier in DSP
    slices, a smoke test in the boot block RAM; then raise the clock.
 4. **The display, several resolutions**: a mode register and a table of timings
@@ -417,3 +420,6 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-23 | Every interrupt and exception saves ST (flags, E, I) in the return address, from bit 32 up; RTI restores it, for every kind of handler. |
 | 2026-12-23 | Lisp tags: low 2 bits 00 a fixnum (62 bits), else 3 bits: 001 cons, 010 object, 011 immediate, 101, 110, 111 free. |
 | 2026-12-23 | Nested interrupts: LEVEL in ST (bits 12..6: 64 - k of the running handler, 0 none), saved in the return address (bits 44..32 with the rest of ST) and restored by RTI; no EOI. |
+| 2026-12-23 | The address map: boot RAM of 64 KB at 0 (reset), DDR3 from $0001_0000 to $3FFF_FFFF (its first 64 KB lie under the boot RAM), I/O at $7000_0000, the write-through region of 64 MB at $3C00_0000 after reset. |
+| 2026-12-23 | All of the boot RAM ($0000 to $FFFF) is read-only after the boot: BOOT_LOCK, set by the boot loader, cleared only by reset; a store there raises exception 3. |
+| 2026-12-23 | Code a program writes: the hardware keeps the instruction cache in step with every store; seen from the next jump, call or return on. Not for the blitter's writes or code in a stack cache. |
