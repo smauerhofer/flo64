@@ -465,3 +465,4 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-23 | `cpu/perf.md`: 21 performance counters of 48 bits, for the ticks, the caches and the stack caches; MAIN leaves out the interrupts' handlers. |
 | 2026-12-23 | All descriptions checked against each other. Fixed: the memory error's flag can be cleared; a reset does not load the boot RAM again, so the loader sets its variables itself; the write-through region is not kept in the D-cache; BOOT_LOCK waits for the stack caches' last line. |
 | 2026-12-23 | A push or pop with its cell in the I/O raises exception 3. A device's register accessed with a wrong width: a load gives 0, a store does nothing, no side effects. |
+| 2026-12-23 | The processor gets an FPU for 64-bit floats, with stages of its own (`cpu/fpu.md`, under discussion). The floats live in the normal registers and stacks. |
