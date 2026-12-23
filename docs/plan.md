@@ -132,6 +132,9 @@ The instruction set is in `../cpu/isa.md`; here are the decisions behind it.
   lowest line and reuses it as the new highest, read from memory on its first access.
   A dirty bit per line; lines entirely below SP hold only popped values and are dropped
   without writing.
+- **Three rules** (`../cpu/cpu.md`): the window starts at the line of the top cell in
+  memory (SP + 8); a line is in at most one stack cache; a stack's area begins at a
+  multiple of 32.
 - Spills and fills go through the D-cache.
 - **SCF** (stack cache flush), for software (debugging, safety): **a 2-byte opcode**,
   the second byte says which stack caches are flushed, one bit each:
@@ -161,10 +164,10 @@ The instruction set is in `../cpu/isa.md`; here are the decisions behind it.
   - SP goes down: the highest lines leave the window; dirty ones are written back. New
     lines below the old SP are *free* after a push or ENTER (fresh space, no fill),
     *unloaded* after any other write.
-  - SP goes up (pop, LEAVE, RET, an add): lines below the new SP become free, dropped
-    without writing; new lines above are *unloaded*.
-  - A far jump (a task switch with MOVR / MOV2) is the same over all 4 lines: dirty
-    live lines written back, the new window unloaded.
+  - SP goes up (pop, LEAVE, RET, ADDI2, INCR, INCWR): lines below the new SP become
+    free, dropped without writing; new lines above are *unloaded*.
+  - Any other write (a task switch with MOVR / MOV2) changes all 4 lines: the dirty ones
+    are written back, the new window is unloaded.
   - So no SCF is needed for stack pointer writes; SCF is for debugging and safety.
 
 ## Exceptions, interrupts and the vector table
@@ -190,7 +193,7 @@ exceptions** and **64 interrupts** (flo32: 16 and 16), so the ranges change:
   | n | exception | |
   |---|---|---|
   | 1 | an undefined opcode | as flo32 |
-  | 2 | a misaligned load or store: LDR / STR not at a multiple of 8, LDRW / STRW of 4, LDRH / STRH of 2 | new (flo32 ignores the low address bits) |
+  | 2 | a misaligned load or store: LDR / STR not at a multiple of 8, LDRW / STRW of 4, LDRH / STRH of 2; CONS with L - 1 not at a multiple of 16 | new (flo32 ignores the low address bits) |
   | 3 | a load or store outside the memory: no DDR3, boot RAM or I/O at the address, or its upper 32 bits are not 0; a store into the boot RAM after the boot | new |
   | 4 | CONS with the heap full | as flo32 |
   | 5 | a jump, call or RET to an address outside the memory | new |
@@ -209,7 +212,8 @@ exceptions** and **64 interrupts** (flo32: 16 and 16), so the ranges change:
   - 2 is always on. A tagged pointer used with LDR / STR must lose its tag first; CAR,
     CDR, RPLACA and RPLACD make aligned addresses themselves.
   - **A fault while entering an exception** (EXC's push of R with RSP outside the memory
-    or misaligned): the processor jumps to entry 0 (reset), without a push.
+    or misaligned): the processor jumps to entry 0, without a push, with E = 0; all else stays,
+    EADDR too.
 - The interrupt controller hands the processor 64 + its number; its registers are 64
   bits (IRQ_FLAGS, IRQ_ENABLE, ...; step 5).
 
@@ -423,3 +427,8 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-23 | The address map: boot RAM of 64 KB at 0 (reset), DDR3 from $0001_0000 to $3FFF_FFFF (its first 64 KB lie under the boot RAM), I/O at $7000_0000, the write-through region of 64 MB at $3C00_0000 after reset. |
 | 2026-12-23 | All of the boot RAM ($0000 to $FFFF) is read-only after the boot: BOOT_LOCK, set by the boot loader, cleared only by reset; a store there raises exception 3. |
 | 2026-12-23 | Code a program writes: the hardware keeps the instruction cache in step with every store; seen from the next jump, call or return on. Not for the blitter's writes or code in a stack cache. |
+| 2026-12-23 | The processor checks addresses and stack limits in stage 4 (memory), not in execute; an undo record (old stack pointer, FP, ST) takes back what a failing instruction changed in execute. |
+| 2026-12-23 | Stack caches: the window starts at the line of SP + 8; a line is in at most one stack cache; a stack's area begins at a multiple of 32. |
+| 2026-12-23 | A fault while entering an exception or interrupt: entry 0, no push, E = 0; the other registers and EADDR stay. |
+| 2026-12-23 | CONS raises exception 2 when L - 1 is not a multiple of 16. |
+| 2026-12-23 | The processor's starting values (`cpu/cpu.md`): I-cache and D-cache 32 KB each, 2 ways; MUL and SMUL in 3 ticks; 50 MHz, raised later. |

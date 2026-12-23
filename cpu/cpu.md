@@ -3,7 +3,6 @@
 How the processor does what `isa.md` says. A first design (2026-12-23): nothing is built
 yet, and no size or speed here is measured. It is flo32's processor
 (`../../flo32/cpu/cpu.md`) at 64 bits; this file says what is kept and what changes.
-Choices not yet confirmed are marked **(to confirm)** and listed at the end.
 
 ## The pipeline
 
@@ -22,7 +21,7 @@ ticks and one decided in decode 1. The names of the signals (`f_*`, `d_*`, `x_*`
 **The big change is in stage 4:** every check of an address or a stack limit moves there
 from execute.
 
-### Why the checks are in stage 4 (to confirm)
+### Why the checks are in stage 4
 
 flo32 forwards, adds, compares with the limits and enables the registers in one tick: its
 slowest path (17 to 19 ns, at 32 bits). flo64 would add to it: 64-bit adders, and
@@ -102,7 +101,7 @@ instruction first). I/O is accessed only after the check.
       ROCL n:   v << n  |  C << (n - 1)   |  v >> (65 - n)      (n = 0: v)
       ROCR n:   v >> n  |  C << (64 - n)  |  v << (65 - n)
 
-- **MUL, SMUL** hold execute for **3 ticks (to confirm)**: 64 x 64 bits are several DSP
+- **MUL, SMUL** hold execute for **3 ticks**: 64 x 64 bits are several DSP
   slices, with registers between the partial products and their sum. How many slices, is
   to be found with Gowin's DSP guide and `multest`, a small test of its own.
 - **CLZ, PCNT:** one tick; two if they are the slowest path.
@@ -141,7 +140,7 @@ Exceptions 2 and 3 write the address into EADDR.
 
 **A fault of an INTR or EXC itself** (its push of R fails): the jump goes to entry 0
 instead, the undo as always, and E = 0, so no device comes in there. EADDR keeps the
-first fault's address. **(to confirm)**
+first fault's address.
 
 ### Where an access goes
 
@@ -165,9 +164,8 @@ holds nothing.
 - An **unloaded** line is read from the D-cache at its first access.
 
 A model (Python, random pushes, pops, frames, loads, stores and task switches on three
-stacks side by side, 400 runs of 20,000 steps) found three rules that the plan does not
-have; with them every run was right, without the second or the third nearly every run
-failed **(to confirm)**:
+stacks side by side, 400 runs of 20,000 steps) found three rules; with them every run was
+right, without the second or the third nearly every run failed:
 
 1. **The window starts at the line of the top cell in memory** (SP + 8), not at the line
    of SP. A full stack's SP points below its area, into something else's line.
@@ -183,7 +181,8 @@ failed **(to confirm)**:
 
 | the write | old lines below the new window | new lines |
 |---|---|---|
-| push, ENTER; ADDI2, DECR, DECWR down | | free |
+| push, ENTER | | free |
+| ADDI2, DECR, DECWR down | | unloaded |
 | pop, LEAVE; ADDI2, INCR, INCWR up | dropped: they held popped cells | unloaded |
 | any other (MOVR, MOV2, ADDR, ...): a task switch | dirty ones written back | unloaded |
 
@@ -196,7 +195,7 @@ store waits while the buffer is full. A store to the I/O waits until it is done.
 
 | | I-cache | D-cache |
 |---|---|---|
-| size | 32 KB **(to confirm)** | 32 KB **(to confirm)** |
+| size | 32 KB | 32 KB |
 | ways | 2 | 2 |
 | line | 32 bytes | 32 bytes |
 | writes | none | write-back; through in the write-through region |
@@ -240,7 +239,7 @@ Later, once the processor runs and the counters show what it brings.
 
 ## Clocks
 
-The processor starts at the board's **50 MHz (to confirm)**, without a PLL. Then it is
+The processor starts at the board's **50 MHz**, without a PLL. Then it is
 raised as far as it routes. The DDR3 controller has its own clock; what lies between them
 is part of the memory system (`../docs/plan.md`, step 2).
 
@@ -258,14 +257,3 @@ Each part gets a test bench, run once when it is new.
    interrupts (`irq_tb`).
 6. On the board: the boot RAM, the serial port and a smoke test.
 7. The I-cache and D-cache, with the DDR3.
-
-## To confirm
-
-1. **The checks in stage 4** with the undo record, not in execute.
-2. **The stack caches' three rules**, above all that a stack's area begins at a multiple of
-   32.
-3. **A fault while entering an exception** also sets E = 0 and keeps EADDR.
-4. **CONS** raises exception 2 when L - 1 is not a multiple of 16.
-5. **The caches:** 32 KB each, 2 ways.
-6. **MUL and SMUL** in 3 ticks.
-7. **50 MHz** to begin with.

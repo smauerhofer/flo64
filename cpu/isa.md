@@ -158,7 +158,9 @@ pointer points to the **next free cell**:
 
 A stack pointer is a multiple of 8. The upper cells of each stack are in its stack cache
 (`../docs/plan.md`, "Stack caches"); every load and store sees them, so programs need not
-know.
+know, but for one rule: **a stack's area begins at a multiple of 32** (its lowest address;
+the upper end may be at any multiple of 8). A push into a new line does not read the line,
+so other data in the same line below the stack would be lost.
 
 In the descriptions, "push S" means onto the parameter stack in memory, "pop S" a pop
 into S; "push R" and "pop R" the same on the return stack.
@@ -628,7 +630,7 @@ one of base and offset must then be outside it.
 
 ### Alignment and addresses
 
-An access must be at a multiple of its size, else it raises **exception 2**. An address
+An access must be at a multiple of its size (CONS: of 16), else it raises **exception 2**. An address
 is 32 bits, zero-extended: when the upper 32 bits are not 0, or nothing is at the address
 (no boot RAM, DDR3 or I/O), the access raises **exception 3**; so does a store into the
 boot RAM once it is read-only (`../computer/address-map.md`). Both put the address into
@@ -825,7 +827,11 @@ there: the address in R is the bad one, and the jump or call before it is done.
 
 INTR and EXC are not checked against the stack limits, so a handler can always be entered
 (leave a few cells free below RSPL and iRSPL). If the push itself fails (RSP misaligned or
-outside the memory), the processor jumps to entry 0 without a push.
+outside the memory), the processor jumps to entry 0 without a push, with E = 0. All other
+registers stay as they were, EADDR too: it keeps the address of the first fault, if that
+was an exception 2 or 3. The code at entry 0 must load the stack pointers before it uses a
+stack. (After the boot VEC is the kernel's table, so its entry 0 is reached only this way
+or by INTR 0, not by a reset.)
 
 INTR in a program, EXC and the exceptions change neither E nor I nor LEVEL.
 
@@ -907,7 +913,7 @@ program can look and sleep without a race:
 | LSPH | an LPOP above it | 13 |
 
 A limit is the lowest or highest value its pointer may take; bits 2..1 do not count. For a
-stack in the cells from A up to B - 8:
+stack in the cells from A (a multiple of 32) up to B - 8:
 
     PSP  = B - 8                ; empty
     PSPH = (B - 8) | 1
@@ -952,7 +958,8 @@ possible: the constant offset counts in cells.)
 
 ### CONS (0x31)
 
-    if L > HLIM (unsigned):  exception 4, nothing changed
+    if L > HLIM (unsigned):              exception 4, nothing changed
+    if L - 1 is not a multiple of 16:    exception 2, nothing changed
     the cell at L - 1 = S,  the cell at L + 7 = T
     T = L,  pop S,  L = L + 16
 
@@ -961,6 +968,8 @@ CONS allocates:
 
     L    = heap + 1             ; heap: a multiple of 16
     HLIM = heap_end - 15        ; the last cell is at heap_end - 16
+
+A Lisp system that takes memory for other objects from L rounds their size up to 16.
 
 Exception 4's handler makes room (or raises HLIM) and returns with RTI: the CONS runs
 again, with car and cdr still in S and T.
