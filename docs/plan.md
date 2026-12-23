@@ -26,8 +26,37 @@ with `sdramtest` and `leds`.
   fills or writes one line, one command of Gowin's controller (256 bits) a line. A
   second 16 bytes cost only about 5 ns after the 60 to 100 ns to the first word. What
   in flo32 assumes 16-byte lines (the cache instructions, alignment, the blitter, the
-  FORTH kernel) changes to 32 bytes. *Open:* CJMPL (a jump within the line) has a
-  4-bit target, which reaches only 16 of the 32 bytes.
+  FORTH kernel) changes to 32 bytes. The jumps within a line need a
+  5-bit target:
+  - **CJMPL0 and CJMPL1**, two opcodes, for flo32's CJMPL (whose byte 1 is full: 4 bits
+    of condition, 4 of target): the opcode gives target bit 4, CJMPL0 offsets 0 .. 15,
+    CJMPL1 offsets 16 .. 31. An even / odd pair of opcodes, so that bit 0 of the opcode
+    is target bit 4 (assigned in `cpu/isa.md`). In the assembler still
+    `CJMPL <cond>, <label>`: it picks the opcode from the label's offset in the line.
+  - UNEXT keeps one opcode: its byte 1 has room, the target is bits 4..0.
+- **The shifts by a constant** (flo32's SHI): 64 bits need a 6-bit count, so byte 1
+  keeps only 2 bits of the operation, and **two opcodes make two groups**, the shifts
+  and the rotates: byte 1 bits 7..6 the operation in the group, bits 5..0 the count,
+  0 .. 63. An even / odd pair of opcodes (assigned in `cpu/isa.md`):
+
+  | byte 1 bits 7..6 | group 0 (even opcode): shifts | group 1 (odd opcode): rotates |
+  |---|---|---|
+  | 00 | LSLI | ROLI |
+  | 01 | LSRI | RORI |
+  | 10 | ASLI | ROCLI |
+  | 11 | ASRI | ROCRI |
+
+  - Bit 6 is the direction (0 left, 1 right); bit 7 makes a shift arithmetic, a rotate
+    one with carry.
+  - **ASLI n** (new): arithmetic shift left: the top bit (the sign) stays, bits 62..0
+    are shifted left by n, 0s in: T = {T[63], (T << n)[62:0]}. C = the last bit shifted
+    out of bit 62 (unchanged when n = 0), Z and N of the new T, V = 1 if T * 2^n does
+    not fit in 64 bits, as LSLI (with V = 0 both give the same T).
+  - **ROCLI n, ROCRI n** (new): rotate with carry, left / right: the 65 bits {C, T}
+    rotated by n, as n times flo32's ROLC / RORC. The flags as the others': C = the
+    last bit shifted out of T (unchanged when n = 0), Z and N of the new T, V = 0.
+  - The shifts by a register (LSL2 .. ROR2) take the count from its bits 5..0 (flo32:
+    4..0).
 - Addresses: 1 GB needs 30 bits; physical addresses stay 32 bits, the PC 32 bits,
   sign-extended to 64.
 - **No second memory.** The optional 32-bit SDRAM from two TANG_SDRAM modules was
@@ -286,3 +315,5 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-21 | git keeps each folder's `Makefile`, never `Makefile.txt` (ignored). |
 | 2026-12-21 | `hello` builds with `gw_sh` for GW5AST-138C (`set_device -name GW5AST-138C GW5AST-LV138PG484AC1/I0`): the toolchain works. |
 | 2026-12-23 | Descriptions checked: stack limits are exceptions only, not interrupt 14; stack cache lines uncovered by a pop are read on their first access; alpha uses a' = a + (a >> 7) on both sides, as flo32. |
+| 2026-12-23 | CJMPL becomes two opcodes, CJMPL0 and CJMPL1, whose bit 0 is bit 4 of the target: every byte of the 32-byte line can be reached. |
+| 2026-12-23 | The shifts by a constant: two opcodes for two groups, shifts (LSLI, LSRI, ASLI, ASRI) and rotates (ROLI, RORI, ROCLI, ROCRI); new are ASLI (the top bit stays) and ROCLI, ROCRI (rotate with carry); byte 1 = 2 bits of operation and 6 bits of count (0 .. 63). |
