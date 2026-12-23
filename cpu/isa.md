@@ -25,6 +25,7 @@ little-endian.
 | stack caches | | SCF (0x4D) flushes them |
 | vector table | 256 x 4 bytes | 256 x 8 bytes; exceptions 1 .. 63, devices 64 .. 127 |
 | exceptions | 1, 4, 8 .. 13 | also 2, 3, 5, 6, 7, 14, 16 .. 20; EADDR |
+| division | DIVS only, a bit a step | also DIV, MOD, DIVMOD: 0x5B, 0xB7, 0xF6 |
 | floating point | | 64-bit floats in the normal registers: 0x5A, 0xB0 .. 0xB6, 0xF0 .. 0xF5 (`fpu.md`) |
 | an interrupt's return address | bit 31 = the I flag | ST in bits 44..32; RTI for every handler |
 | nested interrupts | the controller's ISR and EOI | LEVEL in ST, no EOI |
@@ -255,6 +256,7 @@ into S; "push R" and "pop R" the same on the return stack.
 | 0x58 | 2 | LSLI, LSRI, ASLI, ASRI | T shifted by a constant 0 .. 63 | C Z N V |
 | 0x59 | 2 | ROLI, RORI, ROCLI, ROCRI | T rotated by a constant 0 .. 63 | C Z N V |
 | 0x5A | 2 | FADD, FSUB, FMUL, FDIV, FCMP, ... | floating point on T and S | FCMP: C Z N V |
+| 0x5B | 2 | DIV, MOD, DIVMOD, ... | a whole division of S by T | |
 | 0x7F | 2 | CLRC .. SETE | EXT: clear or set one flag, or E | one |
 | 0x80 | 3 | LIT16 | T = a signed 16-bit constant | |
 | 0x81 | 3 | CBR | conditional branch, 12-bit offset | |
@@ -296,6 +298,7 @@ into S; "push R" and "pop R" the same on the return stack.
 | 0xB4 | 3 | FCMP2 | the flags of dst compared with src | C Z N V |
 | 0xB5 | 3 | FMIN2, FMAX2 | dst = the smaller, the larger float | |
 | 0xB6 | 3 | FSQRT2 .. FNARROW2 | dst = an operation on the float src | |
+| 0xB7 | 3 | UDIV2 .. MODD2 | dst = dst / src, or the remainder | |
 | 0xC0 | 4 | LIT24 | T = a signed 24-bit constant | |
 | 0xC1 | 4 | CBRL | conditional branch, 20-bit offset | |
 | 0xC2 | 4 | JSRL | call, 24-bit offset | |
@@ -333,6 +336,7 @@ into S; "push R" and "pop R" the same on the return stack.
 | 0xF3 | 4 | FDIV3 | dst = src1 / src2 | |
 | 0xF4 | 4 | FMA3, FMS3, FNMA3 | multiply and add to dst, rounded once | |
 | 0xF5 | 4 | FMIN3, FMAX3 | dst = the smaller, the larger float | |
+| 0xF6 | 4 | UDIV3 .. MODD3 | dst = src1 / src2, or the remainder | |
 
 Flags that are not named do not change. flo32's 0x41 (CJMPL), 0x45 (LITH) and 0x47 (SHI)
 stay undefined, so that old code raises exception 1.
@@ -539,8 +543,43 @@ S), TMPL = the low cell, C = 0, then **65** DIVS:
 
     TMPL = the quotient,   {C, T} >> 1 = the remainder (RORC gives it in T)
 
-Division by zero is not found by DIVS. Exception 6 is reserved for a later DIV; a
-division routine can raise it with `EXC 6`.
+DIVS is for 128 bits by 64 (`UM/MOD`); 64 by 64 is DIV's work, below. DIVS does not find a
+division by zero; the routine can raise it with `EXC 6`.
+
+### DIV and its relatives (0x5B, 0xB7, 0xF6)
+
+A whole division of 64 by 64 bits:
+
+| number | on the stack (0x5B) | registers | |
+|---|---|---|---|
+| 0, 1 | UDIV, UMOD | UDIV2, UDIV3, UMOD2, UMOD3 | unsigned: the quotient, the remainder |
+| 2, 3 | DIV, MOD | DIV2, DIV3, MOD2, MOD3 | signed, the quotient rounded towards 0; the remainder has a's sign |
+| 4, 5 | DIVD, MODD | DIVD2, DIVD3, MODD2, MODD3 | signed, the quotient rounded down; the remainder has b's sign |
+| 8 | UDIVMOD | | unsigned, both |
+| 10 | DIVMOD | | signed, towards 0, both |
+| 12 | DIVMODD | | signed, down, both |
+
+    0x5B   byte 1   the number            ( a b -- c )      a in S, b in T: T = a / b, pop S
+                                          8, 10, 12: ( a b -- rem quot )  S = rem, T = quot
+    0xB7   byte 1   bits 7..6: the number's bits 3..2    bits 5..0: dst     dst = dst / src
+           byte 2   bits 7..6: the number's bits 1..0    bits 5..0: src
+    0xF6   byte 1   bits 7..6: the number's bits 3..2    bits 5..0: dst     dst = src1 / src2
+           byte 2   bits 7..6: the number's bits 1..0    bits 5..0: src1
+           byte 3   bits 5..0: src2
+
+|  a, b | DIV, MOD | DIVD, MODD |
+|---|---|---|
+| 7, 2 | 3, 1 | 3, 1 |
+| -7, 2 | -3, -1 | -4, 1 |
+| 7, -2 | -3, 1 | -4, -1 |
+
+- b = 0 raises **exception 6**; nothing has changed, and a and b are still there.
+- The smallest number divided by -1 does not fit: the quotient is that number again, the
+  remainder 0. No exception.
+- The flags do not change. All operands are in the register file.
+- A number not named above does nothing.
+- It takes about 4 to 35 ticks, fewer for a small quotient; other instructions run on
+  meanwhile, as for a float (`cpu.md`, "The floating-point stages").
 
 ### MULS (0x1D)
 
@@ -881,7 +920,7 @@ a JMPL or a JMPM to its handler.
 | 3 | a load or store outside the memory, a store into the read-only boot RAM, a push or pop in the I/O (EADDR) |
 | 4 | CONS: the heap is full |
 | 5 | a jump, call or RET to an address outside the memory |
-| 6 | division by zero (reserved for a later DIV) |
+| 6 | an integer division by zero |
 | 7 | a store to a device that has no room for it (EADDR) |
 | 8, 9 | PSP overflow, underflow |
 | 10, 11 | RSP overflow, underflow |
@@ -1113,6 +1152,7 @@ up. `LDR3 T, LSP, 8` reads its top. The interrupts do not use it.
 | CELL+ | ( a -- a+8 ) | INCW |
 | CELLS | ( n -- 8n ) | LSLI 3 |
 | execute | ( a -- ) | PUSH DROP EXEC |
+| / MOD /MOD | ( a b -- c ) | DIV, MOD, DIVMOD |
 | F+ F- F* F/ | ( a b -- c ) | FADD, FSUB, FMUL, FDIV |
 | F< | ( a b -- f ) | FCMP NIP SET FLT |
 | S>F, F>S | ( n -- r ), ( r -- n ) | ITOF, FTOIZ |

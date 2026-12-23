@@ -1,7 +1,7 @@
 # flo64: the processor
 
-How the processor does what `isa.md` says. A first design (2026-12-23): nothing is built
-yet, and no size or speed here is measured. It is flo32's processor
+How the processor does what `isa.md` says (2026-12-23). Built so far: the parts of stage 3
+("What is built", at the end). Sizes and speeds are measured only there. It is flo32's processor
 (`../../flo32/cpu/cpu.md`) at 64 bits; this file says what is kept and what changes.
 
 ## The pipeline
@@ -101,9 +101,10 @@ instruction first). I/O is accessed only after the check.
       ROCL n:   v << n  |  C << (n - 1)   |  v >> (65 - n)      (n = 0: v)
       ROCR n:   v >> n  |  C << (64 - n)  |  v << (65 - n)
 
-- **MUL, SMUL** hold execute for **3 ticks**: 64 x 64 bits are several DSP
-  slices, with registers between the partial products and their sum. How many slices, is
-  to be found with Gowin's DSP guide and `multest`, a small test of its own.
+- **MUL, SMUL** hold execute for **3 ticks**: six products of 27 x 36 bits, the sums of
+  three, the whole sum, with registers between them. They take 12 of the 298 DSP blocks.
+- **The ALU's control wires** are made in decode (`aluctl`) and come from a register, so no
+  decoding is on execute's long paths.
 - **CLZ, PCNT:** one tick; two if they are the slowest path.
 - **The registers outside the register file:** PSP, RSP, FP, LSP, iPSP, iRSP, the limits,
   HLIM, VEC (32 bits each), TMPL, TMPH (64), ST, and the internal TMP (64). A write
@@ -122,7 +123,7 @@ Beside stages 4 and 5; what they calculate is in `fpu.md`.
 
     execute --+-- 4 memory -- 5 writeback
               +-- F1 align -- F2 multiply -- F3 add -- F4 normalize -- F5 round -- write
-              +-- divide and square root, one at a time, about 30 ticks
+              +-- the divider: FDIV, FSQRT, DIV, MOD, one at a time
 
 How many stages there are in the end, the clock decides. They take a new operation every
 tick. The multiplier is the FPU's own, not MUL's, so both can work at once.
@@ -136,7 +137,12 @@ tick. The multiplier is the FPU's own, not MUL's, so both can work at once.
 - **Writing the result:** T, S, R and L have a write port for it. r0 .. r31 (block RAM) are
   written when writeback has a free tick; after a few ticks without one, the pipeline holds
   for one tick.
-- **An interrupt** does not wait for the FPU, but for R if R is pending, as it pushes R. The
+- **The divider** makes 2 bits of the quotient a tick: about 30 ticks for FDIV and FSQRT. For
+  integers it skips the leading zeros first, so about 4 to 35 ticks. Exception 6 is seen in
+  execute, before it starts. DIVMOD writes S, then T. A second division waits for it.
+- **An interrupt** does not wait for the FPU, but for R if R is pending, as it pushes R; and
+  if an instruction already waits in execute for a result, that one goes first (at worst the
+  35 ticks of a division). The
   results come in while the handler runs; an instruction there that needs such a register
   waits as any other.
 - **Reading or writing FST** waits until the FPU is empty.
@@ -295,7 +301,8 @@ is part of the memory system (`../docs/plan.md`, step 2).
 
 Each part gets a test bench, run once when it is new.
 
-1. `stage3`: ALU, shifter, flags, conditions; `multest` for the multiplier. The FPU (`fpu`)
+1. `stage3`: ALU, shifter, flags, conditions, multiplier (done, below); then forwarding, the
+   stack pointers and the other registers of execute. The FPU (`fpu`)
    is a part of its own, tested against the PC's floats; it joins after step 6.
 2. `stage2`: register file, decoder, sequencer.
 3. `stage1`: fetch with the line store.
@@ -306,3 +313,22 @@ Each part gets a test bench, run once when it is new.
    interrupts (`irq_tb`).
 6. On the board: the boot RAM, the serial port and a smoke test.
 7. The I-cache and D-cache, with the DDR3.
+
+## What is built
+
+**`stage3`** (2026-12-23): the parts of execute without forwarding. `make test` there checks
+them against `model.py`, written from `isa.md`: 181,040 ALU tests, 48,648 products, all
+conditions and the flags, without an error. `make timing` puts each part between registers
+and through Gowin's place and route, for the slow corner of the chip:
+
+| part | files | LUTs | DSP blocks | highest clock |
+|---|---|---|---|---|
+| the ALU with shifter, counters, flags and conditions | `alu.v`, `shifter.v`, `count.v`, `flags.v`, `cond.v` | 3,089 | 0 | 76.7 MHz (13.0 ns) |
+| the shifter alone | `shifter.v` | 1,741 | 0 | 79.6 MHz |
+| the counters alone | `count.v` | 208 | 0 | 118 MHz |
+| the multiplier | `mul.v` | 406 | 12 | 97.6 MHz |
+
+The LUTs include a few for the test around the part. At 50 MHz (20 ns) the ALU leaves 7 ns
+for forwarding, which comes in front of it. Two changes brought it from 56 to 77 MHz: the
+control wires from decode, and a zero flag that does not wait for the adder's carry. Not yet
+tried on the board.

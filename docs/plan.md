@@ -101,6 +101,7 @@ The instruction set is in `../cpu/isa.md`; here are the decisions behind it.
   | 0x58 | 2 | LSLI, LSRI, ASLI, ASRI |
   | 0x59 | 2 | ROLI, RORI, ROCLI, ROCRI |
   | 0x5A | 2 | floating point on the stack |
+  | 0x5B, 0xB7, 0xF6 | 2, 3, 4 | integer division: DIV, MOD, DIVMOD, ... |
   | 0x9D, 0x9E, 0x9F | 3 | ASL2, ROCL2, ROCR2 |
   | 0xB0 .. 0xB6 | 3 | floating point: FADD2 .. FNARROW2 |
   | 0xC7 | 4 | LITX24 |
@@ -200,7 +201,7 @@ exceptions** and **64 interrupts** (flo32: 16 and 16), so the ranges change:
   | 3 | a load or store outside the memory: no DDR3, boot RAM or I/O at the address, or its upper 32 bits are not 0; a store into the boot RAM after the boot; a push or pop in the I/O | new |
   | 4 | CONS with the heap full | as flo32 |
   | 5 | a jump, call or RET to an address outside the memory | new |
-  | 6 | division by zero: reserved for a later DIV (today only `EXC 6`) | new |
+  | 6 | an integer division by zero (DIV, MOD, ...) | new |
   | 8 .. 13 | the stack limits of PSP, RSP, LSP (iPSP, iRSP share the numbers of PSP, RSP) | as flo32 |
   | 7 | a store to a device that has no room for it (a UART's full send FIFO): nothing is lost, RTI tries it again | new |
   | 14 | a command to the blitter with its queue full: as 7, nothing is lost | new |
@@ -476,3 +477,5 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-23 | Floating-point exceptions 16 .. 20 (NX, UF, OF, DZ, NV), each with an enable in FST, off after reset; precise: the instruction has changed nothing. |
 | 2026-12-23 | While the FPU works, other instructions run on; one that needs a pending result waits. With OF, UF or NX enabled the processor holds, so the exceptions stay precise; DZ and NV are seen at the start. |
 | 2026-12-23 | Floating-point opcodes: 0x5A (17 operations on the stack), 0xB0 .. 0xB6, 0xF0 .. 0xF5 with multiply-add. The FPU's design is complete. |
+| 2026-12-23 | Integer division of 64 by 64 bits (0x5B, 0xB7, 0xF6) in the FPU's divider: unsigned, signed towards 0 (FORTH's `/`, as flo32) and signed down; quotient, remainder or both; b = 0 raises exception 6. DIVS stays for 128 by 64. |
+| 2026-12-23 | `cpu/stage3`: ALU, shifter, counters, conditions, flags and multiplier written, simulated against a Python model, and built with Gowin: ALU 77 MHz, multiplier 98 MHz with 12 DSP blocks. The ALU's control wires are made in decode. |
