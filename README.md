@@ -46,6 +46,7 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `cpu/irqc.md`, `extint/extint.md` | the interrupt controller and the interrupt inputs (not built yet) |
 | `keyboard/keyboard.md` | the keyboard and the mouse (not built yet) |
 | `audio/audio.md` | the sound (not built yet) |
+| `net/net.md` | Ethernet (not built yet) |
 | `timer/timer.md` | the timers and the 64-bit count of the clock (not built yet) |
 | `uart/uart.md` | the serial ports: registers, FIFOs, interrupt (not built yet) |
 | `computer/address-map.md` | the address map: DDR3, boot RAM, the devices |
