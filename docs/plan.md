@@ -460,3 +460,4 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-23 | `spi/spi.md`, `i2c/i2c.md`: one SPI master for both buses, the SD card and the flash, with 16-byte FIFOs both ways and DATA64; I2C with a FIFO of 16 commands, clock stretching and a time-out. |
 | 2026-12-23 | `cpu/irqc.md`, `extint/extint.md`: the interrupt controller, with IRQ_ON and IRQ_OFF; the XINTs by level or edge, low or high, with a debounce filter. |
 | 2026-12-23 | `keyboard/keyboard.md`: KEYS and MOUSE are 64-bit registers, a report in one read; with the queue full the newest report replaces the last one waiting. |
+| 2026-12-23 | `audio/audio.md`: flo32's sound (queue, two banks, tone, volume), banks of 16 KB, any sample rate up to 48,000 with interpolation, a PLL of its own for 48,000 samples a second. |

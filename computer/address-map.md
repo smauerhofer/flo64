@@ -75,7 +75,7 @@ FPGA; a store to a device without room raises exception 7, the blitter 14
 | `7000_2000` | timers 0 .. 3, the clock ticks | `../timer/timer.md` |
 | `7000_3000` | the memory: the write-through region, the DDR3's state | below |
 | `7000_4000` | performance counters | to come (flo32's perf) |
-| `7000_5000` | sound | to come (flo32's audio) |
+| `7000_5000` | sound | `../audio/audio.md` |
 | `7000_6000` | keyboard and mouse (CH9350) | `../keyboard/keyboard.md` |
 | `7000_7000` | the microSD card | `../spi/spi.md` |
 | `7000_8000` | SPI bus 0 (PMOD) | `../spi/spi.md` |
@@ -89,7 +89,7 @@ FPGA; a store to a device without room raises exception 7, the blitter 14
 | `7001_0000 + n * 1000` | UART n, n = 0 .. 8 (`7001_0000 - 7001_8FFF`) | `../uart/uart.md` |
 | `7002_0000 - 7002_0FFF` | Ethernet's receive window | |
 | `7002_1000 - 7002_1FFF` | Ethernet's send window | |
-| `7003_0000 - 7003_FFFF` | the sound's sample memory | |
+| `7003_0000 - 7003_7FFF` | the sound's two banks | `../audio/audio.md` |
 | `7010_0000 - 7011_FFFF` | the video unit | `../display/video.md` |
 
 ### The memory (`7000_3000`)

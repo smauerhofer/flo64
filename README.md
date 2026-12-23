@@ -45,6 +45,7 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `spi/spi.md`, `i2c/i2c.md` | the SPI buses, the SD card and the flash; the I2C buses (not built yet) |
 | `cpu/irqc.md`, `extint/extint.md` | the interrupt controller and the interrupt inputs (not built yet) |
 | `keyboard/keyboard.md` | the keyboard and the mouse (not built yet) |
+| `audio/audio.md` | the sound (not built yet) |
 | `timer/timer.md` | the timers and the 64-bit count of the clock (not built yet) |
 | `uart/uart.md` | the serial ports: registers, FIFOs, interrupt (not built yet) |
 | `computer/address-map.md` | the address map: DDR3, boot RAM, the devices |

@@ -33,8 +33,10 @@ The design of the video unit (2026-12-22). Nothing is built yet; this is what
 
 - The HDMI serializers run at 5 times the pixel clock (126, 200, 325, 371.25 MHz).
   Each pixel clock comes from its own PLL output; a glitch-free clock switch picks one.
-- **HDMI sound** at 48 kHz: N = 6144, CTS = the pixel clock / 1000 (25,200, 40,000,
+- **HDMI sound** at 48 kHz: N = 6144, CTS about the pixel clock / 1000 (25,200, 40,000,
   65,000, 74,250).
+  The sound has a clock of its own (`../audio/audio.md`), so the hardware counts CTS: the
+  pixel clocks in 6144 / 128 = 48 samples.
 - *Open:* modes for an RGB LCD panel (its own timing, for example 800 x 480), added
   when a panel is chosen.
 
