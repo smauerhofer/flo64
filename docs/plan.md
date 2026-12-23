@@ -18,6 +18,8 @@ with `sdramtest` and `leds`.
 
 ## Registers 64 bits, memory 32 bits
 
+The instruction set is in `../cpu/isa.md`; here are the decisions behind it.
+
 - **The primary memory is the DDR3 on the Tang Mega 138K module** (1 GB, 32 bits,
   800 Mbit/s a pin): the processor's code and data, the FORTH kernel loaded from the
   SD card, the stacks. It is the only memory besides the block RAM: no SDRAM.
@@ -31,13 +33,13 @@ with `sdramtest` and `leds`.
   - **CJMPL0 and CJMPL1**, two opcodes, for flo32's CJMPL (whose byte 1 is full: 4 bits
     of condition, 4 of target): the opcode gives target bit 4, CJMPL0 offsets 0 .. 15,
     CJMPL1 offsets 16 .. 31. An even / odd pair of opcodes, so that bit 0 of the opcode
-    is target bit 4 (assigned in `cpu/isa.md`). In the assembler still
+    is target bit 4 (0x4E, 0x4F). In the assembler still
     `CJMPL <cond>, <label>`: it picks the opcode from the label's offset in the line.
   - UNEXT keeps one opcode: its byte 1 has room, the target is bits 4..0.
 - **The shifts by a constant** (flo32's SHI): 64 bits need a 6-bit count, so byte 1
   keeps only 2 bits of the operation, and **two opcodes make two groups**, the shifts
   and the rotates: byte 1 bits 7..6 the operation in the group, bits 5..0 the count,
-  0 .. 63. An even / odd pair of opcodes (assigned in `cpu/isa.md`):
+  0 .. 63. An even / odd pair of opcodes (0x58, 0x59):
 
   | byte 1 bits 7..6 | group 0 (even opcode): shifts | group 1 (odd opcode): rotates |
   |---|---|---|
@@ -55,14 +57,63 @@ with `sdramtest` and `leds`.
   - **ROCLI n, ROCRI n** (new): rotate with carry, left / right: the 65 bits {C, T}
     rotated by n, as n times flo32's ROLC / RORC. The flags as the others': C = the
     last bit shifted out of T (unchanged when n = 0), Z and N of the new T, V = 0.
-  - The shifts by a register (LSL2 .. ROR2) take the count from its bits 5..0 (flo32:
-    4..0).
+  - The shifts by a register (LSL2 .. ROR2, LSL3 .. ROR3) take the count from its bits
+    5..0 (flo32: 4..0). New: ASL2, ROCL2, ROCR2 and ASL3, ROCL3, ROCR3, so every shift
+    is there by a constant and by a register.
+- **Constants of 64 bits:** LIT8, LIT16, LIT24 as in flo32, sign-extended to 64 bits; a
+  new 4-byte opcode **LITX24 n** shifts 24 more bits in: T = {T[39:0], n}, no flags,
+  nothing pushed. LIT8 + LITX24 is any signed 32-bit constant (6 bytes; so
+  any address below $8000_0000), LIT16 + LITX24 40 bits (7; so any address), LIT24 + LITX24 48 bits (8), LIT16 + LITX24 + LITX24 all
+  64 bits (11). The assembler's `LIT n` picks the shortest. flo32's LITH is dropped.
+- **Loads and stores** (flo32's LDR / STR, LDR3 / STR3, the same opcodes): the size
+  field's free code 11 is 64 bits, and the signed bit now counts for 32 bits too:
+
+  | size | bits | load, zero-extended | load, sign-extended | store |
+  |---|---|---|---|---|
+  | 00 | 8 | LDRB | LDRSB | STRB |
+  | 01 | 16 | LDRH | LDRSH | STRH |
+  | 10 | 32 | LDRW | LDRSW | STRW |
+  | 11 | 64 | LDR | | STR |
+
+  (and LDRB3 .. STR3 the same). LDR and STR are the whole register, as in flo32; what
+  flo32 reads with LDR in 32 bits (device registers) becomes LDRW. A 32-bit address in
+  memory is read with LDRW.
+  - LDR3's and STR3's **constant offset** (signed, 8 bits) **counts in units of the
+    access size**: 64 bits reach -1024 .. +1016 bytes, 128 local variables below FP. In
+    the assembler it is still written in bytes; one that is not a multiple of the size
+    is an error. An offset in a register is in bytes.
+- **A cell is 8 bytes** (flo32: 4): the pushes and pops, INCWR / DECWR (+8, -8), ENTER's
+  n (cells) and the two halves of a Lisp cell (16 bytes).
+- **JMPM** (new, 4 bytes: the opcode and a signed 24-bit offset): a jump that counts in
+  cache lines of 32 bytes, from the line the JMPM is in, to the start of a line:
+  PC = {PC[31:5] + offset, 00000}. It reaches 256 MB back or forth; JMPL stays (any
+  byte, 8 MB).
+- **JSRM** (new, 4 bytes): the call with JMPM's offset and target; as JSRL it pushes R
+  onto the return stack and puts the address of the next instruction into R. The opcode
+  is JMPM's - 1, as with JSRL and JMPL. The routine must start a cache line. The
+  assembler's `CALL` picks JSRM where JSRL does not reach.
+- **New opcode numbers** (all free in flo32):
+
+  | opcode | bytes | instruction |
+  |---|---|---|
+  | 0x4D | 2 | SCF mask (see Stack caches) |
+  | 0x4E, 0x4F | 2 | CJMPL0, CJMPL1 |
+  | 0x58 | 2 | LSLI, LSRI, ASLI, ASRI |
+  | 0x59 | 2 | ROLI, RORI, ROCLI, ROCRI |
+  | 0x9D, 0x9E, 0x9F | 3 | ASL2, ROCL2, ROCR2 |
+  | 0xC7 | 4 | LITX24 |
+  | 0xCA | 4 | JSRM |
+  | 0xCB | 4 | JMPM |
+  | 0xDD, 0xDE, 0xDF | 4 | ASL3, ROCL3, ROCR3 |
+
+  flo32's 0x41 (CJMPL), 0x45 (LITH) and 0x47 (SHI) stay undefined, so that old code
+  raises exception 1.
 - Addresses: 1 GB needs 30 bits; physical addresses stay 32 bits, the PC 32 bits,
-  sign-extended to 64.
+  **zero-extended** to 64: the upper 32 bits of an address in a register are 0.
 - **No second memory.** The optional 32-bit SDRAM from two TANG_SDRAM modules was
   dropped (2026-12-22): the DDR3 is big enough, and the stack caches' sliding windows
   take care of the stacks' speed. So both 40-pin headers are free of memory: the first
-  is the expansion header (step 5), the second is not assigned yet.
+  is the expansion header, the second has the Ethernet module and the CH9350 (step 5).
 
 ## Stack caches
 
@@ -95,8 +146,7 @@ with `sdramtest` and `leds`.
 
   `SCF 0x01` flushes the data stack's, `SCF 0x1F` all five. A flush writes the dirty
   live lines through the D-cache; the lines stay in the stack cache, now clean, so the
-  next pushes and pops go on without a fill. The first byte is assigned with the
-  instruction set (`cpu/isa.md`).
+  next pushes and pops go on without a fill. The first byte is 0x4D.
 - DMA and the blitter never access the stacks.
 - **Five stack caches:** PSP, RSP, LSP and the interrupts' iPSP, iRSP (flo32's
   interrupt stacks). With I = 1 the interrupt pair is in use; the program's pair stays
@@ -125,14 +175,40 @@ exceptions** and **64 interrupts** (flo32: 16 and 16), so the ranges change:
 | n | what | flo32 |
 |---|---|---|
 | 0 | reset: the processor starts here; INTR 0 jumps here too | 0 |
-| 1 .. 63 | **exceptions** (EXC n); flo32's numbers kept: 1 an undefined opcode, 4 CONS with the heap full, 8 .. 13 the stack limits of PSP, RSP, LSP (also for iPSP, iRSP, which share the numbers of PSP, RSP); the rest free for new ones (to be assigned with `cpu/isa.md`, e.g. division by zero, a misaligned access, an access outside the memory) | 1 .. 15 |
+| 1 .. 63 | **exceptions** (EXC n); flo32's numbers kept, new ones added (see below) | 1 .. 15 |
 | 64 .. 127 | **device interrupts**: 64 + the interrupt controller's number (0 .. 63, step 5) | 16 .. 31 (32 .. 47 free for more) |
 | 128 .. 255 | **system calls** (INTR n from a program) | 48 .. 255 |
 
-- **8 bytes an entry** (flo32: 4), room for a long jump to anywhere in the 32-bit
-  address space; the table is 2 KB.
+- **8 bytes an entry** (flo32: 4); the table is 2 KB. An entry is normally a JMPL (the
+  handler at any byte, up to 8 MB away) or a JMPM (at the start of a cache line, up to
+  256 MB away), with 4 bytes to spare.
 - **VEC is 2 KB aligned** (bits 10..0 always 0), so an entry's address is VEC with 8n
   put into bits 10..0, no adder, as in flo32.
+- **The exceptions:**
+
+  | n | exception | |
+  |---|---|---|
+  | 1 | an undefined opcode | as flo32 |
+  | 2 | a misaligned load or store: LDR / STR not at a multiple of 8, LDRW / STRW of 4, LDRH / STRH of 2 | new (flo32 ignores the low address bits) |
+  | 3 | a load or store outside the memory: no DDR3, boot RAM or I/O at the address, or its upper 32 bits are not 0 | new |
+  | 4 | CONS with the heap full | as flo32 |
+  | 5 | a jump, call or RET to an address outside the memory | new |
+  | 6 | division by zero: reserved for a later DIV (today only `EXC 6`) | new |
+  | 8 .. 13 | the stack limits of PSP, RSP, LSP (iPSP, iRSP share the numbers of PSP, RSP) | as flo32 |
+  | 7, 14 .. 63 | free | |
+
+  - All are found before the instruction changes anything. R = the address of the failing
+    instruction; for 5 the bad address itself.
+  - **Every interrupt and exception** (INTR, EXC, the processor's exceptions, a device's
+    interrupt) saves ST in bits 44..32 of the return address; **RTI** ends every handler:
+    the flags, E, I and LEVEL as they were. RET keeps the handler's flags (a system call that
+    answers in them).
+  - **EADDR**, a new special register (read with MOVR): the address that failed, set by 2
+    and 3. Its selector is 0x24.
+  - 2 is always on. A tagged pointer used with LDR / STR must lose its tag first; CAR,
+    CDR, RPLACA and RPLACD make aligned addresses themselves.
+  - **A fault while entering an exception** (EXC's push of R with RSP outside the memory
+    or misaligned): the processor jumps to entry 0 (reset), without a push.
 - The interrupt controller hands the processor 64 + its number; its registers are 64
   bits (IRQ_FLAGS, IRQ_ENABLE, ...; step 5).
 
@@ -251,13 +327,20 @@ The details (operations, the queue, registers): `../display/blitter.md`.
      MAX3232 for two ports), RS-485 a transceiver a port.
    - The interrupt inputs (XINT0 .. XINT17): low-active, the FPGA's pull-ups, so
      open-drain outputs can share one; each set to level or falling edge.
-   - The second 40-pin header: not assigned yet. *Open:* the Ethernet module (LAN8720,
-     RMII) has no pins on the PMODs or the first header, so it would go here; the
-     CH9350 needs only a serial port (one of UART1 .. UART8, or pins here).
+
+   **The second 40-pin header** (also 36 signal pins):
+
+   | what | pins | signals |
+   |---|---|---|
+   | **Ethernet**, the LAN8720 module (RMII) | 9 | REF_CLK (50 MHz from the module: a clock pin), CRS_DV, RXD0, RXD1, TX_EN, TXD0, TXD1, MDC, MDIO |
+   | **keyboard and mouse**, the CH9350 module, its own serial port | 2 | KBD_TX, KBD_RX (the module's TX may swing to 5 V: a divider, as in flo32) |
+   | free | 25 | |
 
    **The interrupt controller: 64 interrupts**, its registers 64 bits wide (a flag and
    an enable bit an interrupt). Lower numbers come first. Interrupt k calls vector
-   64 + k (see "Exceptions, interrupts and the vector table").
+   64 + k (see "Exceptions, interrupts and the vector table"). It is taken when E = 1 and
+   64 - k > LEVEL, the urgency of the running handler, which the processor keeps in ST;
+   so there is no in-service register and no EOI (flo32 has both).
 
    | number | interrupt |
    |---|---|
@@ -280,7 +363,7 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 
    | register | 64 bits |
    |---|---|
-   | IRQ_FLAGS | an interrupt waits (read); writing 1 clears an edge-triggered one |
+   | IRQ_FLAGS | an interrupt waits (read); writing 1 clears an edge-triggered one or a software interrupt (62, 63) |
    | IRQ_ENABLE | an interrupt may interrupt |
    | IRQ_EDGE | XINTs: 1 falling edge, 0 level (low) |
    | IRQ_SET | writing 1 raises a software interrupt (62, 63) |
@@ -317,3 +400,20 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-23 | Descriptions checked: stack limits are exceptions only, not interrupt 14; stack cache lines uncovered by a pop are read on their first access; alpha uses a' = a + (a >> 7) on both sides, as flo32. |
 | 2026-12-23 | CJMPL becomes two opcodes, CJMPL0 and CJMPL1, whose bit 0 is bit 4 of the target: every byte of the 32-byte line can be reached. |
 | 2026-12-23 | The shifts by a constant: two opcodes for two groups, shifts (LSLI, LSRI, ASLI, ASRI) and rotates (ROLI, RORI, ROCLI, ROCRI); new are ASLI (the top bit stays) and ROCLI, ROCRI (rotate with carry); byte 1 = 2 bits of operation and 6 bits of count (0 .. 63). |
+| 2026-12-23 | Video: all layer registers are shadowed and taken every vertical blank, so copper writes to them last one frame. Blitter: clipping does not change STRETCH's scaling. |
+| 2026-12-23 | Software interrupts are cleared by writing 1 to IRQ_FLAGS. |
+| 2026-12-23 | The second 40-pin header: the LAN8720 (9 pins) and the CH9350 (2 pins, its own serial port); 25 pins free. |
+| 2026-12-23 | A cell is 8 bytes everywhere: stacks, INCWR / DECWR, ENTER, Lisp cells of 16 bytes. |
+| 2026-12-23 | 64-bit constants: LITX24 (T = {T[39:0], 24 bits}) after a LIT; it replaces LITH. |
+| 2026-12-23 | Loads and stores: LDR / STR are 64 bits, LDRW / LDRSW / STRW 32 bits; LDR3's and STR3's constant offsets count in units of the access size. |
+| 2026-12-23 | Opcode numbers: SCF 0x4D, CJMPL0/1 0x4E/0x4F, shifts 0x58, rotates 0x59, LITX24 0xC7; new ASL2, ROCL2, ROCR2 (0x9D .. 0x9F) and ASL3, ROCL3, ROCR3 (0xDD .. 0xDF); 0x41, 0x45, 0x47 undefined. |
+| 2026-12-23 | Exceptions: 2 misaligned access, 3 load or store outside the memory, 5 jump outside the memory, 6 reserved for division by zero; EADDR holds the failing address; a fault while entering an exception goes to entry 0. |
+| 2026-12-23 | JMPM (0xCB): a jump with a 24-bit offset in cache lines, from the current line; JMPL stays. JSRM (0xCA): the call that goes with it. |
+| 2026-12-23 | 32-bit addresses are zero-extended to 64 bits, not sign-extended. |
+| 2026-12-23 | `cpu/isa.md` written: the whole instruction set at 64 bits. Its open choices were settled the same day (the rows below). |
+| 2026-12-23 | The logic operations set V = 0 (flo32: bit 30 of the result), so the signed conditions compare their result with 0. |
+| 2026-12-23 | The address registers (PSP, RSP, FP, LSP, iPSP, iRSP, all limits, HLIM, VEC) have 32 bits: a write drops the upper half, a read is zero-extended. |
+| 2026-12-23 | A jump to an address in a register (RET, EXEC, RTI, a write to PC) ignores its upper 32 bits. |
+| 2026-12-23 | Every interrupt and exception saves ST (flags, E, I) in the return address, from bit 32 up; RTI restores it, for every kind of handler. |
+| 2026-12-23 | Lisp tags: low 2 bits 00 a fixnum (62 bits), else 3 bits: 001 cons, 010 object, 011 immediate, 101, 110, 111 free. |
+| 2026-12-23 | Nested interrupts: LEVEL in ST (bits 12..6: 64 - k of the running handler, 0 none), saved in the return address (bits 44..32 with the rest of ST) and restored by RTI; no EOI. |

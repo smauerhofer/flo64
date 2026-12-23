@@ -44,7 +44,9 @@ one line to the next. Pixel (x, y) of a surface of format FMT is at
 With CMD's CLIP set, only pixels inside the clipping rectangle (CLIP_MIN to CLIP_MAX,
 both included, in destination coordinates) are written. The rest of the command is
 skipped, not drawn and thrown away: a rectangle mostly outside the window costs only
-its inside. For COPY, COPY-KEY, BLEND, ROP and EXPAND the source moves with it.
+its inside. For COPY, COPY-KEY, BLEND, ROP and EXPAND the source moves with it. STRETCH
+keeps its scaling, that of the whole W x H: the pixels inside the rectangle are the same
+as without CLIP.
 
 ## The operations
 

@@ -201,16 +201,22 @@ numbers and sets SPR_STATUS bit 0 (OVERFLOW).
 
 ## No tearing
 
-The base and scrolling registers (TXT_BASE, TXT_SCROLL, GFX_BASE, GFX_SCROLL, the
-viewports, BACK) are **shadowed**: a write goes into the shadow, and the shadow is
-taken at the start of the vertical blank. STATUS bit 1 (PENDING) says a shadow is
-waiting; the frame interrupt comes when it has been taken. Double buffering: draw
-into the hidden screen, write GFX_BASE, wait for the frame interrupt.
+BACK and all registers of the two layers (TXT_CTRL .. TXT_WIN, GFX_CTRL .. GFX_KEY)
+are **shadowed**: a write goes into the shadow, and at the start of every vertical blank
+all the shadows are taken into the registers. STATUS bit 1 (PENDING) says a written
+shadow is waiting; the frame interrupt comes when it has been taken. Double buffering:
+draw into the hidden screen, write GFX_BASE, wait for the frame interrupt. Registers
+that belong together (a new format, stride and base) are written right after a frame
+interrupt, so that one vertical blank takes them all.
 
-The copper writes the registers themselves, not their shadows. When its writes count
+The copper writes the registers themselves, not their shadows, so what it writes into a
+shadowed register lasts until the end of the frame: the next vertical blank takes the
+shadows again. The palette has no shadow: a colour the copper changes stays, until the
+copper or the program writes it again. When the copper's writes count
 depends on what the register does, as the fetch is a line of the picture ahead:
 
-- what is used while a line is drawn (the palette, BACK, GFX_CTRL's ALPHA and PAL_OFS):
+- what is used while a line is drawn (the palette, BACK, GFX_CTRL's ALPHA and PAL_OFS,
+  GFX_KEY):
   on the next output line;
 - what steers the graphics' fetch (GFX_BASE, GFX_STRIDE, GFX_VSIZE, GFX_SCROLL): on the
   first line of the picture not fetched yet, the one after the next. For a new
@@ -230,8 +236,8 @@ word, +4 the high word):
 | 10 | IRQ | the copper interrupt (IRQ_STATUS bit 3) |
 | 11 | END | stop until the next frame |
 
-The copper starts at entry COP_START at the start of each vertical blank, when
-COP_CTRL bit 0 is set. MOVEs after a WAIT run in that line's horizontal blank, one a
+The copper starts at entry COP_START at the start of each vertical blank, after the
+shadows are taken, when COP_CTRL bit 0 is set. MOVEs after a WAIT run in that line's horizontal blank, one a
 pixel clock (the shortest blank, mode 0, has 160).
 
 ## Interrupts
