@@ -1,0 +1,91 @@
+# flo64: the DDR3
+
+1 GB on the Tang Mega 138K module: two chips of 4 Gbit, 16 bits each, side by side as one bus of 32 bits.
+They run at 400 MHz, so 800 Mbit/s a pin and 3.2 GB/s at most. (2026-12-24: simulated and built. **Not yet on
+the board.**)
+
+| file | |
+|---|---|
+| `ddr3.v` | the DDR3 as a memory of lines of 32 bytes, for the caches: a port in step with the computer's clock |
+| `pll.v` | the 400 MHz from the board's 50 |
+| `ip/*.v` | the settings for Gowin's controller |
+| `ddr3.cst` | the DDR3's pins, and the places of the PLL and the clock divider |
+| `model.v` | for the simulation, in place of Gowin's controller and `pll.v` |
+| `ddr3test.v`, `top.v`, `test.cst`, `top.sdc`, `build.tcl` | the test of the DDR3 alone, on the board |
+| `test_tb.v` | its test bench |
+| `Makefile` | `make test`, `make board`, `make load` |
+
+## The controller
+
+It is Gowin's "DDR3 Memory Interface", which comes with Gowin EDA (`IDE/ipcore/DDR3`, version 5.9). It calibrates
+itself after loading, refreshes the chips and does the orders. Its core is encrypted: Gowin's synthesis can
+use it, Icarus Verilog cannot. Nothing of it is copied here: the build reads it out of Gowin's folder
+beside `gw_sh`, without the GUI. What belongs to the repository are three small files of settings (`ip`), which
+the GUI would write otherwise.
+
+**The settings, the pins, the PLL's numbers and the places come from Sipeed's example** for the Tang Console 138K
+(github.com/sipeed/TangMega-138K-example, `ddr_memory`). Its notes say that it was run on a Console 138K with
+chip version C, and that every address line up to 1 GB was tested. The example was made with a later Gowin
+(1.9.12, controller 6.0) than ours.
+
+| setting | value |
+|---|---|
+| clock, clocks a tick of the controller | 400 MHz, 4: the controller has 100 MHz (`d_clk`) |
+| width, chips | 32 bits, x 16 |
+| bank, row, column | 3, 15, 10 bits |
+| CL, CWL, burst | 6, 5, 8 |
+| tRCD, tRP, tRAS, tRC | 15, 15, 37.5, 55 ns |
+| tRFC, tREFI | 260 ns, 7.8 us |
+| Rtt, driver | 40 ohms, high |
+
+A burst of 8 on 32 bits is a line of 32 bytes, and one tick of the controller's 256 bits.
+
+## `ddr3.v`
+
+| signal | |
+|---|---|
+| `sel`, `we`, `addr[29:5]`, `wdata`, `bytes` | an order; it holds until `take` |
+| `take` | it is taken, into registers; a write is done with that |
+| `rvalid`, `rdata` | the line of a read; `rdata` stays until the next read's |
+| `ready` | the controller has calibrated itself; before, `take` waits |
+| `error` | with `rvalid`: no line came in 41 us, `rdata` is anything |
+
+- **One order at a time,** in the order they are given. So a read sees every write before it.
+- **`bytes`** has a 1 for each byte to be written: the DDR3's own byte masks.
+- **The two clocks** are not in step. An order stands still in registers; then one bit turns over, and goes
+  through three flip-flops of the other clock. The answer comes back the same way. So no other signal is
+  looked at while it changes, and the timing analysis leaves these ways out.
+- **A reset of the computer** does not reach the DDR3: what is in it stays, and the controller does not calibrate again. A
+  read on its way is forgotten.
+
+A read takes about 23 ticks of 50 MHz with the model (`../cache/cache.md`). How long the real controller takes is not
+known yet: the encrypted core does not say, and the model's 16 to 40 ticks of 100 MHz are a guess.
+
+**Later:** several orders on their way at once, for the video unit; one line in 23 ticks is 70 MB/s, and
+1280 x 720 needs much more (`../docs/plan.md`, "Display").
+
+## The test on the board
+
+`make board`, `make load`, and the serial port at 115,200 baud:
+
+    flo64 DDR3 test: calibrated
+    wrong lines 00000000  pins 00000000  good
+    wrong lines 00000000  pins 00000000  good
+
+It writes all 33,554,432 lines with a value made from the address, reads them all, and says how many were wrong;
+then again with every bit turned round, for ever. About half a minute a round. Between writing
+and reading it tests the byte masks in the first 32 lines. S1 begins again.
+
+| what it shows | what it says |
+|---|---|
+| nothing | the DDR3 does not calibrate; or the serial port (try `../hello`) |
+| `FAILED`, a few bits in `pins` | a data pin: bit n is `ddr_dq[n]` |
+| `FAILED`, all bits in `pins` | an address line, the clock, or lines that do not come |
+
+## Tested
+
+`make test`: the test on `ddr3.v` and the model, with 256 lines: good rounds, a reset in the middle of a read, a bit that
+is wrong and two reads that are lost; both are found. The model gives an order only some ticks,
+answers after 16 to 40, now and then 80, and complains about an order at the wrong time. **What it cannot say:** whether
+Gowin's controller behaves as the model does. The model follows Sipeed's example: `cmd_en` and
+`wr_data_en` one tick after both ready were seen.
