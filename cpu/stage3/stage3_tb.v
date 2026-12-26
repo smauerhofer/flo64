@@ -61,7 +61,7 @@ module stage3_tb;
         while (r == 10) begin
             #1;
             na = na + 1;
-            if ((op < 14) & (op != 7) & (ys !== wy)) begin $display("op %h: ys", op); bad; end
+            if ((op < 14) & (op != 7) & (op != 5) & (ys !== wy)) begin $display("op %h: ys", op); bad; end
             if ((!anyy & (y !== wy)) | (!anyt & (ty !== wt)) | (((fl ^ wf[3:0]) & wf[7:4]) !== 4'h0)) begin
                 $display("op %h a %h b %h cin %b tmpl %h: y %h (%h) tmpl %h (%h) VNZC %b (%b)",
                          op, a, b, cin, tmpl, y, wy, ty, wt, fl, wf[3:0]);

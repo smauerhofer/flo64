@@ -18,9 +18,11 @@ module path (
     wire        adv, ev, lu, take, redirect;
     wire [63:0] a, b, y, ys, ty, tmpl, tmph, tmp;
     wire [3:0]  fl, exc;
+    wire        past;
     wire [12:0] st;
-    wire [31:0] addr, p0, r0, p1, r1, fp, lsp, wp, wr, wf, wl, nr, hlim, vec;
-    wire        wb, ww, settle;
+    wire [31:0] addr, p0, r0, p1, r1, fp, lsp, wp, wr, wf, wl, np, nr, hlim, vec;
+    wire [32:0] fr;
+    wire        wb, settle;
     always @(posedge clk) if (adv) c <= {d[135:24], ctl};
     wire [63:0] imm   = c[82:19];
     wire        bsel  = c[97], wen = c[99], load = c[100], wen2 = c[101];
@@ -41,34 +43,35 @@ module path (
     reg  [1:0]  xsel;
     reg  [63:0] xr, xr2, wd, wd2, xa, xpc;
     reg         busy, hold, dv;
-    wire        fault = xv & (exc != 4'd0);
+    wire        fault = xv & past;
     wire        en    = ev & adv & !fault;
 
-    forward f (.clk(clk), .reset(d[160]), .mem_stall(busy), .hold(hold | settle), .flush(redirect), .kill(fault),
+    forward f (.clk(clk), .reset(d[160]), .mem_stall(busy), .mem_hit(1'b1), .stall_hit(busy), .stall_miss(1'b1), .hold(hold | settle), .flush(redirect), .kill(fault),
         .d_valid(dv), .d_a_use(d[161]), .d_a_sel(d[167:162]), .d_a_data(d[231:168]),
         .d_b_use(d[232]), .d_b_sel(d[238:233]), .d_b_data(d[302:239]),
         .e_wen(wen), .e_rd(rd), .e_load(load), .e2_wen(wen2), .e2_sel(sel2),
         .x_valid(xv), .x_wen(xw), .x_rd(xrd), .x_result(xr), .x2_wen(xw2), .x2_sel(xs2), .x2_data(xr2),
-        .w_data(wd), .w2_data(wd2), .e_valid(ev), .e_a(a), .e_b(b), .load_use(lu), .advance(adv));
+        .w_data(wd), .w2_data(wd2),
+        .e_fgo(1'b0), .e_frd(6'd0), .e_fs(1'b0), .pend(36'd0), .fp_en(1'b0), .fp_sel(6'd0), .fp_data(64'd0), .e_valid(ev), .e_a(a), .e_b(b), .waits(), .load_use(lu), .advance(adv));
 
     // ---- s3
     wire [63:0] s3;
     wire [31:0] ptr, lim;
     wire        plate, llate;
     sread r (.clk(clk), .take(adv), .live(ev), .sel(d[438:434]), .imm(d[106:43]), .ptr(ptr), .ptr_late(plate),
-        .lim(lim), .lim_late(llate), .tmph(tmph), .we_tmph(k[15]), .tmpl(tmpl), .st(st), .d(ys),
-        .value(s3), .settle(settle));
+        .lim(lim), .lim_late(llate), .tmph(tmph), .we_tmph(k[15]), .tmpl(tmpl), .st(st), .eaddr(64'h0), .d(ys),
+        .fst(13'd0), .f_busy(1'b0), .value(s3), .settle(settle));
     wire [63:0] ib = bsel ? s3 : b;
     alu u (.ctl(c[18:0]), .a(a), .b(ib), .cin(usec & st[0]), .tmpl(tmpl),
            .y(y), .ys(ys), .tmpl_y(ty), .flags(fl));
 
     // ---- execute's registers
-    stackregs s (.clk(clk), .en(en), .undo(fault), .op(spop), .sel(spsel), .bank(k[0]), .size(imm[31:0]),
+    stackregs s (.clk(clk), .en(en), .skip(1'b0), .undo(fault), .op(spop), .sel(spsel), .bank(k[0]), .size(imm[31:0]),
         .d(ys[31:0]), .addr(addr), .live(ev), .rsel(d[436:434]), .early(ptr), .late(plate), .psp0(p0), .rsp0(r0), .psp1(p1), .rsp1(r1), .fp(fp), .lsp(lsp),
-        .was_psp(wp), .was_rsp(wr), .was_fp(wf), .was_lsp(wl), .was_bank(wb), .was_wrap(ww), .now_rsp(nr));
+        .was_psp(wp), .was_rsp(wr), .was_fp(wf), .was_lsp(wl), .was_bank(wb), .psp_(np), .rsp_(nr), .frame(fr));
     limits l (.clk(clk), .reset(d[160]), .en(en), .we({k[17:16], k[6:1]}), .wbank(k[7]), .d(ys[31:0]),
-        .rsel(d[436:434]), .rbank(d[439]), .early(lim), .late(llate), .hlim(hlim), .vec(vec), .chk(xchk), .op(xop), .sel(xsel), .bank(wb),
-        .was_psp(wp), .was_rsp(wr), .was_fp(wf), .was_lsp(wl), .was_wrap(ww), .now_rsp(nr), .exc(exc));
+        .rsel(d[436:434]), .rbank(d[439]), .early(lim), .late(llate), .hlim(hlim), .vec(vec), .take(!busy), .skip(1'b0), .chk(chk), .op(spop), .sel(spsel), .bank(k[0]),
+        .psp(np), .rsp(nr), .fp(fp), .lsp(lsp), .frame(fr), .exc(exc), .past(past));
     status t (.clk(clk), .reset(d[160]), .en(en), .op(stop), .mask(mask), .alu_flags(fl), .d(ys[12:0]),
         .level(imm[6:0]), .undo(fault), .clre(k[12]), .st(st));
     specials p (.clk(clk), .en(en), .we_tmpl(k[13]), .step(k[14]), .we_tmph(k[15]),

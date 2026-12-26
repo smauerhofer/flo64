@@ -1,8 +1,8 @@
 # flo64: floating point
 
-The processor gets a floating-point unit (FPU) with stages of its own beside execute
-(2026-12-23). The design is settled; nothing is built yet. The instructions are in `isa.md`,
-"Floating point"; the pipeline in `cpu.md`, "The floating-point stages".
+The processor has a floating-point unit (FPU) with stages of its own beside execute, and a divider for
+floats and whole numbers (`fpu/fpu.v`, `fpu/divide.v`; built and simulated 2026-12-24, not yet on the board). The
+instructions are in `isa.md`, "Floating point"; the pipeline in `cpu.md`, "The floating-point stages".
 
 ## The numbers
 
@@ -47,7 +47,7 @@ A special register (selector 0x25), read and written with MOVR. After reset 0.
 | flag | enable | name | exception | |
 |---|---|---|---|---|
 | bit 0 | bit 8 | NX | 16 | the result was rounded |
-| bit 1 | bit 9 | UF | 17 | too small, and rounded |
+| bit 1 | bit 9 | UF | 17 | too small, and rounded: the exact result lies below the smallest normal number |
 | bit 2 | bit 10 | OF | 18 | too big |
 | bit 3 | bit 11 | DZ | 19 | a number divided by 0 |
 | bit 4 | bit 12 | NV | 20 | invalid: 0/0, infinity - infinity, the root of a negative number, an integer too big for its 64 bits |
@@ -60,7 +60,7 @@ A special register (selector 0x25), read and written with MOVR. After reset 0.
 
 As every exception (`isa.md`), they are precise: the instruction has changed nothing, no
 register and no flag of FST, and R holds its address. Its operands are still there. If
-several apply, the highest number comes (NV first, NX last).
+several apply, the highest number comes (NV first, NX last), before an exception of the instruction's own pop.
 
 RTI would run the instruction again and raise the exception again. So the handler does one
 of these:
@@ -74,13 +74,21 @@ with floats saves it and sets it to 0. A task switch saves it if tasks use it di
 
 ## Stages
 
-About five of its own (`cpu.md`, "The floating-point stages"), a new operation every tick;
-divide and square root take about 30 ticks. **Other instructions run on** meanwhile; only one
-that needs the result, or writes the same register, waits. With OF, UF or NX enabled the
-processor holds for each operation instead, so that the exceptions stay precise.
+Six of its own (`cpu.md`, "The floating-point stages"), a new operation every tick. What an instruction takes until
+another one can use its result:
 
-The third operand of a multiply-add needs a third read port for r0 .. r31: one more copy, in
-2 block RAMs.
+| | ticks |
+|---|---|
+| FADD, FSUB, FMUL, the conversions | 8 |
+| FMA3, FMS3, FNMA3 | 9; two steps in execute, so a new one every 2 ticks |
+| FDIV, FSQRT | 43, 41; one at a time |
+| FNEG, FABS, FCMP, FMIN, FMAX | 2, in execute |
+
+**Other instructions run on** meanwhile; only one that needs the result, or writes the same register, waits.
+
+**With exceptions enabled** the processor first tries the operation, and only then does it: that keeps the exceptions
+precise. With only NV or DZ enabled the trial ends in the FPU's first stage, 3 ticks more for each
+operation, and others still run on. With OF, UF or NX it goes through all stages, and the processor holds for it.
 
 ## Special results
 
@@ -99,3 +107,11 @@ signalling NaN (the mantissa's top bit is 0) sets NV.
 ## Later
 
 Sine, logarithm, reading and printing floats and the like are software, in FORTH.
+
+## Tested
+
+- `fpu/fp_model.py` has every operation with whole numbers only, exact to the last bit. It gives the same as the PC's own
+  floats in 469,000 random calculations (not FMA3: the PC's Python has none).
+- `fpu/fpu_tb.v` (`make -j7 test` in `fpu`): 240,000 operations against the model, one behind the other, some killed, some tried
+  first; many with denormals, ties, results near the largest and the smallest number.
+- In the processor: `cpu.md`, "What is built".

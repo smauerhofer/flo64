@@ -3,8 +3,9 @@
 // bits 10..0 are 0).
 //
 //   PSPL, PSPH, RSPL, RSPH (each twice, as PSP and RSP), LSPL, LSPH. They are written
-//   from execute; the check is made in stage 4, on the pointers as they were before the
-//   instruction there (stackregs.v, was_*), so no adder is in it.
+//   from execute. The check is made there too, on the pointers and limits as they are before the
+//   instruction, so no adder is in it; its answer goes with the instruction into stage 4 (exc, past).
+//   No step of an instruction writes a limit and is checked (predecode_tb.v tries that).
 //
 //   A limit is the lowest or highest value its pointer may take; bit 0 = 1 turns its
 //   check on, bits 2..1 do not count (../isa.md, "The stack limits").
@@ -17,7 +18,7 @@
 //     bit 0   its own push, pop, ENTER, LEAVE (op, sel as in stackregs.v)
 //     bit 1   a pop of PSP in a later step (LPUSH, CONS)
 //     bit 2   a pop of LSP in a later step (LPOP)
-//   If two fail, the one of bit 0 counts. exc = the exception, 0: none.
+//   If two fail, the one of bit 0 counts. past = there is one; exc = the exception, if so.
 //   Reset clears all: no checks, the vector table at 0 (the boot RAM's).
 //
 //   The read is for decode's instruction, a tick early (sread.v): early = the register,
@@ -40,18 +41,20 @@ module limits (
     output wire        late,
     output wire [31:0] hlim,
     output wire [31:0] vec,
-    // ---- stage 4's check
+    // ---- the check, in execute; its answer is there in stage 4
+    input  wire        take,           // stage 4 takes the instruction
+    input  wire        skip,           // its operation is not done
     input  wire [2:0]  chk,
     input  wire [2:0]  op,
     input  wire [1:0]  sel,
-    input  wire        bank,           // was_bank
-    input  wire [31:0] was_psp,
-    input  wire [31:0] was_rsp,
-    input  wire [31:0] was_fp,
-    input  wire [31:0] was_lsp,
-    input  wire        was_wrap,
-    input  wire [31:0] now_rsp,
-    output wire [3:0]  exc
+    input  wire        bank,
+    input  wire [31:0] psp,            // before the instruction; of its bank
+    input  wire [31:0] rsp,
+    input  wire [31:0] fp,
+    input  wire [31:0] lsp,
+    input  wire [32:0] frame,          // the RSP after ENTER; bit 32: below address 0
+    output reg  [3:0]  exc,
+    output reg         past
 );
     // 0 .. 3 bank 0, 4 .. 7 bank 1, 8, 9 LSPL, LSPH, 10 HLIM, 11 VEC
     reg  [31:0] lim [0:11];
@@ -76,14 +79,14 @@ module limits (
     wire [31:0] ll = lim[8];
     wire [31:0] lh = lim[9];
 
-    wire p_ovf = pl[0] & (was_psp[31:3] <= pl[31:3]);
-    wire p_unf = ph[0] & (was_psp[31:3] >= ph[31:3]);
-    wire r_ovf = rl[0] & (was_rsp[31:3] <= rl[31:3]);
-    wire r_unf = rh[0] & (was_rsp[31:3] >= rh[31:3]);
-    wire l_ovf = ll[0] & (was_lsp[31:3] <= ll[31:3]);
-    wire l_unf = lh[0] & (was_lsp[31:3] >= lh[31:3]);
-    wire e_ovf = rl[0] & (was_wrap | (now_rsp[31:3] < rl[31:3]));
-    wire f_unf = rh[0] & (was_fp[31:3] >= rh[31:3]);
+    wire p_ovf = pl[0] & (psp[31:3] <= pl[31:3]);
+    wire p_unf = ph[0] & (psp[31:3] >= ph[31:3]);
+    wire r_ovf = rl[0] & (rsp[31:3] <= rl[31:3]);
+    wire r_unf = rh[0] & (rsp[31:3] >= rh[31:3]);
+    wire l_ovf = ll[0] & (lsp[31:3] <= ll[31:3]);
+    wire l_unf = lh[0] & (lsp[31:3] >= lh[31:3]);
+    wire e_ovf = rl[0] & (frame[32] | (frame[31:3] < rl[31:3]));
+    wire f_unf = rh[0] & (fp[31:3] >= rh[31:3]);
 
     localparam [2:0] PUSH = 3'd1, POP = 3'd2, ENTER = 3'd4, LEAVE = 3'd5;
     wire push = chk[0] & (op == PUSH), pop = chk[0] & (op == POP);
@@ -93,6 +96,10 @@ module limits (
     wire x11 = (pop  & (sel == 2'd1) & r_unf) | (chk[0] & (op == LEAVE) & f_unf);
     wire x12 = push & (sel == 2'd3) & l_ovf;
     wire x13 = pop  & (sel == 2'd3) & l_unf;
-    assign exc = x8 ? 4'd8 : x9 ? 4'd9 : x10 ? 4'd10 : x11 ? 4'd11 : x12 ? 4'd12 : x13 ? 4'd13 :
-                 (chk[1] & p_unf) ? 4'd9 : (chk[2] & l_unf) ? 4'd13 : 4'd0;
+    always @(posedge clk)
+        if (take) begin
+            exc  <= x8 ? 4'd8 : x9 ? 4'd9 : x10 ? 4'd10 : x11 ? 4'd11 : x12 ? 4'd12 : x13 ? 4'd13 :
+                    (chk[1] & p_unf) ? 4'd9 : 4'd13;                 // if past
+            past <= !skip & (x8 | x9 | x10 | x11 | x12 | x13 | (chk[1] & p_unf) | (chk[2] & l_unf));
+        end
 endmodule

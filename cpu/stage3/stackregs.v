@@ -18,10 +18,9 @@
 //   instruction works on. size: ENTER's 8n.
 //
 // ---------------------------------------------------------------- the undo record
-//   The checks are in stage 4 (../cpu.md), when the pointers have already moved. So at
+//   A fault shows in stage 4 (../cpu.md), when the pointers have already moved. So at
 //   en the old values of the bank's PSP and RSP, of FP and LSP are kept (was_*). They
-//   belong to the instruction in stage 4: the checks look at them (limits.v), and undo
-//   (a fault there) puts all four back. In a tick with undo, en is 0. An instruction
+//   belong to the instruction in stage 4: undo (a fault there) puts all four back. In a tick with undo, en is 0. An instruction
 //   that writes the other bank by name (SET) uses no memory, so it never fails.
 //
 // ---------------------------------------------------------------- the read
@@ -34,6 +33,7 @@
 module stackregs (
     input  wire        clk,
     input  wire        en,             // the instruction in execute goes on
+    input  wire        skip,           // but its operation is not done (a loop that goes on)
     input  wire        undo,           // the one in stage 4 fails
     input  wire [2:0]  op,
     input  wire [1:0]  sel,
@@ -41,7 +41,7 @@ module stackregs (
     input  wire [31:0] size,
     input  wire [31:0] d,
     output wire [31:0] addr,
-    input  wire        live,
+    input  wire        live,           // (and not skip)
     input  wire [2:0]  rsel,
     output reg  [31:0] early,
     output wire        late,
@@ -53,8 +53,8 @@ module stackregs (
     output reg  [31:0] was_psp, output reg [31:0] was_rsp, // before the instruction in stage 4
     output reg  [31:0] was_fp,  output reg [31:0] was_lsp,
     output reg         was_bank,
-    output reg         was_wrap,       // ENTER went below address 0
-    output wire [31:0] now_rsp         // the RSP it left (ENTER's check)
+    output wire [31:0] psp_, output wire [31:0] rsp_,      // now, of the bank in use (for the check of the limits)
+    output wire [32:0] frame           // the RSP that ENTER leaves; bit 32: below address 0
 );
     localparam [2:0] PUSH = 3'd1, POP = 3'd2, SET = 3'd3, ENTER = 3'd4, LEAVE = 3'd5;
 
@@ -64,7 +64,7 @@ module stackregs (
     reg [31:0] f, l;
     initial begin
         p[0] = 0; p[1] = 0; r[0] = 0; r[1] = 0; f = 0; l = 0;
-        was_psp = 0; was_rsp = 0; was_fp = 0; was_lsp = 0; was_bank = 0; was_wrap = 0;
+        was_psp = 0; was_rsp = 0; was_fp = 0; was_lsp = 0; was_bank = 0;
     end
     assign psp0 = p[0];  assign psp1 = p[1];
     assign rsp0 = r[0];  assign rsp1 = r[1];
@@ -80,7 +80,8 @@ module stackregs (
     wire        down = (op == PUSH) | enter;
     wire [28:0] step = ptr[31:3] + {{28{down}}, 1'b1};
     wire [31:0] moved = {step, ptr[2:0]};
-    wire [32:0] frame = {1'b0, rb} - {1'b0, size} - 33'd8;
+    assign psp_ = pb;    assign rsp_ = rb;
+    assign frame = {1'b0, rb} - {1'b0, size} - 33'd8;
     assign addr = down ? ptr : moved;
 
     wire [31:0] next = (op == SET) ? d : moved;
@@ -97,13 +98,12 @@ module stackregs (
             f <= was_fp;
             l <= was_lsp;
         end else if (en) begin
-            if (we_p) p[bank] <= next;
-            if (we_r) r[bank] <= enter ? frame[31:0] : next;
-            if (we_f) f <= leave ? d : next;            // ENTER: RSP - 8
-            if (we_l) l <= next;
+            if (we_p & !skip) p[bank] <= next;
+            if (we_r & !skip) r[bank] <= enter ? frame[31:0] : next;
+            if (we_f & !skip) f <= leave ? d : next;            // ENTER: RSP - 8
+            if (we_l & !skip) l <= next;
             was_psp <= pb;  was_rsp <= rb;  was_fp <= f;  was_lsp <= l;
             was_bank <= bank;
-            was_wrap <= enter & frame[32];
         end
 
     // ---- the read
@@ -122,6 +122,4 @@ module stackregs (
                               | ((sel == 2'd1) & !rsel[2] &  rsel[0] & (bank == rbank))
                               | ((sel == 2'd2) & (rsel == 3'd4)) | ((sel == 2'd3) & (rsel == 3'd5))
                               : leave & (rsel == 3'd4);
-
-    assign now_rsp = was_bank ? r[1] : r[0];
 endmodule

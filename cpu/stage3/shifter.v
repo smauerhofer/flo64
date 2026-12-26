@@ -27,6 +27,7 @@ module shifter (
     input  wire [5:0]  n,
     input  wire        cin,
     output wire [63:0] y,
+    output wire        z,              // y = 0
     output wire        c,
     output wire        ovf
 );
@@ -64,6 +65,12 @@ module shifter (
     wire n0  = (n == 6'd0);
     assign y = {asl ? v[63] : f3[64], f3[63:1]};
     assign c = n0 ? cin : right ? f3[0] : asl ? f3[64] : f3[65];
+
+    // y = 0, from v and not from y, as that is late: which bits of v stay? With the carry the 65 bits lose one, c
+    wire [63:0] ones  = 64'hFFFF_FFFF_FFFF_FFFF;
+    wire [63:0] stay  = rot ? (ext & !n0 ? ~(right ? (64'd1 << n) >> 1 : (64'h8000_0000_0000_0000 >> n) << 1) : ones)
+                      : right ? ones << n : asl ? (ones >> 1 >> n) | 64'h8000_0000_0000_0000 : ones >> n;
+    assign z = ((v & stay) == 64'd0) & !(rot & ext & !n0 & cin);
 
     // the overflow: is one of the bits 63 .. 63 - n unlike the sign?
     wire [63:0] top = ~(64'h7FFF_FFFF_FFFF_FFFF >> n);  // bits 63 .. 63 - n are 1

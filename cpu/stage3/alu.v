@@ -91,8 +91,9 @@ module alu (
     input  wire        cin,
     input  wire [63:0] tmpl,
     output wire [63:0] y,
-    output wire [63:0] ys,             // y of the adder and the logic only: for addresses, the
-                                       // registers of execute and the second write
+    output wire [63:0] ys,             // the sum or the logic only: for addresses, the registers
+                                       // of execute and the second write. Not CSUB's y: which
+                                       // of its two it is hangs on the carry, too late here
     output wire [63:0] tmpl_y,
     output wire [3:0]  flags
 );
@@ -112,8 +113,12 @@ module alu (
     wire        cy   = full[65];
     wire        ov   = (a_in[63] == b_in[63]) & (sum[63] != a_in[63]);
 
-    wire        q    = cin | cy;                         // DIVS: {cin, a} >= b
-    wire        keep = (csub & !cy) | (divs & !q);       // a stays
+    // CSUB, DIVS choose between the sum and a, all 64 bits, by a >= b. That is also cy, but
+    // a comparator of its own has it earlier: no carry in, no inverted b
+    wire        ge;
+    compare cp (.a(a), .b(b), .ge(ge));
+    wire        q    = cin | ge;                         // DIVS: {cin, a} >= b
+    wire        keep = (csub & !ge) | (divs & !q);       // a stays
     wire [62:0] dlow = keep ? a[62:0] : sum[62:0];
     wire        dtop = keep ? a[63]   : sum[63];
 
@@ -132,8 +137,8 @@ module alu (
     // ---------------------------------------------------------------- the flags of those
     wire        z_sum = ((a_in ^ b_in) == {a_in[62:0] | b_in[62:0], c_in});
     wire        z_a   = (a == 64'h0);
-    wire        z_add = (csub & !cy) ? z_a : z_sum;
-    wire        n_add = dtop;
+    wire        z_add = (csub & !ge) ? z_a : z_sum;
+    wire        n_add = csub ? dtop : sum[63];
     wire        c0    = keepc ? cin : divs ? dtop : cy;
     wire        v0    = csub ? (cy & ov) : (ov | (tagv & (|{a[1:0], b[1:0]})));
 
@@ -141,8 +146,8 @@ module alu (
 
     // ---------------------------------------------------------------- the shifts
     wire [63:0] y1;
-    wire        c1, v1;
-    shifter sh (.kind(kind), .v(a), .n(b[5:0]), .cin(cin), .y(y1), .c(c1), .ovf(v1));
+    wire        c1, v1, z1;
+    shifter sh (.kind(kind), .v(a), .n(b[5:0]), .cin(cin), .y(y1), .z(z1), .c(c1), .ovf(v1));
 
     // ---------------------------------------------------------------- CLZ, PCNT
     wire [6:0] clz, pcnt;
@@ -150,8 +155,9 @@ module alu (
     wire [6:0] y2 = kind[0] ? pcnt : clz;
 
     // ---------------------------------------------------------------- the result
-    assign ys = s_lg ? lg : {dtop, dlow};
-    assign y = ({64{s_sum | s_lg}} & ys)
+    assign ys = s_lg ? lg : sum;
+    assign y = ({64{(s_sum & !csub) | s_lg}} & ys)
+             | ({64{s_sum & csub}} & {dtop, dlow})
              | ({64{s_sh}}  & y1)
              | ({64{s_sl}}  & {dlow, tmpl[63]})
              | ({64{s_sr}}  & {cy, sum[63:1]})
@@ -159,8 +165,18 @@ module alu (
 
     wire z_ct = kind[0] ? z_a : a[63];                  // PCNT is 0 for 0, CLZ for a 1 on top
     assign flags[0] = s_ct ? cin : s_sh ? c1 : c0;
-    assign flags[1] = (s_sum & z_add) | (s_lg & (lg == 64'h0)) | (s_sh & (y1 == 64'h0))
+    assign flags[1] = (s_sum & z_add) | (s_lg & (lg == 64'h0)) | (s_sh & z1)
                     | (s_tag & (tag == 8'h0)) | (s_ct & z_ct);
     assign flags[2] = (s_sum & n_add) | (s_lg & lg[63]) | (s_sh & y1[63]);
     assign flags[3] = (s_sum & v0) | (s_sh & v1);
+endmodule
+
+// a >= b, unsigned. A module that synthesis keeps, so that it is not joined with the adder.
+module compare (
+    input  wire [63:0] a,
+    input  wire [63:0] b,
+    output wire        ge
+) /* synthesis syn_hier = "hard" */;
+    wire [64:0] d = {1'b0, a} - {1'b0, b};
+    assign ge = !d[64];
 endmodule

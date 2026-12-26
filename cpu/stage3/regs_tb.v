@@ -47,12 +47,13 @@ module regs_tb;
     assign da = !dau ? dac : (wv & ww & wrd == das) ? wd : (wv & ww2 & {4'b1000, ws2} == das) ? wd2 : rf[das];
     assign db = !dbu ? dbc : (wv & ww & wrd == dbs) ? wd : (wv & ww2 & {4'b1000, ws2} == dbs) ? wd2 : rf[dbs];
 
-    forward dut (.clk(clk), .reset(reset), .mem_stall(mem_stall), .hold(hold), .flush(flush), .kill(kill),
+    forward dut (.clk(clk), .reset(reset), .mem_stall(mem_stall), .mem_hit(1'b1), .stall_hit(mem_stall), .stall_miss(1'b1), .hold(hold), .flush(flush), .kill(kill),
         .d_valid(dv), .d_a_use(dau), .d_a_sel(das), .d_a_data(da), .d_b_use(dbu), .d_b_sel(dbs), .d_b_data(db),
         .e_wen(ew), .e_rd(erd), .e_load(el), .e2_wen(ew2), .e2_sel(es2),
         .x_valid(xv), .x_wen(xw), .x_rd(xrd), .x_result(xr), .x2_wen(xw2), .x2_sel(xs2), .x2_data(xr2),
         .w_data(wd), .w2_data(wd2),
-        .e_valid(ev), .e_a(ea), .e_b(eb), .load_use(lu), .advance(adv));
+        .e_fgo(1'b0), .e_frd(6'd0), .e_fs(1'b0), .pend(36'd0), .fp_en(1'b0), .fp_sel(6'd0), .fp_data(64'd0),
+        .e_valid(ev), .e_a(ea), .e_b(eb), .waits(), .load_use(lu), .advance(adv));
 
     reg         ecu, ecv;                      // execute's operands are constants
     reg  [63:0] eca, ecb;
@@ -133,17 +134,19 @@ module regs_tb;
     wire [63:0] lval;
     wire [31:0] hl, vc, ptr, lim;
     wire        plate, llate, settle;
-    wire [31:0] addr, p0, r0, p1, r1, fp, lsp, wp, wr, wf, wl, nr;
-    wire        wb, ww_;
+    wire [31:0] addr, p0, r0, p1, r1, fp, lsp, wp, wr, wf, wl, np, nr;
+    wire [32:0] fr;
+    wire        wb;
     wire [3:0]  exc;
+    wire        past;
     reg  [2:0]  xop, xchk;
     reg  [1:0]  xsel;
-    stackregs sr (.clk(clk), .en(en), .undo(undo), .op(op), .sel(sel), .bank(bank), .size(size), .d(d),
+    stackregs sr (.clk(clk), .en(en), .skip(1'b0), .undo(undo), .op(op), .sel(sel), .bank(bank), .size(size), .d(d),
         .addr(addr), .live(live), .rsel(rs[2:0]), .early(ptr), .late(plate), .psp0(p0), .rsp0(r0), .psp1(p1), .rsp1(r1), .fp(fp), .lsp(lsp),
-        .was_psp(wp), .was_rsp(wr), .was_fp(wf), .was_lsp(wl), .was_bank(wb), .was_wrap(ww_), .now_rsp(nr));
+        .was_psp(wp), .was_rsp(wr), .was_fp(wf), .was_lsp(wl), .was_bank(wb), .psp_(np), .rsp_(nr), .frame(fr));
     limits lm (.clk(clk), .reset(reset), .en(en), .we(lwe), .wbank(wbank), .d(d), .rsel(rs[2:0]), .rbank(rbank),
-        .early(lim), .late(llate), .hlim(hl), .vec(vc), .chk(xchk), .op(xop), .sel(xsel), .bank(wb), .was_psp(wp), .was_rsp(wr),
-        .was_fp(wf), .was_lsp(wl), .was_wrap(ww_), .now_rsp(nr), .exc(exc));
+        .early(lim), .late(llate), .hlim(hl), .vec(vc), .take(en), .skip(1'b0), .chk(chk), .op(op), .sel(sel), .bank(bank), .psp(np), .rsp(nr),
+        .fp(fp), .lsp(lsp), .frame(fr), .exc(exc), .past(past));
 
     reg  [3:0]  mask, af;
     reg  [6:0]  level;
@@ -160,8 +163,8 @@ module regs_tb;
         .tmpl(tl), .tmph(th), .tmp(tm));
     // d is the lower half of sy: one ALU result for all
     sread sd_ (.clk(clk), .take(ltk), .live(live), .sel(rs), .imm(imm), .ptr(ptr), .ptr_late(plate),
-        .lim(lim), .lim_late(llate), .tmph(th), .we_tmph(wth), .tmpl(tl), .st(st), .d(sy),
-        .value(lval), .settle(settle));
+        .lim(lim), .lim_late(llate), .tmph(th), .we_tmph(wth), .tmpl(tl), .st(st), .eaddr(64'h0), .d(sy),
+        .fst(13'd0), .f_busy(1'b0), .value(lval), .settle(settle));
 
     // the model: m[0] PSP, 1 iPSP, 2 RSP, 3 iRSP, 4 FP, 5 LSP; numbers without a wrap
     reg  [31:0] m [0:5], o [0:5], ml [0:11];
@@ -201,12 +204,12 @@ module regs_tb;
                 // ---- the check of the one in stage 4
                 if (have) begin
                     ne = ne + 1;
-                    if (exc !== want) begin
+                    if ((past & (exc !== want)) | (past !== (want != 0))) begin
                         $display("limits: exception %0d, not %0d (op %0d sel %0d chk %b)", exc, want, xop, xsel, xchk); bad;
                     end
                     seen = seen | (1 << want);
                 end
-                undo = have & ((exc != 0) | (($random & 15) == 0)); clre = $random;
+                undo = have & (past | (($random & 15) == 0)); clre = $random;
                 live = !gone & (($random & 7) != 0); ltk = !(settle & !gone) & (($random & 3) != 0);
                 en = live & ltk & !undo;
                 #1;
@@ -224,9 +227,6 @@ module regs_tb;
                     for (i = 0; i < 6; i = i + 1) o[i] = m[i];
                     ost = mst; have = 1;
                     k = 4 * bank;
-                    // limits written now are those the check will see
-                    for (i = 0; i < 8; i = i + 1)
-                        if (lwe[i]) ml[(i >= 4) ? i + 4 : i + 4 * wbank] = (i == 7) ? d & 32'hFFFF_F800 : d;
                     q = u(m[x]); want = 0;
                     if (chk[2] && ml[9][0] && cellof(u(m[5]) + 8) > cellof(u(ml[9]))) want = 13;
                     if (chk[1] && ml[k + 1][0] && cellof(u(m[bank]) + 8) > cellof(u(ml[k + 1]))) want = 9;
@@ -254,6 +254,9 @@ module regs_tb;
                         end
                         default: ;
                     endcase
+                    // the check has seen the limits as they were before
+                    for (i = 0; i < 8; i = i + 1)
+                        if (lwe[i]) ml[(i >= 4) ? i + 4 : i + 4 * wbank] = (i == 7) ? d & 32'hFFFF_F800 : d;
                     case (sop)
                         0: mst[3:0] = (mst[3:0] & ~mask) | (af & mask);
                         1: mst[3:0] = sd[3:0];

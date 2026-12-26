@@ -162,7 +162,8 @@ A stack pointer is a multiple of 8. The upper cells of each stack are in its sta
 (`../docs/plan.md`, "Stack caches"); every load and store sees them, so programs need not
 know, but for one rule: **a stack's area begins at a multiple of 32** (its lowest address;
 the upper end may be at any multiple of 8). A push into a new line does not read the line,
-so other data in the same line below the stack would be lost.
+so other data in the same line below the stack would be lost. Cells below a stack pointer do
+not keep their values.
 
 In the descriptions, "push S" means onto the parameter stack in memory, "pop S" a pop
 into S; "push R" and "pop R" the same on the return stack.
@@ -394,8 +395,7 @@ A stack frame of n **cells** on the return stack:
         LEAVE
         RET
 
-The locals' cells hold whatever was there; the stack cache does not read them from
-memory.
+The locals' cells hold any value until the program stores into them.
 
 ### SCF (0x4D)
 
@@ -578,7 +578,7 @@ A whole division of 64 by 64 bits:
   remainder 0. No exception.
 - The flags do not change. All operands are in the register file.
 - A number not named above does nothing.
-- It takes about 4 to 35 ticks, fewer for a small quotient; other instructions run on
+- It takes 10 to 42 ticks, fewer for a small dividend; other instructions run on
   meanwhile, as for a float (`cpu.md`, "The floating-point stages").
 
 ### MULS (0x1D)
@@ -795,7 +795,8 @@ the instruction cache and from fetch, also when that line is just being filled; 
 line that the instruction cache lacks comes from the data cache if it is there.
 
 - The new code is seen **from the next jump, call or return on**: the instructions right
-  behind the store may already be in the pipeline.
+  behind the store may already be in the pipeline. UNEXT does not count: a loop that changes
+  its own line may run the old code once more.
 - **Not seen:** what the blitter writes, and what is still in a stack cache. Neither may
   hold code.
 

@@ -23,8 +23,9 @@
 // ---------------------------------------------------------------- waiting
 //   A load's value is there when the load is in stage 5. If the instruction in execute
 //   needs it while the load is in stage 4, it waits (load_use), and execute sends
-//   bubbles into stage 4. hold makes it wait the same way (WAIT, MUL, a pending result
-//   of the FPU).
+//   bubbles into stage 4. hold makes it wait the same way (WAIT, MUL ..).
+//   A result of the FPU can be many ticks away. pend says which registers wait for one; an operand that
+//   needs it (late) waits, and takes it when it comes (fp_*).
 //   While an instruction waits, for that or because stage 4 is busy (mem_stall), the
 //   others move on and w_* goes away. So an operand that is there is taken into the
 //   operand register in the first tick of waiting, and comes from there on.
@@ -41,6 +42,9 @@ module forward (
     input  wire        reset,          // synchronous, active high
 
     input  wire        mem_stall,      // stage 4 cannot take x_*
+    input  wire        mem_hit,        // the same, still in parts: mem_stall = mem_hit ? stall_hit : stall_miss
+    input  wire        stall_hit,
+    input  wire        stall_miss,
     input  wire        hold,
     input  wire        flush,
     input  wire        kill,
@@ -74,15 +78,29 @@ module forward (
     input  wire [63:0] w_data,
     input  wire [63:0] w2_data,
 
+    // the FPU
+    input  wire        e_fgo,          // the instruction in execute goes into it,
+    input  wire [5:0]  e_frd,          // with this destination,
+    input  wire        e_fs,           // and S too (DIVMOD)
+    input  wire [35:0] pend,           // r0 .. r31, T, S, R, L
+    input  wire        fp_en,          // a result
+    input  wire [5:0]  fp_sel,
+    input  wire [63:0] fp_data,
+
     output reg         e_valid,
     output wire [63:0] e_a,
     output wire [63:0] e_b,
+    output wire        waits,          // an operand is not there yet (a load in stage 4)
     output wire        load_use,
     output wire        advance         // execute takes decode's instruction at the edge
 );
     wire a_ld, b_ld;
-    assign load_use = e_valid & (a_ld | b_ld | hold);
-    assign advance  = !mem_stall & !load_use;
+    assign waits    = a_ld | b_ld;
+    assign load_use = e_valid & (waits | hold);
+    // mem_hit is the latest signal of the processor: all else is worked out before it, for both cases
+    wire go_hit  /* synthesis syn_keep = 1 */ = !(stall_hit  | load_use);
+    wire go_miss /* synthesis syn_keep = 1 */ = !(stall_miss | load_use);
+    assign advance  = mem_hit ? go_hit : go_miss;
 
     always @(posedge clk)
         if (reset | kill) e_valid <= 1'b0;
@@ -93,14 +111,16 @@ module forward (
         .e_wen(e_valid & e_wen), .e_rd(e_rd), .e_load(e_load), .e2_wen(e_valid & e2_wen), .e2_sel(e2_sel),
         .x_wen(x_valid & x_wen), .x_rd(x_rd), .x_result(x_result),
         .x2_wen(x_valid & x2_wen), .x2_sel(x2_sel), .x2_data(x2_data),
-        .w_data(w_data), .w2_data(w2_data), .value(e_a), .waits(a_ld));
+        .w_data(w_data), .w2_data(w2_data),
+        .e_fgo(e_valid & e_fgo), .e_frd(e_frd), .e_fs(e_fs), .pend(pend), .fp_en(fp_en), .fp_sel(fp_sel), .fp_data(fp_data), .value(e_a), .waits(a_ld));
 
     operand b (.clk(clk), .advance(advance), .mem_stall(mem_stall),
         .is_reg(d_b_use), .sel(d_b_sel), .data(d_b_data),
         .e_wen(e_valid & e_wen), .e_rd(e_rd), .e_load(e_load), .e2_wen(e_valid & e2_wen), .e2_sel(e2_sel),
         .x_wen(x_valid & x_wen), .x_rd(x_rd), .x_result(x_result),
         .x2_wen(x_valid & x2_wen), .x2_sel(x2_sel), .x2_data(x2_data),
-        .w_data(w_data), .w2_data(w2_data), .value(e_b), .waits(b_ld));
+        .w_data(w_data), .w2_data(w2_data),
+        .e_fgo(e_valid & e_fgo), .e_frd(e_frd), .e_fs(e_fs), .pend(pend), .fp_en(fp_en), .fp_sel(fp_sel), .fp_data(fp_data), .value(e_b), .waits(b_ld));
 endmodule
 
 // operand: one operand of the instruction in execute.
@@ -124,15 +144,24 @@ module operand (
     input  wire [63:0] x2_data,
     input  wire [63:0] w_data,
     input  wire [63:0] w2_data,
+    input  wire        e_fgo,
+    input  wire [5:0]  e_frd,
+    input  wire        e_fs,
+    input  wire [35:0] pend,
+    input  wire        fp_en,
+    input  wire [5:0]  fp_sel,
+    input  wire [63:0] fp_data,
     output wire [63:0] value,
-    output wire        waits           // it comes from a load that is in stage 4
+    output wire        waits           // it comes from a load that is in stage 4, or from the FPU
 );
     localparam [4:0] VAL = 5'b00001, X = 5'b00010, X2 = 5'b00100, W = 5'b01000, W2 = 5'b10000;
 
     reg [63:0] val;
     reg [4:0]  from;
     reg        ld;                     // from X, and that is a load
-    initial begin from = VAL; ld = 1'b0; end
+    reg        late;                   // from the FPU, not there yet
+    reg [5:0]  own;                    // the register
+    initial begin from = VAL; ld = 1'b0; late = 1'b0; end
 
     wire hit_e  = is_reg & e_wen  & (sel == e_rd);
     wire hit_e2 = is_reg & e2_wen & (sel == {4'b1000, e2_sel});
@@ -144,13 +173,23 @@ module operand (
                  | ({64{from[2]}} & x2_data)
                  | ({64{from[3]}} & w_data)
                  | ({64{from[4]}} & w2_data);
-    assign waits = ld;
+    assign waits = ld | late;
+    wire comes = fp_en & (fp_sel == own);
+    // (a wrong instruction may name a register outside the file: it waits for nothing)
+    wire hit_f = is_reg & ((e_fgo & ((sel == e_frd) | (e_fs & (sel == 6'h21))))
+                         | ((sel[5] ? (sel[4:2] == 3'd0) & pend[{4'b1000, sel[1:0]}] : pend[{1'b0, sel[4:0]}]) & !(fp_en & (fp_sel == sel))));
 
     always @(posedge clk)
         if (advance) begin
             val  <= data;
             from <= hit_e ? X : hit_e2 ? X2 : hit_x ? W : hit_x2 ? W2 : VAL;
             ld   <= hit_e & e_load;
+            late <= hit_f;
+            own  <= sel;
+        end else if (late) begin
+            val  <= fp_data;
+            from <= VAL;
+            late <= !comes;
         end else if (!ld) begin        // it is here: keep it
             val  <= value;
             from <= VAL;
