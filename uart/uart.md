@@ -1,7 +1,14 @@
 # flo64: the serial ports
 
-Nine equal ones, UART0 .. UART8 (2026-12-23; not built yet). Each is flo32's
-(`../../flo32/uart/uart.v`) with a new receive interrupt and a finer DIV.
+Nine equal ones, UART0 .. UART8. Each is flo32's (`../../flo32/uart/uart.v`) with a new receive
+interrupt and a finer DIV.
+
+Built (2026-12-23): `uart.v` with `uart_rx.v`, `uart_tx.v` and `fifo.v`; UART0 is in the computer
+(`../computer/computer.md`), with its interrupt. UART1 to 8 are there since 2026-12-26: `uarts.v`, eight copies of `uart.v`.
+Not yet on the board. `make -j2 test` runs `uarts_tb.v` (bytes through all eight, each back from its own port) and
+`uart_tb.v`: both ways at 115,200, 921,600, 1,000,000 and 3,000,000 baud, with the far end up to 2 %
+off, the FIFOs, the errors, the interrupt. Of 19 mistakes put in on purpose it finds 17; the others
+are a rounding that changes nothing at 50 MHz, and a change of DIV in the middle of a byte.
 
 | | base address | interrupt | wires |
 |---|---|---|---|
@@ -9,6 +16,20 @@ Nine equal ones, UART0 .. UART8 (2026-12-23; not built yet). Each is flo32's
 | UART n, n = 1 .. 8 | `7001_0000 + n * 1000` | 14 + n | TXn, RXn on the expansion header, 3.3 V |
 
 The bytes go 8N1: a start bit, eight bits (the lowest first), no parity, one stop bit.
+
+**UART1 to 8 are on the header J9**, TXn and RXn across from each other; pin 12 is the ground (`../computer/board.md`):
+
+| n | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| TXn, J9 pin | 21 | 23 | 25 | 27 | 29 | 31 | 33 | 35 |
+| RXn, J9 pin | 22 | 24 | 26 | 28 | 30 | 32 | 34 | 36 |
+| TXn, FPGA | C17 | A18 | D15 | D16 | F14 | E17 | F21 | C20 |
+| RXn, FPGA | D17 | A19 | D14 | E16 | F13 | F16 | F15 | D20 |
+
+A jumper across a pair sends a port's bytes back to itself; the test program shows it.
+
+An access to UART1 to 8 takes 4 ticks, to UART0 2: a register on the way in and one on the way out keep them off the processor's slow ways.
+
 There are no handshake wires (RTS, CTS). RS-232 needs a level shifter, RS-485 a
 transceiver (`../docs/plan.md`, step 5).
 

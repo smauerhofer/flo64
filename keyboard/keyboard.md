@@ -1,18 +1,19 @@
 # flo64: the keyboard and the mouse
 
-A USB keyboard and a USB mouse through a CH9350 module (2026-12-23; not built yet). The
+A USB keyboard and a USB mouse through a CH9350 module: `keyboard.v`, built and simulated (2026-12-25), not yet on the board. The
 hardware is flo32's (`../../flo32/keyboard/keyboard.v`; the module, its switches and what
 goes over the wire: `../../flo32/keyboard/README.md`); the registers are 64 bits now.
 
 ## Wiring
 
-The module is on the second 40-pin header (the pin numbers come with the schematic):
+The module is on the header J10, the one near the PMODs, at four pins side by side (`../computer/board.md`, "The headers"):
 
-| header | module |
-|---|---|
-| 5V, GND | 5V, GND |
-| KBD_RX | TX, **through a divider**: 2.2 kOhm from TX to the pin, 3.3 kOhm from the pin to GND, as the module's TX swings to 5 V |
-| KBD_TX | RX |
+| header J10 | FPGA | module |
+|---|---|---|
+| pin 11, 5 V | | 5V |
+| pin 12, GND | | GND |
+| pin 9, KBD_RX | W17 | TX, **through a divider**: 2.2 kOhm from TX to the pin, 3.3 kOhm from the pin to GND, as the module's TX swings to 5 V |
+| pin 10, KBD_TX | V17 | RX |
 
 The module's switches: only switch 5 (S0) on. It speaks 115,200 baud.
 
@@ -74,7 +75,7 @@ program looks late.
 | 5 | FERR | a byte came without its stop bit (stays 1) |
 | 6 | SYNC | bytes that are no frame, or a frame cut short (stays 1) |
 | 15..8 | ECHO | the module's last status byte: `$FF` at its start, then `$3N`, N the lock keys held down |
-| 19..16 | | how many keyboard reports wait, 0 .. 8 |
+| 19..16 | COUNT | how many keyboard reports wait, 0 .. 8 |
 
 Writing 1 to bits 3 to 6 clears them.
 
@@ -91,3 +92,34 @@ Writing 1 to bits 3 to 6 clears them.
 
 FORTH's handler puts the reports into a queue of its own, in memory; a task makes
 characters from them. So the handler is short.
+
+## What is built
+
+- **Accesses:** KEYS and MOUSE only as 64 bits, the others only as 32. Any other width or address reads as 0, takes nothing and stores nothing.
+- **Frames** are cut by their length, not by looking for `57 AB`: a mouse may move by just these numbers. A frame that stops for 5 ms, one with
+  a bad byte and one of an unknown kind are dropped; the next one counts again.
+- **Equal reports:** the module sends each keyboard report 3 or 4 times. Only a report that differs from the last one goes into the queue; after GONE
+  the next one does in any case.
+- **LEDS:** a frame goes out after each write (with TXEN = 1), when TXEN becomes 1, and every second. A write while one goes out sends one more afterwards.
+- **Nothing is lost in a read:** a mouse report in the very tick in which MOUSE is read begins the next sums, and a keyboard report that comes
+  while KEYS is read from a full queue takes the free place. An event wins over a clear of its bit in the same tick.
+
+## Tested
+
+`make -j5 test` in `keyboard` (25 seconds): five runs side by side with 4,900 random frames (good, repeated, cut short, unknown, rubbish, without a
+stop bit), the module's clock right, 2 % slow and 2 % fast, one run at 115,200 baud, and a program that reads and writes at random. Every answer and the
+interrupt line are compared with a model that takes its contents from what was sent; the frames to the module are read from the wire. 18 mistakes put in
+on purpose: at first eight were not found; the bench now aims at the ticks where two things meet and at a full queue, and all 18 are.
+
+In the computer (`../computer`, `make test`) the test program shows two reports of a keyboard and one of a mouse through the interrupt, and lights an LED.
+
+## On the board
+
+With the test program (`make load PROG=test` in `../computer`) the line "the keyboard:" shows STATUS: `0000FF00` if the module has said nothing. After
+"all good" each report is shown: `keys` with KEYS, `mouse` with MOUSE, 16 digits each. Left Ctrl, Shift and Alt light Num, Caps and Scroll Lock.
+
+| it shows | |
+|---|---|
+| nothing at all | the wires (RX and TX crossed?), the module's 5 V, its switches |
+| STATUS with bit 5 or 6, as in `0000FF60` | the baud rate, the divider |
+| keys, but no LED | the wire KBD_TX |

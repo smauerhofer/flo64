@@ -1,7 +1,7 @@
 # flo64: the timers
 
-Four equal ones for regular interrupts, and a 64-bit count of the clock (2026-12-23; not
-built yet). Each timer is flo32's (`../../flo32/timer/timer.v`), with its flags in a
+Four equal ones for regular interrupts, and a 64-bit count of the clock (`timer.v`, built and
+simulated 2026-12-24, not yet on the board). Each timer is flo32's (`../../flo32/timer/timer.v`), with its flags in a
 register of their own.
 
 | timer | registers | interrupt | meant for |
@@ -33,7 +33,12 @@ an event comes exactly every PERIOD ticks, however late the handler is.
 
     irq = F and IE
 
-An event wins over a clear of F in the same tick, so none gets lost.
+An event wins over a clear of F in the same tick, so none gets lost. A write of CTRL or COUNT
+wins over what the event does to them.
+
+**Starting a ONESHOT timer again:** write PERIOD (or COUNT) first, then EN. With COUNT still 0 the event comes at once.
+
+**Other accesses** (another size, or an offset without a register) read 0 and change nothing.
 
 **FLAGS is new:** in flo32 F and OVR are in CTRL, so clearing them also wrote EN, and the
 handler of a one-shot timer had to take care not to start it again.
@@ -69,3 +74,10 @@ board's page, overflowed after 102 s.)
             STRW3   T, r3, 0xC          ; FLAGS: clear them
             ...                         ; count the milliseconds
             RTI
+
+## Tested
+
+- `timer_tb.v` (`make -j4 test`): 190,000 stores and 84,000 loads at random in 4 runs, against a model that knows only when each event
+  is due. 12 mistakes put in on purpose, all found. Not covered: a period of 2^32 ticks to its end.
+- In the computer (`../computer/computer.md`, the line "four timers"): each timer once, its line at the interrupt controller, and 11
+  interrupts of timer 0 while the program sleeps, 10,000 ticks from the first to the last.
