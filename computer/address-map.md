@@ -1,6 +1,7 @@
 # flo64: the address map
 
-Where everything is (2026-12-23). Nothing is built yet. An address has 32 bits; in a
+Where everything is. Built so far (2026-12-26): the boot RAM, the DDR3, the memory's registers, the
+board's page, the interrupt controller, the timers, the microSD card, the SPI buses, the SPI flash, the I2C buses, the interrupt inputs, the keyboard and the nine serial ports (`computer.md`). An address has 32 bits; in a
 64-bit register its upper half is 0. Everything is below `$8000_0000`, so LIT8 + LITX24
 loads any address in 6 bytes (`../cpu/isa.md`).
 
@@ -27,7 +28,7 @@ loads any address in 6 bytes (`../cpu/isa.md`).
 | address | what |
 |---|---|
 | `0000_0000 - 0000_07FF` | the boot loader's vector table: VEC after reset |
-| `0000_0800 - 0000_FFFF` | the boot loader's code, data and stacks |
+| `0000_0800 - 0000_FFFF` | the boot loader's code, a block of the card at `E000`, its stacks at the end (`boot.md`) |
 
 The processor starts at address 0 (entry 0). 64 KB are 32 of the 340 block RAMs.
 
@@ -54,11 +55,16 @@ and back, and LIT24 (4 bytes) loads any address in the first 8 MB.
 |---|---|
 | `0001_0000 - 0001_07FF` | the kernel's vector table (VEC after the boot) |
 | `0001_0800 ...` | the kernel, then its dictionary (`forth`, to come) |
+| `3BFF_0000 - 3BFF_FFFF` | the two stacks a program is started with (`boot.md`); it may put its own elsewhere |
 | `3C00_0000 - 3FFF_FFFF` | the **write-through region** after reset, 64 MB: screens, tiles, sprite patterns, fonts for the blitter |
 
 The region's place and size are registers of the memory controller (below). It is a power
 of two in size, at a multiple of its size, so one comparison of the upper bits finds it.
 64 MB hold eight screens of 1920 x 1080 in 32 bits (8.3 MB each).
+
+**Before the DDR3 is ready** (MEM_STATUS, below) a load or store there waits, and so does a jump. It takes a few
+milliseconds after the FPGA is loaded; if it never gets ready, the program waits for ever. So the boot loader
+looks at MEM_STATUS first. A reset by S1 does not touch the DDR3, but what was only in the caches is lost.
 
 The stacks must be in the DDR3, outside the write-through region; only the boot loader's
 are in the boot RAM. A push or pop in the I/O raises exception 3.
@@ -75,7 +81,7 @@ FPGA; a store to a device without room raises exception 7, the blitter 14
 
 | address | device | registers |
 |---|---|---|
-| `7000_0000` | the board: version, clock, buttons, LEDs | `board.md` |
+| `7000_0000` | the board: version, clock, buttons, LED | `board.md` |
 | `7000_1000` | the interrupt controller | `../cpu/irqc.md` |
 | `7000_2000` | timers 0 .. 3, the clock ticks | `../timer/timer.md` |
 | `7000_3000` | the memory: the write-through region, the DDR3's state | below |
@@ -105,6 +111,9 @@ FPGA; a store to a device without room raises exception 7, the blitter 14
 | `0x04` | WT_BASE | the write-through region's address, a multiple of its size; after reset `3C00_0000` |
 | `0x08` | WT_SIZE | its size, a power of two (0: no region); after reset `0400_0000` |
 | `0x0C` | BOOT_LOCK | bit 0: the boot RAM is read-only. Writing 1 sets it, writing 0 does nothing, reset clears it |
+
+An error is a line that did not come from the DDR3 in 41 us (`../ddr3/ddr3.md`); the load then gets anything. The
+region's smallest size is 4 KB.
 
 The region is set once, before anything is in it or cached from it. Code that a program
 writes needs no register or instruction: the hardware keeps the instruction cache in step

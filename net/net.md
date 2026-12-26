@@ -7,11 +7,11 @@ right for IP, and the PHY's registers read by hardware.
 
 ## Wiring
 
-Nine wires on the second 40-pin header (`../docs/plan.md`, step 5; the pin numbers come
-with the schematic): REF_CLK, CRS_DV, RXD0, RXD1, TX_EN, TXD0, TXD1, MDC, MDIO, and 3.3 V and
-GND.
+Nine wires on the second 40-pin header (J10; `../docs/plan.md`, step 5; which ones is not
+decided yet, the header's pins are in `../computer/board.md`): REF_CLK, CRS_DV, RXD0, RXD1, TX_EN, TXD0, TXD1, MDC, MDIO, and
+GND. **The header has no 3.3 V:** the module gets it from a PMOD.
 
-- **REF_CLK** (50 MHz, from the module's nINT/RETCLK) needs a pin that can carry a clock.
+- **REF_CLK** (50 MHz, from the module's nINT/RETCLK) needs a pin that can carry a clock: U20, V20, Y18 or Y19.
 - Wires of 10 cm or less, a GND wire beside REF_CLK. If RXBAD counts, 22 to 33 Ohm in series
   with REF_CLK at the module.
 

@@ -5,7 +5,7 @@
 
 module top (
     input  wire clk,            // V22, 50 MHz
-    input  wire rst_n,          // AB13, the user button, low while pressed
+    input  wire rst_n,          // AA13, the user button S1, low while pressed
     output wire uart_tx         // U15, to the board's USB debugger (the COM port)
 );
     hello #(

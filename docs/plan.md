@@ -116,7 +116,7 @@ The instruction set is in `../cpu/isa.md`; here are the decisions behind it.
 - Addresses: 1 GB needs 30 bits; physical addresses stay 32 bits, the PC 32 bits,
   **zero-extended** to 64: the upper 32 bits of an address in a register are 0.
 - **No second memory.** The optional 32-bit SDRAM from two TANG_SDRAM modules was
-  dropped (2026-12-22): the DDR3 is big enough, and the stack caches' sliding windows
+  dropped (2026-12-22): the DDR3 is big enough, and the stack caches
   take care of the stacks' speed. So both 40-pin headers are free of memory: the first
   is the expansion header, the second has the Ethernet module and the CH9350 (step 5).
 
@@ -125,21 +125,15 @@ The instruction set is in `../cpu/isa.md`; here are the decisions behind it.
 - One stack cache per stack (data stack PSP, return stack RSP, Lisp stack LSP),
   **4 lines of 32 bytes** each (16 cells of 64 bits), below T, S and R in registers.
   The stacks grow down.
-- **Coherence (A):** every load and store checks whether its address is inside a stack
-  cache's window (128 contiguous bytes: one range check per stack cache, in parallel
-  with the D-cache lookup); if so, it reads or writes the stack cache. FP-relative
-  locals, PSP/RSP-based LDR/STR and pointers to locals in any register are correct
-  without software rules.
-- The window slides by one line ("lower" and "higher" are addresses; the top of the
-  stack is at the low end): a push below the lowest line writes back the highest line
-  (if dirty) and reuses it as the new lowest; a pop above the highest line drops the
-  lowest line and reuses it as the new highest, read from memory on its first access.
-  A dirty bit per line; lines entirely below SP hold only popped values and are dropped
-  without writing.
-- **Three rules** (`../cpu/cpu.md`): the window starts at the line of the top cell in
-  memory (SP + 8); a line is in at most one stack cache; a stack's area begins at a
-  multiple of 32.
-- Spills and fills go through the D-cache.
+- **Coherence (A):** every load and store asks all five stack caches for its line, side by
+  side; if one has it, it reads or writes there. FP-relative locals, PSP/RSP-based LDR/STR
+  and pointers to locals in any register are correct without software rules.
+- Each is a small write-back cache: a line has its slot by address bits 6..5. Only pushes and
+  pops bring lines in, into their pointer's cache. (A window that slides with the pointer was
+  planned first; a program sees no difference.) How it works: `../cpu/cpu.md`.
+- **Two rules:** a line is in at most one stack cache; a stack's area begins at a multiple
+  of 32.
+- Lines come from and go to the D-cache; the boot loader's from and to the boot RAM.
 - **SCF** (stack cache flush), for software (debugging, safety): **a 2-byte opcode**,
   the second byte says which stack caches are flushed, one bit each:
 
@@ -158,21 +152,12 @@ The instruction set is in `../cpu/isa.md`; here are the decisions behind it.
 - DMA and the blitter never access the stacks.
 - **Five stack caches:** PSP, RSP, LSP and the interrupts' iPSP, iRSP (flo32's
   interrupt stacks). With I = 1 the interrupt pair is in use; the program's pair stays
-  as it is. **No SCF on interrupts or RTI.** All five windows are range-checked, so a
+  as it is. **No SCF on interrupts or RTI.** All five are always asked, so a
   handler reading the program's stack through memory (the i-names) is correct.
-- **Line states:** free (nothing in it to keep: entirely below SP, or fresh space after
-  a push or ENTER; never read from memory, dropped without writing), clean, dirty,
-  unloaded (in the window, read from memory on its first access). A write makes a free
-  line dirty.
-- **A write to a stack pointer slides the window**, one line a clock:
-  - SP goes down: the highest lines leave the window; dirty ones are written back. New
-    lines below the old SP are *free* after a push or ENTER (fresh space, no fill),
-    *unloaded* after any other write.
-  - SP goes up (pop, LEAVE, RET, ADDI2, INCR, INCWR): lines below the new SP become
-    free, dropped without writing; new lines above are *unloaded*.
-  - Any other write (a task switch with MOVR / MOV2) changes all 4 lines: the dirty ones
-    are written back, the new window is unloaded.
-  - So no SCF is needed for stack pointer writes; SCF is for debugging and safety.
+- **A push into a new line does not read it**, and dirty lines with only popped cells are dropped
+  without writing.
+- **A task switch** (a write to a stack pointer with MOVR, MOV2 ..) needs no SCF: the old stack's
+  dirty lines go to the memory by themselves, in free ticks. SCF is for debugging and safety.
 
 ## Exceptions, interrupts and the vector table
 
@@ -294,11 +279,13 @@ The details (operations, the queue, registers): `../display/blitter.md`.
       `serializer.v`, the serializer on the GW5A's primitives);
    3. the serial port, an echo;
    4. **DDR3** (`ddr3test`): calibration, then patterns over the whole 1 GB. The biggest
-      new piece; simulated against a DDR3 model.
+      new piece; simulated against a DDR3 model. *Built and simulated (2026-12-24): `../ddr3/ddr3.md`; with Gowin's
+      controller, of which the model shows only the user's side.*
 2. **The memory system on DDR3**: the controller in its own clock domain, the cache with
    one burst a line; separate instruction and data caches, kept
    in step by hardware: a store drops its line from the instruction cache, and a fetch
-   that misses there looks in the data cache first; a bigger boot block RAM.
+   that misses there looks in the data cache first; a bigger boot block RAM. *Built and simulated
+   (2026-12-24): `../cache/cache.md`.*
 3. **The processor on the board** (its design: `../cpu/cpu.md`): flo32's five stages at 64 bits, the multiplier in DSP
    slices, a smoke test in the boot block RAM; then raise the clock.
 4. **The display, several resolutions**: a mode register and a table of timings
@@ -308,8 +295,8 @@ The details (operations, the queue, registers): `../display/blitter.md`.
    sound's N/CTS for each pixel clock.
 5. **The devices**: keyboard (CH9350), Ethernet (LAN8720); the SD card slot; the serial
    port through the BL616 (UART0). Extra devices go on the two PMODs and on the 40-pin
-   headers (the first is the expansion header). All 3.3 V; the FPGA pins behind them come
-   from the Console's schematic.
+   headers (the first is the expansion header). All 3.3 V; the FPGA pins behind them:
+   `../computer/board.md`, "The headers and the PMODs".
 
    **The PMODs** (16 signal pins):
    - **I2C bus 0** (SCL, SDA) for the DS3231 RTC, its EEPROM, the PCA9685 and others
@@ -326,8 +313,8 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 
    Pins 5, 11 are ground, 6, 12 are 3.3 V.
 
-   **The expansion header** (the first 40-pin header; 36 signal pins, the other 4
-   power and ground, as the DE10-Nano's GPIO header; to be checked on the schematic):
+   **The expansion header** (the first 40-pin header, J9; 38 signal pins, 5 V and ground.
+   There is **no 3.3 V** on it: modules that need it take it from a PMOD or a regulator):
 
    | what | pins | signals |
    |---|---|---|
@@ -335,21 +322,23 @@ The details (operations, the queue, registers): `../display/blitter.md`.
    | **SPI bus 1**, 8 chip selects through a second 74HC138 | 7 | SCK1, MOSI1, MISO1, /CS_EN1, A0_1, A1_1, A2_1 |
    | **I2C bus 1** | 2 | SCL1, SDA1 |
    | **11 interrupt inputs** | 11 | XINT7 .. XINT17 |
-   | | **36** | |
+   | free | 2 | |
+   | | **38** | |
 
    - The serial ports (`../uart/uart.md`): flo32's UART with its FIFOs, eight times; each port its own
      speed (up to a few Mbaud), TX and RX only. RS-232 needs a level shifter (a
      MAX3232 for two ports), RS-485 a transceiver a port.
    - The interrupt inputs (XINT0 .. XINT17): low-active, the FPGA's pull-ups, so
      open-drain outputs can share one; each set to level or edge, low or high.
+   - The pins: `../computer/board.md`, "The headers and the PMODs"; 21 to 36 are the serial ports, 20 and 40 are free.
 
-   **The second 40-pin header** (also 36 signal pins):
+   **The second 40-pin header** (J10, near the PMODs; the same 38 signal pins, 5 V and ground):
 
    | what | pins | signals |
    |---|---|---|
    | **Ethernet**, the LAN8720 module (RMII) | 9 | REF_CLK (50 MHz from the module: a clock pin), CRS_DV, RXD0, RXD1, TX_EN, TXD0, TXD1, MDC, MDIO |
    | **keyboard and mouse**, the CH9350 module, its own serial port | 2 | KBD_TX, KBD_RX (the module's TX may swing to 5 V: a divider, as in flo32) |
-   | free | 25 | |
+   | free | 27 | |
 
    **The interrupt controller: 64 interrupts**, its registers 64 bits wide (a flag and
    an enable bit an interrupt). Lower numbers come first. Interrupt k calls vector
@@ -399,7 +388,7 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 
    Its registers: `../cpu/irqc.md`; the interrupt inputs: `../extint/extint.md`.
 6. **The software**: the toolchain for flo64, the boot loader (loads the kernel from the
-   SD card), the FORTH kernel at 64-bit cells, app blocks guarded against loading twice.
+   SD card or the flash; built and simulated, `../computer/boot.md`), the FORTH kernel at 64-bit cells, app blocks guarded against loading twice.
 7. **Then the extras**: a bigger blitter, more sprites, a branch predictor.
 
 ## Decisions
@@ -480,3 +469,51 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-23 | Integer division of 64 by 64 bits (0x5B, 0xB7, 0xF6) in the FPU's divider: unsigned, signed towards 0 (FORTH's `/`, as flo32) and signed down; quotient, remainder or both; b = 0 raises exception 6. DIVS stays for 128 by 64. |
 | 2026-12-23 | `cpu/stage3`: ALU, shifter, counters, conditions, flags and multiplier written, simulated against a Python model, and built with Gowin: ALU 77 MHz, multiplier 98 MHz with 12 DSP blocks. The ALU's control wires are made in decode. |
 | 2026-12-23 | `cpu/stage3`: forwarding, the stack pointers with their limits and undo, ST and the other registers of execute written and simulated. All of execute's long paths together reach 52.8 MHz. Its registers are read a tick early; reading ST or TMPL takes 1 tick more. |
+| 2026-12-23 | `cpu/stage2` (register file, decoder, sequencer), `cpu/stage3/execute.v` and the checks of stage 4 written, connected and simulated with random machine code against a Python model. 11,631 LUTs, 52.2 MHz. |
+| 2026-12-23 | A write to PC that calculates (`ADDR PC` ..) takes 1 tick more, for the clock; `MOVR PC, T` does not. CMP3 with a destination outside the register file takes 2 steps. |
+| 2026-12-23 | Until the FPU and the divider are built, their opcodes raise exception 1. (Built 2026-12-24.) |
+| 2026-12-23 | `cpu/stage1` (fetch with a line store of 16 lines of 32 bytes) and `cpu/cpu.v`, which connects the stages, written and simulated with random machine code: 12,870 LUTs, 52.6 MHz. |
+| 2026-12-23 | Code that a program has written is seen from the next jump, call or RET on, also right behind the store: such a RET costs 1 tick more. UNEXT is excepted, as it stays in its line. |
+| 2026-12-23 | The stack caches are small write-back caches (slot = address bits 6..5; only pushes and pops bring lines in) and not windows that slide with the pointer: the same for a program, and simpler. After a task switch the old stack's dirty lines go to the memory in free ticks. |
+| 2026-12-23 | A load or store to the I/O waits until all older stores and old stack lines are in the memory. The boot RAM takes 2 ticks for stage 4: it has no byte enables, and only the boot loader works there. |
+| 2026-12-23 | `cpu/stage4` (stack caches, store buffer, I/O port, boot RAM) and `cpu/bus.v` written and simulated with the whole processor: 18,354 LUTs, 40 block RAMs, 52.6 MHz. |
+| 2026-12-24 | UART0, the boot RAM and the processor are a computer (`computer/`), with a test program and a small assembler; simulated, and built with Gowin; not yet on the board. The program is in the bitstream. |
+| 2026-12-24 | The computer reaches 50 MHz only in lucky placements (2 of 41). `make board` gives no bitstream below 50 MHz. The pipeline needs a shorter way before the D-cache comes. |
+| 2026-12-24 | VERSION is the day of the hardware, in `computer/version.txt`, not the day of the build. |
+| 2026-12-24 | The longest ways of the pipeline are shorter, without a tick more for any program: r0 .. r31 in LUT RAM, `predecode.v` and `constants.v`, own flip-flops for the stack caches' tags, `advance` worked out for hit and miss. 4 of 6 placements reach 50 MHz (before: 2 of 41); 52.6 MHz the best. |
+| 2026-12-24 | The DDR3 (`ddr3/ddr3.md`): Gowin's own controller, read out of Gowin's folder by the build; pins and settings from Sipeed's example for the Console 138K. One order at a time. The computer's reset does not reach it. A test of the whole 1 GB on its own, `ddr3test`. |
+| 2026-12-24 | The I-cache and the D-cache (`cache/cache.md`). A load that hits in the D-cache takes 2 ticks, not the 1 that was planned: the comparison of the tags does not fit into the tick that moves the pipeline. |
+| 2026-12-24 | The computer with DDR3 and caches: simulated, and built with 50.4 MHz (1 of 6 placements reaches 50); not yet on the board. |
+| 2026-12-24 | The interrupt controller is built (`cpu/irqc.md`), with UART0, the memory's error and the software interrupts. The processor takes no interrupt in the 2 ticks after an access to a device, so none comes that was just served. |
+| 2026-12-24 | The computer's test program sleeps in WAIT, and UART0's interrupt sends back what comes in. |
+| 2026-12-24 | 50.7 MHz with the interrupt controller: the D-cache's index and decode's next line are worked out on shorter ways, and Gowin is asked for 18.5 ns. |
+| 2026-12-24 | The FPU and the divider are built (`cpu/fpu`): six stages of their own, a result after 8 ticks, a new operation every tick; FDIV 43 ticks, whole divisions 10 to 42. |
+| 2026-12-24 | FMA3, FMS3, FNMA3 go through execute in two steps, instead of a third read port for r0 .. r31: that keeps the longest ways of the processor as they are. |
+| 2026-12-24 | r0 .. r31 have a second copy for the FPU's results, so that a result never waits for a free tick of writeback. |
+| 2026-12-24 | With exceptions enabled in FST the FPU tries an operation before it does it: 3 ticks more with only NV or DZ enabled, the whole time with OF, UF or NX. FCMP, FMIN, FMAX, FNEG, FABS take 2 ticks. |
+| 2026-12-24 | UF means: the exact result lies below the smallest normal number, and was rounded. |
+| 2026-12-24 | With the FPU the computer has a larger area of the chip, 107 rows by 96 columns, and reaches 51.6 MHz; 4 of 6 placements reach 50. |
+| 2026-12-24 | The four timers and TICKS are built (`timer/timer.v`), interrupts 2, 3, 23, 24. A write of CTRL or COUNT wins over the event of the same tick. |
+| 2026-12-24 | With the timers the bitstream reaches 50.2 MHz, 1 of 6 placements; the timers are not on the slowest ways. |
+| 2026-12-24 | The SPI master is built (`spi/spi.v`) for the microSD card and SPI bus 0. BUSY is also 1 while the chip select settles; bytes stored while READ runs go out first; DATA64 takes 10 ticks. |
+| 2026-12-24 | The card's pins V15, Y16, AA15, W15 and those of PMOD 1 come from the projects C64Nano and snestang, the card's also from Sipeed's example; the schematic confirms them (2026-12-25). |
+| 2026-12-24 | The test program starts the card and reads its block 0 with its CRC. It never writes to the card. |
+| 2026-12-24 | With the SD card and SPI bus 0 the bitstream reaches 50.2 MHz, 1 of 6 placements. |
+| 2026-12-25 | Nine slow ways shortened (`cpu/cpu.md`, "The ways that were shortened"), without a tick more: 51.3 MHz, 4 of 6 placements reach 50. The stack limits are compared in execute, and a failing one shows in stage 4 as before. |
+| 2026-12-25 | The boot loader (`computer/boot.md`): the SD card from block 8, as in flo32, then the serial port, which asks again until a good image came. S2 held passes over the card. Not yet: the flash, the screen, beeps. |
+| 2026-12-25 | The image: a header of 8 cells that adds up to 0 (`flo64img`, load, size, entry, sum, 0, 0, check), then the program. The sum is multiplied for each cell, so it notices cells that changed places, and is worked out from the DDR3 after loading. |
+| 2026-12-25 | The handover: VEC = load, r1 = where from, r2 = size, BOOT_LOCK set, the stacks at $3BFF_0000 to $3BFF_FFFF, just below the write-through region. An image ends below them. |
+| 2026-12-25 | Two bitstreams of the same hardware: `build/flo64.fs` with the boot loader, `build/flo64_test.fs` with the test program (`make PROG=test ..`). |
+| 2026-12-25 | The SPI flash is connected (`7000_D000`), on the pins the FPGA loads itself through, freed with `use_mspi_as_gpio`. The boot loader looks there after the card and before the serial port; flo32 looked there first, and a kernel in it hid a newer one on the card. S2 held passes over both. |
+| 2026-12-25 | The image's place in the flash is `$60_0000`: the bitstream ends near `$4B_5400`, and the module's flash has 8 MB if it is older than October 2025, else 16 MB. |
+| 2026-12-25 | With the SPI flash the bitstream reaches 50.6 MHz in the area it had. |
+| 2026-12-25 | The keyboard and the mouse are built (`keyboard/keyboard.v`), interrupt 8, on J10's pins 9 to 12. With them the bitstream reaches 50.8 MHz, 1 of 6 placements; the other five failed by the DDR3 controller's clock. |
+| 2026-12-25 | Sipeed's schematic of the Console (V32001C) is read: the pins of the headers and the PMODs are in `computer/board.md`. The headers have 38 signals and 5 V, no 3.3 V. S1 is AA13 and S2 AB13, the other way round than before. |
+| 2026-12-25 | The Console has no WS2812. Instead of LED0 and LED1 there is one register LED with one bit, for the green part of the state LED (V13). |
+| 2026-12-26 | SPI bus 1 is connected (`7000_9000`, interrupt 11), on J9's pins 13 to 19 beside the ground. The 74HC138 and the devices get 3.3 V from a PMOD, as J9 has none. 51.1 MHz in the area it had. |
+| 2026-12-26 | The I2C master is built (`i2c/i2c.v`), twice: bus 0 on PMOD 2's pins 3 and 4, bus 1 on J9's pins 9 and 10; interrupts 12 and 13. A START with SDA held low ends as a NAK; a STOP with SCL held gives up after 25 ms, so every transfer ends with DONE. |
+| 2026-12-26 | With the I2C buses the bitstream reaches 51.0 MHz, 2 of 6 placements, in another area. |
+| 2026-12-26 | The interrupt inputs are built (`extint/extint.v`): XINT0 on PMOD 1, 1 to 6 on PMOD 2, 7 to 14 on J9's pins 1 to 8, 15 to 17 on its pins 37 to 39. J9's pins 21 to 36 are kept for the serial ports. FILTER counts one common tick of 1 ms, so a change comes after 10 to 11 ms. |
+| 2026-12-26 | With the interrupt inputs the bitstream reaches 51.1 MHz, 3 of 6 placements. |
+| 2026-12-26 | UART1 to 8 are connected (`uart/uarts.v`), on J9's pins 21 to 36, TXn and RXn across from each other. An access to them takes 4 ticks, as a register on each way keeps them off the processor's slow ways. |
+| 2026-12-26 | With UART1 to 8 the bitstream reaches 51.2 MHz, 2 of 6 placements. |

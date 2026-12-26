@@ -1,0 +1,167 @@
+// top.cst: the pins of the flo64 computer on the Tang Console 138K. Where they come from:
+// board.md, which has them from Sipeed's schematic of the Console (V32001C).
+
+IO_LOC  "clk" V22;
+IO_PORT "clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+
+IO_LOC  "s1_n" AA13;
+IO_PORT "s1_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "s2_n" AB13;
+IO_PORT "s2_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+
+// the green part of the state LED, SYS_ACT in the schematic: on while low
+IO_LOC  "led_n" V13;
+IO_PORT "led_n" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// the BL616: the PC sends, the PC receives
+IO_LOC  "uart_rx" V14;
+IO_PORT "uart_rx" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "uart_tx" U15;
+IO_PORT "uart_tx" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// the microSD card: CLK, CMD, DAT0, DAT3 (../spi/spi.md, "The pins")
+IO_LOC  "sd_clk" V15;
+IO_PORT "sd_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "sd_mosi" Y16;
+IO_PORT "sd_mosi" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "sd_miso" AA15;
+IO_PORT "sd_miso" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "sd_cs_n" W15;
+IO_PORT "sd_cs_n" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// SPI bus 0 on PMOD 1, PMOD0 (J6) in the schematic: IO0, 2, 4, 6 are pins 1 .. 4 and IO1, 3, 5, 7 pins 7 .. 10.
+// Pin 10 (B22) is XINT0.
+IO_LOC  "spi0_en_n" V18;
+IO_PORT "spi0_en_n" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "spi0_mosi" G21;
+IO_PORT "spi0_mosi" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "spi0_miso" F18;
+IO_PORT "spi0_miso" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "spi0_clk" C22;
+IO_PORT "spi0_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "spi0_dev[0]" V19;
+IO_PORT "spi0_dev[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "spi0_dev[1]" G22;
+IO_PORT "spi0_dev[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "spi0_dev[2]" E18;
+IO_PORT "spi0_dev[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// SPI bus 1 on the expansion header J9, pins 13 .. 19, beside its ground at pin 12 (board.md)
+IO_LOC  "spi1_clk" A16;
+IO_PORT "spi1_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "spi1_mosi" A15;
+IO_PORT "spi1_mosi" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "spi1_miso" B20;
+IO_PORT "spi1_miso" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "spi1_en_n" A20;
+IO_PORT "spi1_en_n" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "spi1_dev[0]" A21;
+IO_PORT "spi1_dev[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "spi1_dev[1]" B21;
+IO_PORT "spi1_dev[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "spi1_dev[2]" B18;
+IO_PORT "spi1_dev[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// I2C, open drain; the modules have the pull-ups. Bus 0 on PMOD 2 (PMOD1, J7, in the schematic), pins 3 and 4;
+// bus 1 on the expansion header J9, pins 9 and 10 (../i2c/i2c.md)
+IO_LOC  "i2c0_scl" E22;
+IO_PORT "i2c0_scl" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "i2c0_sda" E21;
+IO_PORT "i2c0_sda" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "i2c1_scl" B16;
+IO_PORT "i2c1_scl" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "i2c1_sda" B15;
+IO_PORT "i2c1_sda" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+
+// the interrupt inputs (../extint/extint.md): XINT0 on PMOD 1 pin 10; 1 .. 6 on PMOD 2 pins 1, 2, 7, 8, 9, 10;
+// 7 .. 14 on J9 pins 1 .. 8, 15 .. 17 on J9 pins 37 .. 39
+IO_LOC  "xint[0]" B22;
+IO_PORT "xint[0]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[1]" W19;
+IO_PORT "xint[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[2]" F19;
+IO_PORT "xint[2]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[3]" W20;
+IO_PORT "xint[3]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[4]" F20;
+IO_PORT "xint[4]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[5]" D22;
+IO_PORT "xint[5]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[6]" D21;
+IO_PORT "xint[6]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[7]" E14;
+IO_PORT "xint[7]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[8]" E13;
+IO_PORT "xint[8]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[9]" C15;
+IO_PORT "xint[9]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[10]" C14;
+IO_PORT "xint[10]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[11]" B13;
+IO_PORT "xint[11]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[12]" C13;
+IO_PORT "xint[12]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[13]" A14;
+IO_PORT "xint[13]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[14]" A13;
+IO_PORT "xint[14]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[15]" D19;
+IO_PORT "xint[15]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[16]" E19;
+IO_PORT "xint[16]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "xint[17]" C19;
+IO_PORT "xint[17]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+
+// UART1 .. UART8 on the expansion header J9: TXn = pin 19 + 2n, RXn = the pin across, 20 + 2n (../uart/uart.md)
+IO_LOC  "uarts_tx[1]" C17;
+IO_PORT "uarts_tx[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "uarts_rx[1]" D17;
+IO_PORT "uarts_rx[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "uarts_tx[2]" A18;
+IO_PORT "uarts_tx[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "uarts_rx[2]" A19;
+IO_PORT "uarts_rx[2]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "uarts_tx[3]" D15;
+IO_PORT "uarts_tx[3]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "uarts_rx[3]" D14;
+IO_PORT "uarts_rx[3]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "uarts_tx[4]" D16;
+IO_PORT "uarts_tx[4]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "uarts_rx[4]" E16;
+IO_PORT "uarts_rx[4]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "uarts_tx[5]" F14;
+IO_PORT "uarts_tx[5]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "uarts_rx[5]" F13;
+IO_PORT "uarts_rx[5]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "uarts_tx[6]" E17;
+IO_PORT "uarts_tx[6]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "uarts_rx[6]" F16;
+IO_PORT "uarts_rx[6]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "uarts_tx[7]" F21;
+IO_PORT "uarts_tx[7]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "uarts_rx[7]" F15;
+IO_PORT "uarts_rx[7]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "uarts_tx[8]" C20;
+IO_PORT "uarts_tx[8]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "uarts_rx[8]" D20;
+IO_PORT "uarts_rx[8]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+
+// the SPI flash: the pins the FPGA loads itself through, MCS_N, CCLK, MOSI, DIN in Gowin's table; they are free only with
+// use_mspi_as_gpio (build.tcl). Its /WP and /HOLD (P21, R21) are not used: Gowin pulls such pins up.
+IO_LOC  "flash_cs_n" T19;
+IO_PORT "flash_cs_n" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "flash_clk" L12;
+IO_PORT "flash_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "flash_mosi" P22;
+IO_PORT "flash_mosi" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "flash_miso" R22;
+IO_PORT "flash_miso" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+
+// the CH9350 module on the header J10, close to the PMODs: RX = pin 9 (the module's TX through a divider), TX = pin 10,
+// 5 V = pin 11, GND = pin 12 (../keyboard/keyboard.md, "The module and the wires")
+IO_LOC  "kbd_rx" W17;
+IO_PORT "kbd_rx" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "kbd_tx" V17;
+IO_PORT "kbd_tx" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// place.py adds the area of the chip that is free (computer.md, "The speed").

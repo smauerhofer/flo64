@@ -25,13 +25,21 @@ Console 138K is ordered, not here yet.
 the board.
 
 2026-12-23: the instruction set, the processor, the address map and every device have a
-description (the table below), checked against each other. The processor's first part, the ALU,
-shifter, flags, conditions, multiplier, forwarding and stack pointers of `cpu/stage3`, is written and simulated, and
-Gowin gives its size and speed (`cpu/cpu.md`, "What is built"). Not yet on the board.
+description (the table below), checked against each other. Of the processor, fetch (`cpu/stage1`),
+decode (`cpu/stage2`), execute (`cpu/stage3`) and memory access with the stack caches and the boot
+RAM (`cpu/stage4`) are written, connected
+(`cpu/cpu.v`) and simulated with random machine code, and Gowin gives their size and speed
+(`cpu/cpu.md`, "What is built"). The FPU and the divider (`cpu/fpu`) are in it. The I-cache and the D-cache (`cache`) and the DDR3 with
+Gowin's controller (`ddr3`), the interrupt controller (`cpu/irqc.v`), the timers (`timer`), the microSD card and SPI bus 0 (`spi`) are there since 2026-12-24, the SPI flash and the keyboard with the mouse (`keyboard`) since 2026-12-25, SPI bus 1, the two I2C buses (`i2c`), the interrupt inputs (`extint`) and UART1 to 8 (`uart`) since 2026-12-26. `computer` puts
+it all together with the boot RAM and a serial port and has a test program (`computer/computer.md`) and, since 2026-12-25, the
+boot loader (`computer/boot.md`): it starts a program from the SD card, the SPI flash or the serial port.
+It is simulated, and its bitstream reaches 51.2 MHz.
+Not yet on the board.
 
 The first test is `hello`: "flo64" on the serial port once a second. Its test bench
 passes, and `gw_sh` builds it for the GW5AST-138C (2026-12-21): synthesis, place and
-route and `impl/pnr/hello.fs` without errors. Not yet on the board.
+route and `impl/pnr/hello.fs` without errors. Not yet on the board. Its button is S1 at AA13 since
+2026-12-25, so `make board` there makes the bitstream anew.
 
 The one warning left, PR1014 ("generic routing resource will be used to clock signal"),
 means the oscillator's pin V22 does not reach a global clock line directly. Harmless at
@@ -40,23 +48,35 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | file | what |
 |------|------|
 | `hello/hello.v` | sends "flo64", CR, LF once every second, 115,200 baud |
-| `hello/top.v`, `hello/top.cst`, `hello/top.sdc` | the Console's clock (V22, 50 MHz), button (AB13), serial port (U15) |
+| `hello/top.v`, `hello/top.cst`, `hello/top.sdc` | the Console's clock (V22, 50 MHz), button (AA13), serial port (U15) |
 | `hello/build.tcl` | Gowin EDA without the GUI: `gw_sh build.tcl` -> `impl/pnr/hello.fs` |
 | `hello/hello_tb.v` | the test bench: receives the message twice and checks it |
 | `hello/Makefile` | `make sim`, `make board`, `make load`, `make clean` |
 | `cpu/isa.md` | the instruction set |
 | `cpu/cpu.md` | the processor's design: pipeline, checks, stack caches, caches; what is built |
-| `cpu/stage3` | execute's parts: `alu.v`, `shifter.v`, `count.v`, `cond.v`, `flags.v`, `mul.v`, forwarding `forward.v`, its registers `sread.v`, `stackregs.v`, `limits.v`, `status.v`, `specials.v`; tested by `stage3_tb.v` with `model.py` and by `regs_tb.v`; `make test`, `make timing` |
-| `computer/board.md` | the board's registers: version, clock, buttons, LEDs (not built yet) |
-| `spi/spi.md`, `i2c/i2c.md` | the SPI buses, the SD card and the flash; the I2C buses (not built yet) |
-| `cpu/irqc.md`, `extint/extint.md` | the interrupt controller and the interrupt inputs (not built yet) |
-| `cpu/fpu.md` | floating point: numbers, status, exceptions, special results (not built yet) |
+| `cpu/control.vh` | the control word between decode and execute |
+| `cpu/cpu.v` | the processor: its stages connected; ports for code, data and the devices |
+| `cpu/bus.v` | sends the processor's accesses to the boot RAM or the caches |
+| `cpu/stage1` | fetch: `fetch.v` with the line store; the tests of the whole processor: `cpu_tb.v` (random machine code), `ticks_tb.v` (what jumps cost, code that a program writes); `make test`, `make timing` |
+| `cpu/stage2` | decode: `decode.v` with the decoder `decoder.v`, what must be known a tick earlier `predecode.v`, the constants `constants.v`, the steps of long instructions `sequencer.v`, the register file `regfile.v`; the test of decode, execute and the checks on random machine code: `pipe_tb.v`, `code.py`, `check_trace.py`; `make test`, `make timing` |
+| `cpu/stage4` | memory access: the checks `check.v`, the store buffer and the ports `memaccess.v`, the stack caches `stackcache.v`, the boot RAM `bootram.v`; the tests `bootram_tb.v` and `stackcache_tb.v`, both in `make test` of `cpu/stage1` |
+| `cpu/stage3` | execute, `execute.v`, and its parts: `alu.v`, `shifter.v`, `count.v`, `cond.v`, `flags.v`, `mul.v`, forwarding `forward.v`, its registers `sread.v`, `stackregs.v`, `limits.v`, `status.v`, `specials.v`; tested by `stage3_tb.v` with `model.py` (the ALU in Python: `alu_model.py`) and by `regs_tb.v`; `make test`, `make timing` |
+| `cache/cache.md` | the I-cache and the D-cache, the write buffer, the write-through region; `make test`, `make speed` |
+| `ddr3/ddr3.md` | the DDR3: Gowin's controller, its settings and pins, `ddr3.v`; the test of the whole 1 GB on the board; `make test`, `make board`, `make load` |
+| `computer/computer.md` | the computer so far: the processor, the boot RAM, the caches, the DDR3, the interrupt controller, the timers, the SD card, the two SPI buses, the SPI flash, the two I2C buses, the interrupt inputs, the keyboard with the mouse, UART0 to UART8; the test program `test.s` and its small assembler `asm.py`; `make test`, `make board`, `make load` |
+| `computer/boot.md` | the boot loader `boot.s`, the image it loads (`image.py`), sending one over the serial port (`send.py`), a first one (`hello.s`); `make test-boot`, `make send`, `make burn-image` |
+| `computer/board.md` | the board's registers: version, clock, buttons, LED (not yet built: the buttons' interrupt) |
+| `spi/spi.md`, `i2c/i2c.md` | the SPI buses, the SD card and the flash: `spi.v`, `make -j4 test` (built for the card, both buses and the flash); the I2C buses: `i2c.v`, `make -j4 test` |
+| `cpu/fpu` | the FPU `fpu.v` with FST and the registers that wait, the divider `divide.v`; their test `fpu_tb.v` and the exact model `fp_model.py`; `make -j7 test` |
+| `cpu/irqc.md` | the interrupt controller, `irqc.v`; its test `irqc_tb.v` runs in `make test` of `cpu/stage1` |
+| `extint/extint.md` | the interrupt inputs: `extint.v`; `make -j4 test` |
+| `cpu/fpu.md` | floating point: numbers, status, exceptions, special results |
 | `cpu/perf.md` | the performance counters (not built yet) |
-| `keyboard/keyboard.md` | the keyboard and the mouse (not built yet) |
+| `keyboard/keyboard.md` | the keyboard and the mouse through a CH9350 module: `keyboard.v`; `make -j5 test` |
 | `audio/audio.md` | the sound (not built yet) |
 | `net/net.md` | Ethernet (not built yet) |
-| `timer/timer.md` | the timers and the 64-bit count of the clock (not built yet) |
-| `uart/uart.md` | the serial ports: registers, FIFOs, interrupt (not built yet) |
+| `timer/timer.md` | the timers and the 64-bit count of the clock: `timer.v`; `make -j4 test` |
+| `uart/uart.md` | the nine serial ports: registers, FIFOs, interrupt, pins; `uart.v`, `uarts.v`, `make -j2 test` |
 | `computer/address-map.md` | the address map: DDR3, boot RAM, the devices |
 | `display/video.md` | the video unit's design: modes, layers, sprites, copper, registers (not built yet) |
 | `display/blitter.md` | the blitter's design: operations, the command queue, registers (not built yet) |
@@ -66,13 +86,13 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | folder | what |
 |--------|------|
 | `cpu` | the processor, one folder per pipeline stage (`stage1` .. `stage5`), `isa.md`, `cpu.md` |
-| `cache` | the cache (32-byte lines, one DDR3 burst of 8 on the 32-bit bus) |
+| `cache` | the I-cache and the D-cache (32-byte lines, one DDR3 burst of 8 on the 32-bit bus) |
 | `ddr3` | the DDR3 controller and its test on its own (`ddr3test`) |
 | `display` | the video unit: several resolutions, text and graphics, sprites, blitter |
 | `audio` | the sound (amplifier and HDMI) |
 | `keyboard` | USB keyboard and mouse through a CH9350 module |
 | `net` | Ethernet (LAN8720 on RMII) |
-| `uart` | the serial port |
+| `uart` | the nine serial ports |
 | `spi` | the two SPI buses, the microSD card and the SPI flash |
 | `i2c` | the two I2C buses |
 | `timer`, `extint` | timers, interrupt inputs |
@@ -87,7 +107,7 @@ Each folder will have its test benches and a `Makefile`, edited directly, in pla
 ## What you need
 
 - A Sipeed Tang Console 138K, a USB-C cable, an HDMI monitor, a microSD card.
-- Later: a CH9350 module (keyboard and mouse), optionally a LAN8720 module and a DS3231.
+- A CH9350 module (keyboard and mouse) with two resistors (`keyboard/keyboard.md`). Later, optionally a LAN8720 module and a DS3231.
 - Gowin EDA (Education edition, free; `IDE/bin` on the PATH for `gw_sh`), the OSS CAD
   Suite for Icarus Verilog and openFPGALoader, `make`, Python 3, the .NET 10 SDK for the
   toolchain.
