@@ -1,0 +1,26 @@
+// hdmitest.cst: the pins for the HDMI test. The HDMI's from Sipeed's schematic of the Console, V32001C, and the same in
+// Sipeed's example hdmi_colorbar (TangMega-138K-example); the others as in ../computer/top.cst.
+IO_LOC  "clk" V22;
+IO_PORT "clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "s1_n" AA13;
+IO_PORT "s1_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "s2_n" AB13;
+IO_PORT "s2_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "uart_tx" U15;
+IO_PORT "uart_tx" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// 0 blue, 1 green, 2 red, 3 the clock
+IO_LOC  "tmds_p[0]" J14,H14;
+IO_PORT "tmds_p[0]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "tmds_p[1]" J15,H15;
+IO_PORT "tmds_p[1]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "tmds_p[2]" K17,J17;
+IO_PORT "tmds_p[2]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "tmds_p[3]" G15,G16;
+IO_PORT "tmds_p[3]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// the switch for the 499 ohms to ground, and the monitor's plug
+IO_LOC  "hdmi_psv" K14;
+IO_PORT "hdmi_psv" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "hdmi_hpd" K13;
+IO_PORT "hdmi_hpd" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
