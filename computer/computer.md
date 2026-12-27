@@ -23,10 +23,11 @@ the interrupt controller, the timers, the microSD card, the two SPI buses, the S
 | `../audio/sound.v`, `../audio/speaker.v` | the sound, on the speaker and on HDMI (`../audio/audio.md`) |
 | `top.v`, `top.cst` | the Tang Console 138K around it: the reset, the pins |
 | `boot.s`, `image.py`, `send.py`, `hello.s` | the boot loader and what it loads (`boot.md`) |
-| `asm.py` | a small assembler for programs in the boot RAM, or for the boot loader to load |
+| `asm.py` | the assembler: for programs in the boot RAM, for the boot loader to load, and for the FORTH kernel |
+| `asm_test.py` | its test (`make test-asm`) |
 | `test.s` | the test program |
 | `computer_tb.v` | the test bench |
-| `Makefile` | `make test`, `make test-boot`, `make test-nocard` (no card in the slot), `make screen` (the test program's screen as `build/screen.png`), `make board`, `make tries`, `make load`, `make hello`, `make send`, `make burn`, `make burn-image` |
+| `Makefile` | `make test`, `make test-boot`, `make run-forth` (for `../forth`), `make test-nocard` (no card in the slot), `make screen` (the test program's screen as `build/screen.png`), `make board`, `make tries`, `make load`, `make hello`, `make send`, `make burn`, `make burn-image` |
 | `place.py`, `area.txt`, `build.tcl` | the bitstream, in an area of the chip that makes it fast (below) |
 | `version.txt`, `version.py` | VERSION: the day of the hardware |
 
@@ -268,8 +269,19 @@ copies of registers; a register behind the D-cache's tags, for 1 tick more in a 
 
 ## The assembler `asm.py`
 
-Until the toolchain is built (`../docs/plan.md`, step 6). It makes the four files of the boot RAM or, with `--image`, an image for
-the boot loader (`make build/name.img` from `name.s`). It knows the mnemonics of `../cpu/isa.md` without Lisp, puts an
+It assembles the FORTH kernel too, so a toolchain of its own is not needed for that. It makes the four files of the boot RAM or, with `--image`, an image for
+the boot loader (`make build/name.img` from `name.s`). It knows all mnemonics of `../cpu/isa.md`, puts an
 instruction that does not fit into its line into the next one, behind a SKIP, and writes a listing
 (`build/test.lst`). Its first lines say how a source looks. `make PROG=name` puts `name.s` into
 the boot RAM; the bitstream is then `build/flo64_name.fs`.
+
+Since 2026-12-27, for the kernel:
+
+- **Jumps grow:** CALL, GOTO, B and NEXT take their long form (JSRL, JMPL, CBRL, NEXT3) where the short one does not reach.
+- **Macros** (`.macro`, with labels of their own, `@@l`), **local labels** (`@l`), `.include`, `.incbin`, `.ifdef` with `-D NAME`, `.res`, `.half`.
+- **FORTH's words:** `HEAD xt, "NAME", flags, inl` lays down the header and links it into one of the 32 threads of its word list;
+  `.chain` chooses the list, `.threads` puts down its 32 cells (`../forth/forth.md`, "A word"). It is an error when no RET follows the
+  bytes that INL says can be copied.
+
+`make test-asm` checks it in a second: 415 checks, 0 wrong. The bytes of the new instructions were worked out by hand from `isa.md`; the 307 words of
+flo32's kernel give the same threads as flo32's own table; and `boot.s`, `test.s` and `hello.s` give the same bytes as before.

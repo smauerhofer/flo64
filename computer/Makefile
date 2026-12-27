@@ -4,6 +4,7 @@
 #   make test-icarus  the same with Icarus Verilog, which knows undefined values; it is ended after 29 minutes
 #   make test-boot the boot loader (boot.s, boot.md) in simulation: 38 cards, flashes and serial ports (Verilator, too);
 #                  one alone, after that: python boot_test.py card
+#   make test-asm  the assembler asm.py against bytes worked out by hand, and flo32's word lists, 1 second
 #   make screen    the test program's screen as a picture, build/screen.png
 #   make hello     build/hello.img, a small program for the boot loader
 #   make board     the bitstream (Gowin EDA's gw_sh, about 15 minutes): build/flo64.fs with the
@@ -43,7 +44,7 @@ FONTS    := build/font0.hex
 VRUN     := MSYS_NO_PATHCONV=1 wsl -- timeout 600
 BITFILE  := build/$(NAME).fs
 
-.PHONY: all test test-icarus screen test-nocard test-boot hello board tries load burn burn-image send
+.PHONY: all test test-asm test-icarus screen test-nocard test-boot run-forth hello board tries load burn burn-image send
 all: board
 
 # the program: the boot RAM's four banks
@@ -61,6 +62,10 @@ build/%.img: %.s asm.py image.py
 	$(PYTHON) asm.py $*.s build/$* --image
 
 hello: build/hello.img
+
+test-asm:
+	mkdir -p build
+	$(PYTHON) asm_test.py
 
 test: build/vl_computer/run build/test3.hex $(FONTS)
 	$(VRUN) build/vl_computer/run > build/computer.txt; cat build/computer.txt; grep -q ' 0 wrong' build/computer.txt
@@ -88,6 +93,14 @@ test-nocard: build/vl_computer/run build/test3.hex $(FONTS)
 build/computer_tb.vvp: computer_tb.v $(CPU)/control.vh $(CPU)/selectors.vh $(SRC) $(MODEL)
 	mkdir -p build
 	iverilog -g2005 -DFLO64_SIM -I$(CPU) -s computer_tb -o $@ computer_tb.v $(SRC) $(MODEL)
+
+# the FORTH kernel (../forth/Makefile, make test)
+build/vl_forth/run: ../forth/forth_tb.v $(CPU)/control.vh $(CPU)/selectors.vh $(SRC) $(MODEL)
+	mkdir -p build
+	sh ../display/verilate.sh build forth $(filter %.v,$^)
+
+run-forth: build/vl_forth/run $(FONTS) build/boot3.hex
+	$(VRUN) build/vl_forth/run +card=../forth/build/test.img +type=../forth/build/typed.bin > ../forth/build/forth.txt || true
 
 test-boot: build/vl_boot/run $(FONTS) build/boot3.hex build/hello.img boot_test.py
 	$(PYTHON) boot_test.py

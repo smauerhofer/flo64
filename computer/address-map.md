@@ -54,7 +54,7 @@ and back, and LIT24 (4 bytes) loads any address in the first 8 MB.
 | address | what |
 |---|---|
 | `0001_0000 - 0001_07FF` | the kernel's vector table (VEC after the boot) |
-| `0001_0800 ...` | the kernel, then its dictionary (`forth`, to come) |
+| `0001_0800 ...` | the kernel, then its dictionary; the rest of the map is proposed in `../forth/forth.md` |
 | `3BFF_0000 - 3BFF_FFFF` | the two stacks a program is started with (`boot.md`); it may put its own elsewhere |
 | `3C00_0000 - 3FFF_FFFF` | the **write-through region** after reset, 64 MB: screens, tiles, sprite patterns, fonts for the blitter |
 

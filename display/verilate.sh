@@ -3,7 +3,7 @@
 #   sh verilate.sh build NAME FILES...     build/vl_NAME/run; NAME small: with SMALL (video_tb.v)
 #   sh verilate.sh run NAME RUNS...        RUNS: mode-scale-seed-frames-lines, with an l behind it: +late, an s: +slow=3. 12 side by side
 #   sh verilate.sh one NAME RUN            (in WSL)
-#   NAME computer, boot: the whole computer (../computer/Makefile, which runs build/vl_NAME/run itself)
+#   NAME computer, boot, forth: the whole computer (../computer/Makefile, which runs build/vl_NAME/run itself)
 #   NAME hdmi, or hdmi and more: HDMI with the sound (hdmi_tb.v); RUNS: the modes
 #   NAME blit: the blitter's bench (blitter_tb.v); RUNS: seed-batches-slow, or seed-batches-slow-operation
 WHAT=$1
@@ -16,7 +16,7 @@ build)
     ROOT=$(cygpath -m "$(dirname "$(command -v verilator)")/..")
     LINUX=$(echo "$ROOT" | sed 's#^\(.\):#/mnt/\L\1#')
     case $N in small*) F=-DSMALL;; *) F=;; esac
-    case $N in blit*) TOP=blitter_tb;; hdmi*) TOP=hdmi_tb;; computer) TOP=computer_tb;; boot) TOP=boot_tb;; *) TOP=video_tb;; esac
+    case $N in blit*) TOP=blitter_tb;; hdmi*) TOP=hdmi_tb;; computer) TOP=computer_tb;; boot) TOP=boot_tb;; forth) TOP=forth_tb;; *) TOP=video_tb;; esac
     # --no-MMD: no files with Windows' paths, which the make in WSL cannot read
     verilator --cc --exe --main --timing --no-MMD -O3 -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN $F -DFLO64_SIM -I../cpu --top-module $TOP \
         --Mdir "$D" -o run "$@" > "build/vl_$N.txt" 2>&1 || { tail -20 "build/vl_$N.txt"; exit 1; }

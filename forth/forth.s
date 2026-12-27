@@ -1,0 +1,3126 @@
+; forth.s: the FORTH kernel of the flo64 computer (forth.md). The boot loader (../computer/boot.s) loads it from the card,
+; the flash or the serial port to 0001_0000 and starts it.
+;   make            build/forth.img
+;   make test       boots it on the whole computer in simulation and tests it (test.fs, typed.txt)
+;
+; T, S, R       the tops of the stacks
+; r0 .. r29     free in every word, not kept across a call
+; r30           the globals (G_...)       r31   the running task's user area (U_...)
+; A device's handler keeps every register that it changes, on the interrupts' stacks.
+
+        .include "memmap.inc"
+
+; ---------------------------------------------------------------- macros
+.macro PUSHL pval                       ; push a constant
+        DUP
+        LIT     pval
+.endm
+.macro LDA preg, pval                   ; a constant into a register; T stays, r13 not
+        MOV2    r13, T
+        LIT     pval
+        MOVR    preg, T
+        MOV2    T, r13
+.endm
+.macro PUSHR preg                       ; push a register
+        DUP
+        MOVR    T, preg
+.endm
+.macro POPR preg                        ; pop into a register
+        MOVR    preg, T
+        DROP
+.endm
+.macro ZDOTQ ptext                      ; print a text
+        CALL    zdotq
+        .ascii  ptext, 0
+.endm
+.macro USERV pxt, pname, poff           ; a user variable: ( -- a )
+        HEAD    pxt, pname, 0, 6
+        DUP
+        MOVR    T, r31
+        ADDI2   T, poff
+        RET
+.endm
+
+; ================================================================ the vector table
+        .org    BASE
+        GOTO    cold                    ; 0: the start, INTR 0
+        .rept   63                      ; 1 .. 63: exceptions
+        .org    BASE + 8 * (# + 1)
+        MOVI2   r0, # + 1
+        GOTO    exc
+        .endr
+        .rept   14                      ; 64 .. 127: the devices
+        .org    BASE + 8 * (# + 64)
+        GOTO    irq_none
+        .endr
+        .org    BASE + 8 * (IRQ_UART0 + 64)
+        GOTO    irq_uart0
+        .rept   177                     ; and 128 .. 255: INTR of a program
+        .org    BASE + 8 * (# + 79)
+        GOTO    irq_none
+        .endr
+        .org    BASE + $800
+
+; an interrupt that nobody expects (its device stays off: only what COLD enables may come)
+irq_none:
+        MOVI2   r0, 64
+; ---------------------------------------------------------------- the exceptions
+; The program is given up where it was: THROW. r0 the number; R where it was, with ST in its upper half
+exc:    STR3    r0, r30, G_EXCN
+        MOVR    T, R
+        LSLI    32
+        LSRI    32
+        STR3    T, r30, G_EXCPC
+        MOV2    r1, EADDR
+        STR3    r1, r30, G_EXCADDR
+        LIT     exctab
+        MOVR    r2, T
+        CMPI2   r0, 21
+        B       LO, @tab
+        MOVI2   r0, 15
+@tab:   ADD2    r2, r0
+        ADD2    r2, r0
+        LDRSH   r0, r2
+        GOTO    throw_r0
+        .align  2
+exctab: .half   -258, -256, -23, -9, -257, -280, -10, -258, -3, -4, -5, -6, -276, -277, -258, -258, -41, -54, -43, -42, -46
+
+; ---------------------------------------------------------------- UART0
+irq_uart0:
+        PUSHR   r0
+        PUSHR   r1
+        PUSHR   r2
+        PUSHR   r3
+        PUSHR   r4
+        PUSHR   r5
+        PUSHR   r6
+        DUP
+        LIT     UART0
+        MOVR    r0, T
+        LIT     Q_SIZE - 1
+        MOVR    r5, T
+        ; ---- received bytes into the input queue
+        LIT     INQ
+        MOVR    r6, T
+        LDR3    r2, r30, G_INHEAD
+@rx:    LDRW3   T, r0, 0
+        MOVR    r1, T
+        LSRI    9                       ; C = VALID
+        B       CC, @rxend
+        ADD3    r3, r2, r6
+        MOV2    r4, r2
+        INCR    r4
+        AND2    r4, r5
+        LDR3    T, r30, G_INTAIL
+        CMPR    T, r4
+        B       EQ, @lost
+        STRB    r1, r3
+        MOV2    r2, r4
+        GOTO    @rx
+@lost:  LDR3    T, r30, G_LOST
+        INC
+        STR3    T, r30, G_LOST
+        GOTO    @rx
+@rxend: LDR3    r1, r30, G_INHEAD
+        CMP2    r1, r2
+        B       EQ, @tx
+        STR3    r2, r30, G_INHEAD
+        MOVI2   r2, 0                   ; who waits for it?
+        MOVI2   r3, 1
+        LDR3    r1, r30, G_INWAIT
+        CMPI2   r1, 0
+        B       EQ, @tx
+        STR3    r2, r30, G_INWAIT
+        STR3    r3, r1, U_STATUS
+        ; ---- the output queue into the FIFO, as much as there is room
+@tx:    LIT     OUTQ
+        MOVR    r6, T
+        LDR3    r2, r30, G_OUTTAIL
+        LDR3    r4, r30, G_OUTHEAD
+@txl:   CMP2    r2, r4
+        B       EQ, @empty
+        LDRW3   T, r0, 4
+        LSRI    2                       ; C = TXF
+        B       CS, @txend
+        ADD3    r3, r2, r6
+        LDRB    r1, r3
+        STRW3   r1, r0, 0
+        INCR    r2
+        AND2    r2, r5
+        GOTO    @txl
+@empty: MOVI2   r1, 1                   ; nothing left: only RXIE
+        STRW3   r1, r0, 12
+@txend: LDR3    r1, r30, G_OUTTAIL
+        CMP2    r1, r2
+        B       EQ, @end
+        STR3    r2, r30, G_OUTTAIL
+        LDR3    r1, r30, G_OUTWAIT      ; who waits for room?
+        CMPI2   r1, 0
+        B       EQ, @end
+        MOVI2   r2, 0
+        MOVI2   r3, 1
+        STR3    r2, r30, G_OUTWAIT
+        STR3    r3, r1, U_STATUS
+@end:   DROP
+        POPR    r6
+        POPR    r5
+        POPR    r4
+        POPR    r3
+        POPR    r2
+        POPR    r1
+        POPR    r0
+        RTI
+
+; ================================================================ COLD
+; From the boot loader: VEC = the table above, r1 = where the image came from. INTR 0 and a push that fails come here too, perhaps
+; out of a device's handler; so an RTI first, which makes E = 0, I = 0, LEVEL = 0
+cold:   CLRE
+        MOVI2   r0, 0
+        MOV2    RSPL, r0
+        MOV2    RSPH, r0
+        LIT     OP_R0 - 64
+        MOVR    RSP, T
+        LIT     @go
+        MOVR    R, T
+        RTI
+@go:    MOVI2   r0, 0
+        MOV2    PSPL, r0                ; no limits yet
+        MOV2    PSPH, r0
+        MOV2    RSPL, r0
+        MOV2    RSPH, r0
+        MOV2    LSPL, r0
+        MOV2    LSPH, r0
+        MOV2    FST, r0
+        LIT     OP_S0
+        MOVR    PSP, T
+        LIT     OP_R0
+        MOVR    RSP, T
+        LIT     GP_BASE
+        MOVR    r30, T
+        LIT     OP_UP
+        MOVR    r31, T
+        LIT     IRQC                    ; no device interrupts
+        MOVR    r2, T
+        STR3    r0, r2, IRQ_ENABLE
+
+        ; ---- the globals, the word lists, OPERATOR's user area: 4 KB of 0
+        LIT     SYSTEM
+        MOVR    r2, T
+        LIT     511
+        MOVR    r3, T
+@clear: STR     r0, r2
+        INCWR   r2
+        NEXT    r3, @clear
+        STR3    r1, r30, G_BOOTED
+        LIT     DICT_END
+        STR3    T, r30, G_DICTEND
+        LIT     LEAVES
+        STR3    T, r30, G_LSP
+        LIT     wl_init                 ; the four word lists: the kernel's words
+        MOVR    r2, T
+        LIT     WL_FORTH
+        MOVR    r3, T
+        MOVI2   r4, 4 * NTHREADS - 1
+@lists: LDR     r5, r2
+        STR     r5, r3
+        INCWR   r2
+        INCWR   r3
+        NEXT    r4, @lists
+
+        ; ---- OPERATOR, alone in the ring of tasks
+        MOVI2   r2, 1
+        STR3    r2, r31, U_STATUS
+        STR3    r31, r31, U_LINK
+        LIT     OP_S0
+        STR3    T, r31, U_S0
+        INC
+        STR3    T, r31, U_PSPH          ; empty, the check on
+        LIT     OP_PSTACK - 8 + 1
+        STR3    T, r31, U_PSPL
+        LIT     OP_R0
+        STR3    T, r31, U_R0
+        INC
+        STR3    T, r31, U_RSPH
+        LIT     OP_RSTACK + RS_ROOM - 8 + 1
+        STR3    T, r31, U_RSPL
+        MOVI2   r2, 10
+        STR3    r2, r31, U_BASE
+        LIT     kernel_end
+        STR3    T, r31, U_DP
+        LIT     OP_TIB
+        STR3    T, r31, U_TIB
+        LIT     OP_WORD
+        STR3    T, r31, U_WORD
+        LIT     OP_HOLD
+        STR3    T, r31, U_HOLD
+        STR3    T, r31, U_HLD
+        LIT     OP_PAD
+        STR3    T, r31, U_PAD
+        LIT     WL_FORTH                ; the FORTH text defines into FORTH, and finds SYSTEM's words too
+        STR3    T, r31, U_CURRENT
+        STR3    T, r31, U_CONTEXT + 8
+        LIT     WL_COMPUTER
+        STR3    T, r31, U_CONTEXT + 16
+        LIT     WL_SYSTEM
+        STR3    T, r31, U_CONTEXT
+        MOVI2   r2, 3
+        STR3    r2, r31, U_NORDER
+        LIT     w_pkey
+        STR3    T, r31, U_KEY
+        LIT     w_pemit
+        STR3    T, r31, U_EMIT
+
+        ; ---- the interrupts' stacks, then all limits on
+        LIT     I_S0
+        MOVR    iPSP, T
+        INC
+        MOVR    iPSPH, T
+        LIT     I_PSTACK - 8 + 1
+        MOVR    iPSPL, T
+        LIT     I_R0
+        MOVR    iRSP, T
+        INC
+        MOVR    iRSPH, T
+        LIT     I_RSTACK + RS_ROOM - 8 + 1
+        MOVR    iRSPL, T
+        LDR3    r2, r31, U_PSPL
+        MOV2    PSPL, r2
+        LDR3    r2, r31, U_PSPH
+        MOV2    PSPH, r2
+        LDR3    r2, r31, U_RSPL
+        MOV2    RSPL, r2
+        LDR3    r2, r31, U_RSPH
+        MOV2    RSPH, r2
+
+        ; ---- UART0: the speed stays as it is
+        LIT     UART0
+        MOVR    r2, T
+        MOVI2   r3, 1                   ; RXIE
+        STRW3   r3, r2, 12
+        LIT     1 << IRQ_UART0
+        MOVR    r3, T
+        LIT     IRQC
+        MOVR    r2, T
+        STR3    r3, r2, IRQ_ON
+        SETE
+
+        ; ---- the words that are written in FORTH
+        PUSHL   fs_text
+        PUSHL   fs_end - fs_text
+        CALL    eval_catch
+.ifdef TEST
+        PUSHL   test_text
+        PUSHL   test_end - test_text
+        CALL    eval_catch
+.endif
+        LIT     WL_FORTH                ; the search order from here on: FORTH COMPUTER, then ROOT
+        STR3    T, r31, U_CONTEXT
+        LIT     WL_COMPUTER
+        STR3    T, r31, U_CONTEXT + 8
+        MOVI2   r2, 2
+        STR3    r2, r31, U_NORDER
+        CALL    w_cr
+        ZDOTQ   "flo64 FORTH, "
+        CALL    w_unused
+        CALL    w_udot
+        ZDOTQ   "bytes free"
+        CALL    w_cr
+        GOTO    w_quit
+; eval_catch ( a n -- ): EVALUATE; an error is shown, with the text behind which it happened
+eval_catch:
+        PUSHL   w_evaluate
+        CALL    w_catch
+        CMPI2   T, 0
+        B       EQ, @ok
+        CALL    error_msg
+        DROP                            ; ( a n ), or what was there
+        DROP
+        LDR3    r0, r30, G_ERRAT        ; the 60 characters before the place
+        ADDI2   r0, -60
+        MOVI2   r3, 60
+        PUSHR   r0
+        PUSHR   r3
+        CALL    w_type
+        GOTO    w_cr
+@ok:    DROP
+        RET
+
+; ================================================================ the stacks' words
+        HEAD    w_dup, "DUP", 0, 1
+        DUP
+        RET
+        HEAD    w_drop, "DROP", 0, 1
+        DROP
+        RET
+        HEAD    w_swap, "SWAP", 0, 1
+        SWAP
+        RET
+        HEAD    w_over, "OVER", 0, 1
+        OVER
+        RET
+        HEAD    w_nip, "NIP", 0, 1
+        NIP
+        RET
+        HEAD    w_tuck, "TUCK", 0, 1
+        TUCK
+        RET
+        HEAD    w_rot, "ROT", 0, 1
+        ROT
+        RET
+        HEAD    w_mrot, "-ROT", 0, 1
+        DROT
+        RET
+        HEAD    w_2dup, "2DUP", 0, 2
+        OVER
+        OVER
+        RET
+        HEAD    w_2drop, "2DROP", 0, 2
+        DROP
+        DROP
+        RET
+        HEAD    w_2swap, "2SWAP", 0, 6
+        ROT
+        PUSH
+        DROP
+        ROT
+        DUP
+        POP
+        RET
+        HEAD    w_2over, "2OVER", 0, 15
+        LDR3    r0, PSP, 16             ; ( a b c d -- a b c d a b )
+        LDR3    r1, PSP, 8
+        DIP
+        TUCK
+        MOV2    S, r0
+        MOVR    T, r1
+        RET
+        HEAD    w_qdup, "?DUP", 0, 0
+        CMPI2   T, 0
+        B       EQ, @r
+        DUP
+@r:     RET
+        HEAD    w_pick, "PICK", 0, 0
+        DIP                             ; ( xu .. x0 u -- xu .. x0 xu )
+        LSLI    3
+        MOV2    r0, PSP
+        ADDR    T, r0
+        LDR3    T, T, 8
+        ADDI2   PSP, 8
+        RET
+        HEAD    w_depth, "DEPTH", 0, 12
+        MOV2    r0, PSP
+        DUP
+        LDR3    T, r31, U_S0
+        SUBR    T, r0
+        ASRI    3
+        RET
+        HEAD    w_tor, ">R", F_COMPILE, 2
+        PUSH
+        DROP
+        RET
+        HEAD    w_rfrom, "R>", F_COMPILE, 2
+        DUP
+        POP
+        RET
+        HEAD    w_rfetch, "R@", F_COMPILE, 3
+        DUP
+        MOVR    T, R
+        RET
+        HEAD    w_2tor, "2>R", F_COMPILE, 5
+        SWAP
+        PUSH
+        DROP
+        PUSH
+        DROP
+        RET
+        HEAD    w_2rfrom, "2R>", F_COMPILE, 5
+        DUP
+        POP
+        DUP
+        POP
+        SWAP
+        RET
+        HEAD    w_2rfetch, "2R@", F_COMPILE, 8
+        DUP
+        LDR3    T, RSP, 8
+        DUP
+        MOVR    T, R
+        RET
+        HEAD    w_rdup, "RDUP", F_COMPILE, 1
+        RDUP
+        RET
+        HEAD    w_rdrop, "RDROP", F_COMPILE, 1
+        RDROP
+        RET
+
+; ================================================================ arithmetic
+        HEAD    w_plus, "+", 0, 1
+        ADD
+        RET
+        HEAD    w_minus, "-", 0, 1
+        SUB
+        RET
+        HEAD    w_and, "AND", 0, 1
+        AND
+        RET
+        HEAD    w_or, "OR", 0, 1
+        OR
+        RET
+        HEAD    w_xor, "XOR", 0, 1
+        XOR
+        RET
+        HEAD    w_invert, "INVERT", 0, 1
+        INV
+        RET
+        HEAD    w_negate, "NEGATE", 0, 1
+        NEG
+        RET
+        HEAD    w_1plus, "1+", 0, 1
+        INC
+        RET
+        HEAD    w_1minus, "1-", 0, 1
+        DEC
+        RET
+        HEAD    w_2star, "2*", 0, 1
+        LSL
+        RET
+        HEAD    w_2slash, "2/", 0, 1
+        ASR
+        RET
+        HEAD    w_cellplus, "CELL+", 0, 1
+        INCW
+        RET
+        HEAD    w_cells, "CELLS", 0, 2
+        LSLI    3
+        RET
+        HEAD    w_charplus, "CHAR+", 0, 1
+        INC
+        RET
+        HEAD    w_chars, "CHARS", 0, 1
+        NOP
+        RET
+        HEAD    w_abs, "ABS", 0, 3
+        ABS     T, T
+        RET
+        HEAD    w_min, "MIN", 0, 5
+        MIN3    T, S, T
+        NIP
+        RET
+        HEAD    w_max, "MAX", 0, 5
+        MAX3    T, S, T
+        NIP
+        RET
+        HEAD    w_umin, "UMIN", 0, 5
+        MINU3   T, S, T
+        NIP
+        RET
+        HEAD    w_umax, "UMAX", 0, 5
+        MAXU3   T, S, T
+        NIP
+        RET
+        HEAD    w_lshift, "LSHIFT", 0, 5
+        LSL3    T, S, T
+        NIP
+        RET
+        HEAD    w_rshift, "RSHIFT", 0, 5
+        LSR3    T, S, T
+        NIP
+        RET
+        HEAD    w_arshift, "ARSHIFT", 0, 5
+        ASR3    T, S, T
+        NIP
+        RET
+        HEAD    w_lrotate, "LROTATE", 0, 5
+        ROL3    T, S, T
+        NIP
+        RET
+        HEAD    w_rrotate, "RROTATE", 0, 5
+        ROR3    T, S, T
+        NIP
+        RET
+        HEAD    w_pcnt, "PCNT", 0, 3
+        PCNT    T, T
+        RET
+        HEAD    w_clz, "CLZ", 0, 3
+        CLZ     T, T
+        RET
+        HEAD    w_log2, "LOG2", 0, 7
+        CLZ     T, T                    ; 63 - CLZ
+        INV
+        ADDI2   T, 64
+        RET
+        HEAD    w_star, "*", 0, 2
+        MUL
+        NIP
+        RET
+        HEAD    w_umstar, "UM*", 0, 2
+        MUL
+        SWAP
+        RET
+        HEAD    w_mstar, "M*", 0, 2
+        SMUL
+        SWAP
+        RET
+        HEAD    w_slash, "/", 0, 2
+        DIV
+        RET
+        HEAD    w_mod, "MOD", 0, 2
+        MOD
+        RET
+        HEAD    w_slashmod, "/MOD", 0, 2
+        DIVMOD
+        RET
+        HEAD    w_uslash, "U/", 0, 2
+        UDIV
+        RET
+        HEAD    w_umod, "UMOD", 0, 2
+        UMOD
+        RET
+        HEAD    w_uslashmod, "U/MOD", 0, 2
+        UDIVMOD
+        RET
+        HEAD    w_slashf, "/F", 0, 2
+        DIVD
+        RET
+        HEAD    w_modf, "MODF", 0, 2
+        MODD
+        RET
+        HEAD    w_slashmodf, "/MODF", 0, 2
+        DIVMODD
+        RET
+
+; udiv: {r1, r0} / r2, unsigned, r1 below r2: r0 the quotient, r3 the remainder. T, S are used, r4 .. r29 not
+udiv:   MOV2    T, r2
+        MOV2    S, r0
+        CMPI2   r1, 0
+        B       NE, @long
+        UDIVMOD
+        MOVR    r0, T
+        MOV2    r3, S
+        RET
+@long:  MOV2    TMPL, r0
+        MOV2    S, r2
+        MOV2    T, r1
+        CLRC
+        .rept   65
+        DIVS
+        .endr
+        RORC
+        MOVR    r3, T
+        MOV2    r0, TMPL
+        RET
+; can_div: THROW if {r1, r0} / r2 does not fit: by 0, or too big
+can_div:
+        CMP2    r1, r2
+        B       HS, @no
+        RET
+@no:    MOVI2   r0, -10
+        CMPI2   r2, 0
+        B       EQ, throw_r0
+        MOVI2   r0, -11
+        GOTO    throw_r0
+        HEAD    w_ummod, "UM/MOD", 0, 0
+        MOVR    r2, T                   ; ( ud u -- rem quot )
+        DROP
+        MOVR    r1, T
+        MOV2    r0, S
+        CALL    can_div
+        CALL    udiv
+        MOV2    S, r3
+        MOVR    T, r0
+        RET
+        HEAD    w_smrem, "SM/REM", 0, 0
+        MOVR    r2, T                   ; ( d n -- rem quot ), towards 0
+        DROP
+        MOVR    r1, T
+        MOV2    r0, S
+        MOV2    r8, r1                  ; the remainder's sign
+        XOR3    r9, r1, r2              ; the quotient's
+        MOVI2   r3, 0
+        CMPI2   r1, 0
+        B       PL, @pos
+        SUB3    r0, r3, r0
+        SBC3    r1, r3, r1
+@pos:   ABS     r2, r2
+        CALL    can_div
+        CALL    udiv
+        MOV2    S, r3
+        MOVR    T, r0
+        CMPI2   r9, 0
+        B       PL, @qp
+        NEG
+@qp:    CMPI2   r8, 0
+        B       PL, @rp
+        MOVI2   r3, 0
+        SUB3    S, r3, S
+@rp:    RET
+        HEAD    w_fmmod, "FM/MOD", 0, 0
+        DUP                             ; ( d n -- rem quot ), rounded down
+        PUSH
+        DROP
+        CALL    w_smrem
+        CMPI2   S, 0
+        B       EQ, @r
+        XOR3    r0, S, R
+        B       PL, @r                  ; the remainder has n's sign
+        ADD2    S, R
+        DEC
+@r:     RDROP
+        RET
+        HEAD    w_ssmod, "*/MOD", 0, 0
+        PUSH                            ; ( a b c -- rem quot ), 128 bits between
+        DROP
+        SMUL
+        SWAP
+        DUP
+        POP
+        GOTO    w_smrem
+        HEAD    w_starslash, "*/", 0, 0
+        CALL    w_ssmod
+        NIP
+        RET
+
+; ---------------------------------------------------------------- 128 bits: lo hi
+        HEAD    w_stod, "S>D", 0, 3
+        DUP
+        ASRI    63
+        RET
+        HEAD    w_umplus, "UM+", 0, 4
+        ADD                             ; ( u1 u2 -- u carry )
+        DUP
+        SETB    CS
+        RET
+        HEAD    w_dplus, "D+", 0, 12
+        MOVR    r1, T
+        DROP
+        MOVR    r0, T
+        DROP
+        ADD2    S, r0
+        ADC2    T, r1
+        RET
+        HEAD    w_dminus, "D-", 0, 12
+        MOVR    r1, T
+        DROP
+        MOVR    r0, T
+        DROP
+        SUB2    S, r0
+        SBC2    T, r1
+        RET
+        HEAD    w_mplus, "M+", 0, 13
+        MOVR    r0, T                   ; ( d n -- d' )
+        ASRI    63
+        MOVR    r1, T
+        DROP
+        ADD2    S, r0
+        ADC2    T, r1
+        RET
+        HEAD    w_dnegate, "DNEGATE", 0, 11
+        MOVI2   r0, 0
+        SUB3    S, r0, S
+        SBC3    T, r0, T
+        RET
+        HEAD    w_dabs, "DABS", 0, 0
+        CMPI2   T, 0
+        B       MI, w_dnegate
+        RET
+        HEAD    w_d2star, "D2*", 0, 4
+        SWAP
+        LSL
+        SWAP
+        ROLC
+        RET
+        HEAD    w_d2slash, "D2/", 0, 4
+        ASR
+        SWAP
+        RORC
+        SWAP
+        RET
+        HEAD    w_dzequal, "D0=", 0, 3
+        OR
+        SET     TZ
+        RET
+        HEAD    w_dzless, "D0<", 0, 3
+        NIP
+        ASRI    63
+        RET
+        HEAD    w_dequal, "D=", 0, 15
+        MOVR    r1, T
+        DROP
+        MOVR    r0, T
+        DROP
+        XOR2    S, r0
+        XOR2    T, r1
+        OR
+        SET     TZ
+        RET
+        HEAD    w_dless, "D<", 0, 15
+        MOVR    r1, T
+        DROP
+        MOVR    r0, T
+        DROP
+        SUB2    S, r0
+        SBC2    T, r1
+        NIP
+        SET     LT
+        RET
+        HEAD    w_duless, "DU<", 0, 15
+        MOVR    r1, T
+        DROP
+        MOVR    r0, T
+        DROP
+        SUB2    S, r0
+        SBC2    T, r1
+        NIP
+        SET     LO
+        RET
+
+; ---------------------------------------------------------------- comparisons
+.macro COMPARE pxt, pname, pcond
+        HEAD    pxt, pname, 0, 4
+        CMP
+        NIP
+        SET     pcond
+        RET
+.endm
+        COMPARE w_equal, "=", EQ
+        COMPARE w_nequal, "<>", NE
+        COMPARE w_less, "<", LT
+        COMPARE w_greater, ">", GT
+        COMPARE w_lesseq, "<=", LE
+        COMPARE w_greatereq, ">=", GE
+        COMPARE w_uless, "U<", LO
+        COMPARE w_ugreater, "U>", HI
+        COMPARE w_ulesseq, "U<=", LS
+        COMPARE w_ugreatereq, "U>=", HS
+        HEAD    w_zequal, "0=", 0, 2
+        SET     TZ
+        RET
+        HEAD    w_znequal, "0<>", 0, 3
+        SET     TZ
+        INV
+        RET
+        HEAD    w_zless, "0<", 0, 2
+        ASRI    63
+        RET
+        HEAD    w_zgreatereq, "0>=", 0, 3
+        INV
+        ASRI    63
+        RET
+        HEAD    w_zgreater, "0>", 0, 5
+        CMPI2   T, 0
+        SET     GT
+        RET
+        HEAD    w_zlesseq, "0<=", 0, 5
+        CMPI2   T, 0
+        SET     LE
+        RET
+        HEAD    w_within, "WITHIN", 0, 13
+        MOV2    r0, S                   ; ( n lo hi -- f ): lo <= n < hi, round the circle
+        SUBR    T, r0
+        NIP
+        SUB2    S, r0
+        CMP
+        NIP
+        SET     LO
+        RET
+        HEAD    w_true, "TRUE", 0, 3
+        DUP
+        LIT8    -1
+        RET
+        HEAD    w_false, "FALSE", 0, 3
+        DUP
+        LIT8    0
+        RET
+        HEAD    w_bl, "BL", 0, 3
+        DUP
+        LIT8    ' '
+        RET
+
+; ================================================================ memory
+.macro LOADW pxt, pname, pop
+        HEAD    pxt, pname, 0, 3
+        pop     T, T
+        RET
+.endm
+.macro STOREW pxt, pname, pop
+        HEAD    pxt, pname, 0, 5
+        pop     S, T
+        DROP
+        DROP
+        RET
+.endm
+        LOADW   w_fetch, "@", LDR
+        LOADW   w_wfetch, "W@", LDRW
+        LOADW   w_swfetch, "SW@", LDRSW
+        LOADW   w_hfetch, "H@", LDRH
+        LOADW   w_shfetch, "SH@", LDRSH
+        LOADW   w_cfetch, "C@", LDRB
+        LOADW   w_scfetch, "SC@", LDRSB
+        STOREW  w_store, "!", STR
+        STOREW  w_wstore, "W!", STRW
+        STOREW  w_hstore, "H!", STRH
+        STOREW  w_cstore, "C!", STRB
+        HEAD    w_plusstore, "+!", 0, 11
+        LDR     r0, T
+        ADD2    r0, S
+        STR     r0, T
+        DROP
+        DROP
+        RET
+        HEAD    w_2fetch, "2@", 0, 8
+        DUP                             ; ( a -- x1 x2 ): x2 at a, x1 behind it
+        LDR3    S, T, 8
+        LDR     T, T
+        RET
+        HEAD    w_2store, "2!", 0, 10
+        STR     S, T                    ; ( x1 x2 a -- )
+        NIP
+        STR3    S, T, 8
+        DROP
+        DROP
+        RET
+        HEAD    w_count, "COUNT", 0, 6
+        DUP
+        INCR    S
+        LDRB    T, T
+        RET
+        HEAD    w_sstring, "/STRING", 0, 8
+        MOVR    r0, T                   ; ( a n k -- a+k n-k )
+        DROP
+        ADD2    S, r0
+        SUBR    T, r0
+        RET
+; CMOVE ( src dst n -- ): from the lowest byte on; by cells when both begin at one
+        HEAD    w_cmove, "CMOVE", 0, 0
+        MOVR    r2, T
+        DROP
+        MOVR    r1, T
+        MOV2    r0, S
+        DROP
+        DROP
+cmove_up:
+        OR3     r3, r0, r1
+        MOVI2   r4, 7
+        AND2    r3, r4
+        B       NE, @bytes
+        MOVI2   r4, 3
+        LSR3    r3, r2, r4
+        B       EQ, @bytes
+        DECR    r3
+@c:     LDR     r4, r0
+        INCWR   r0
+        STR     r4, r1
+        INCWR   r1
+        NEXT    r3, @c
+        MOVI2   r4, 7
+        AND2    r2, r4
+@bytes: CMPI2   r2, 0
+        B       EQ, @r
+        DECR    r2
+@b:     LDRB    r4, r0
+        INCR    r0
+        STRB    r4, r1
+        INCR    r1
+        NEXT    r2, @b
+@r:     RET
+; CMOVE> ( src dst n -- ): from the highest byte down
+        HEAD    w_cmoveup, "CMOVE>", 0, 0
+        MOVR    r2, T
+        DROP
+        MOVR    r1, T
+        MOV2    r0, S
+        DROP
+        DROP
+cmove_down:
+        ADD2    r0, r2
+        ADD2    r1, r2
+        OR3     r3, r0, r1
+        MOVI2   r4, 7
+        AND2    r3, r4
+        B       NE, @bytes
+        MOVI2   r4, 3
+        LSR3    r3, r2, r4
+        B       EQ, @bytes
+        DECR    r3
+@c:     DECWR   r0
+        LDR     r4, r0
+        DECWR   r1
+        STR     r4, r1
+        NEXT    r3, @c
+        MOVI2   r4, 7
+        AND2    r2, r4
+@bytes: CMPI2   r2, 0
+        B       EQ, @r
+        DECR    r2
+@b:     DECR    r0
+        LDRB    r4, r0
+        DECR    r1
+        STRB    r4, r1
+        NEXT    r2, @b
+@r:     RET
+        HEAD    w_move, "MOVE", 0, 0
+        MOVR    r2, T                   ; ( src dst n -- ): right also when they overlap
+        DROP
+        MOVR    r1, T
+        MOV2    r0, S
+        DROP
+        DROP
+        SUB3    r3, r1, r0
+        CMP2    r3, r2
+        B       LO, cmove_down          ; dst lies in src's bytes
+        GOTO    cmove_up
+        HEAD    w_fill, "FILL", 0, 0
+        MOVR    r2, T                   ; ( a n c -- )
+        DROP
+        MOVR    r1, T
+        MOV2    r0, S
+        DROP
+        DROP
+fill:   CMPI2   r1, 0
+        B       EQ, @r
+        MOVI2   r3, 7
+        AND3    r4, r0, r3
+        B       EQ, @cells
+        STRB    r2, r0                  ; up to a cell
+        INCR    r0
+        DECR    r1
+        GOTO    fill
+@cells: DUP                             ; c in all bytes of a cell
+        DUP
+        MOVR    T, r2
+        LSLI    56
+        LSRI    56
+        MOV2    S, T
+        LIT     $0101010101010101
+        MUL
+        NIP
+        MOVR    r5, T
+        DROP
+        MOVI2   r4, 3
+        LSR3    r3, r1, r4
+        B       EQ, @bytes
+        DECR    r3
+@c:     STR     r5, r0
+        INCWR   r0
+        NEXT    r3, @c
+        MOVI2   r3, 7
+        AND2    r1, r3
+        B       EQ, @r
+@bytes: STRB    r2, r0
+        INCR    r0
+        DECR    r1
+        B       NE, @bytes
+@r:     RET
+        HEAD    w_erase, "ERASE", 0, 0
+        MOVR    r1, T                   ; ( a n -- )
+        MOV2    r0, S
+        DROP
+        DROP
+        MOVI2   r2, 0
+        GOTO    fill
+
+; ---------------------------------------------------------------- variables
+        USERV   w_base, "BASE", U_BASE
+        USERV   w_state, "STATE", U_STATE
+        USERV   w_toin, ">IN", U_IN
+        .chain  SYSTEM
+        USERV   w_hld, "HLD", U_HLD
+        USERV   w_handler, "HANDLER", U_HANDLER
+        USERV   w_s0, "S0", U_S0
+        USERV   w_r0, "R0", U_R0
+        USERV   w_dp, "DP", U_DP
+        USERV   w_current, "CURRENT", U_CURRENT
+        USERV   w_norder, "#ORDER", U_NORDER
+        USERV   w_context, "CONTEXT", U_CONTEXT
+        USERV   w_tkey, "'KEY", U_KEY
+        USERV   w_temit, "'EMIT", U_EMIT
+        HEAD    w_last, "LAST", 0, 0
+        DUP                             ; ( -- xt ): the newest word
+        LDR3    T, r30, G_LAST
+        RET
+        .chain  ROOT
+        HEAD    w_forthwl, "FORTH-WORDLIST", 0, 7
+        DUP
+        LIT     WL_FORTH
+        RET
+        HEAD    w_rootwl, "ROOT-WORDLIST", 0, 7
+        DUP
+        LIT     WL_ROOT
+        RET
+        .chain  FORTH
+        HEAD    w_syswl, "SYSTEM-WORDLIST", 0, 7
+        DUP
+        LIT     WL_SYSTEM
+        RET
+        HEAD    w_compwl, "COMPUTER-WORDLIST", 0, 7
+        DUP
+        LIT     WL_COMPUTER
+        RET
+        HEAD    w_hex, "HEX", 0, 7
+        MOVI2   r0, 16
+        STR3    r0, r31, U_BASE
+        RET
+        HEAD    w_decimal, "DECIMAL", 0, 7
+        MOVI2   r0, 10
+        STR3    r0, r31, U_BASE
+        RET
+        HEAD    w_pad, "PAD", 0, 5
+        DUP
+        LDR3    T, r31, U_PAD
+        RET
+        HEAD    w_source, "SOURCE", 0, 10
+        DUP
+        LDR3    T, r31, U_SOURCE
+        DUP
+        LDR3    T, r31, U_NSOURCE
+        RET
+        HEAD    w_sourceid, "SOURCE-ID", 0, 5
+        DUP
+        LDR3    T, r31, U_SOURCEID
+        RET
+
+; ---------------------------------------------------------------- the dictionary's end
+        HEAD    w_here, "HERE", 0, 5
+        DUP
+        LDR3    T, r31, U_DP
+        RET
+        HEAD    w_allot, "ALLOT", 0, 0
+        LDR3    r0, r31, U_DP           ; ( n -- )
+        ADD2    r0, T
+        LDR3    r1, r30, G_DICTEND
+        CMP2    r0, r1
+        B       HI, @full
+        STR3    r0, r31, U_DP
+        DROP
+        RET
+@full:  MOVI2   r0, -8
+        GOTO    throw_r0
+        HEAD    w_align, "ALIGN", 0, 0
+        LDR3    r0, r31, U_DP
+        ADDI2   r0, 7
+        MOVI2   r1, -8
+        AND2    r0, r1
+        STR3    r0, r31, U_DP
+        RET
+        HEAD    w_aligned, "ALIGNED", 0, 8
+        ADDI2   T, 7
+        MOVI2   r0, -8
+        ANDR    T, r0
+        RET
+.macro COMMA pxt, pname, pop, psize
+        HEAD    pxt, pname, 0, 0
+        LDR3    r0, r31, U_DP
+        pop     T, r0
+        ADDI2   r0, psize
+        STR3    r0, r31, U_DP
+        DROP
+        RET
+.endm
+        COMMA   w_comma, ",", STR, 8
+        COMMA   w_wcomma, "W,", STRW, 4
+        COMMA   w_hcomma, "H,", STRH, 2
+        COMMA   w_ccomma, "C,", STRB, 1
+        HEAD    w_unused, "UNUSED", 0, 0
+        DUP
+        LDR3    T, r30, G_DICTEND
+        LDR3    r0, r31, U_DP
+        SUBR    T, r0
+        RET
+        HEAD    w_tobody, ">BODY", 0, 3
+        ADDI2   T, 32
+        RET
+        HEAD    w_execute, "EXECUTE", 0, 3
+        PUSH
+        DROP
+        EXEC
+        RET
+
+; ================================================================ the terminal
+        HEAD    w_emit, "EMIT", 0, 0
+        DUP                             ; the task's 'EMIT
+        LDR3    T, r31, U_EMIT
+        PUSH
+        DROP
+        RET
+        HEAD    w_key, "KEY", 0, 0
+        DUP                             ; the task's 'KEY
+        LDR3    T, r31, U_KEY
+        PUSH
+        DROP
+        RET
+        HEAD    w_keyq, "KEY?", 0, 0
+        DUP
+        LDR3    r0, r30, G_INTAIL
+        LDR3    r1, r30, G_INHEAD
+        CMP2    r0, r1
+        SET     NE
+        RET
+        .chain  SYSTEM
+; (EMIT) ( c -- ): into UART0's output queue
+        HEAD    w_pemit, "(EMIT)", 0, 0
+@again: CLRE
+        LDR3    r1, r30, G_OUTHEAD
+        MOV2    r2, r1
+        INCR    r2
+        LDA     r3, Q_SIZE - 1
+        AND2    r2, r3
+        LDR3    r3, r30, G_OUTTAIL
+        CMP2    r2, r3
+        B       NE, @room
+        WAIT                            ; full: until a device wants something
+        SETE
+        GOTO    @again
+@room:  LDA     r4, OUTQ
+        ADD2    r4, r1
+        STRB    T, r4
+        STR3    r2, r30, G_OUTHEAD
+        LDA     r4, UART0
+        MOVI2   r5, 3                   ; RXIE, TXIE
+        STRW3   r5, r4, 12
+        SETE
+        LDR3    r0, r30, G_COL          ; the column
+        CMPI2   T, ' '
+        B       LO, @ctrl
+        INCR    r0
+@col:   STR3    r0, r30, G_COL
+        DROP
+        RET
+@ctrl:  CMPI2   T, 8
+        B       NE, @cr
+        CMPI2   r0, 0
+        B       EQ, @col
+        DECR    r0
+        GOTO    @col
+@cr:    CMPI2   T, 13
+        B       NE, @col
+        MOVI2   r0, 0
+        GOTO    @col
+; (KEY) ( -- c ): the next character of the input queue
+        HEAD    w_pkey, "(KEY)", 0, 0
+@again: CLRE
+        LDR3    r0, r30, G_INTAIL
+        LDR3    r1, r30, G_INHEAD
+        CMP2    r0, r1
+        B       NE, @got
+        WAIT
+        SETE
+        GOTO    @again
+@got:   LDA     r1, INQ
+        ADD2    r1, r0
+        INCR    r0
+        LDA     r2, Q_SIZE - 1
+        AND2    r0, r2
+        DUP
+        LDRB    T, r1
+        STR3    r0, r30, G_INTAIL
+        SETE
+        RET
+        .chain  FORTH
+        HEAD    w_type, "TYPE", 0, 0
+        CMPI2   T, 0                    ; ( a n -- )
+        B       LE, @done
+@l:     OVER
+        LDRB    T, T
+        CALL    w_emit
+        INCR    S
+        DEC
+        B       NE, @l
+@done:  DROP
+        DROP
+        RET
+        HEAD    w_cr, "CR", 0, 0
+        PUSHL   13
+        CALL    w_emit
+        PUSHL   10
+        GOTO    w_emit
+        HEAD    w_space, "SPACE", 0, 0
+        PUSHL   ' '
+        GOTO    w_emit
+        HEAD    w_spaces, "SPACES", 0, 0
+@l:     CMPI2   T, 0
+        B       LE, @r
+        CALL    w_space
+        DEC
+        GOTO    @l
+@r:     DROP
+        RET
+; zdotq: prints the text behind the call, up to its 0, and goes on behind it
+zdotq:  DUP
+        MOVR    T, R
+@l:     LDRB    r0, T
+        INC
+        CMPI2   r0, 0
+        B       EQ, @e
+        PUSHR   r0
+        CALL    w_emit
+        GOTO    @l
+@e:     MOVR    R, T
+        DROP
+        RET
+; ztype ( a -- ): the text at a, up to its 0
+ztype:  LDRB    r0, T
+        INC
+        CMPI2   r0, 0
+        B       EQ, @e
+        PUSHR   r0
+        CALL    w_emit
+        GOTO    ztype
+@e:     DROP
+        RET
+; ACCEPT ( a n -- n' ): a line, edited with BS; CR, LF or CR LF ends it. Escape sequences are left out
+        HEAD    w_accept, "ACCEPT", 0, 0
+        OVER
+        ADD
+        OVER                            ; ( a end p )
+@loop:  CALL    w_key                   ; ( a end p c )
+@got:   CMPI2   T, 27
+        B       EQ, @esc
+        CMPI2   T, 13
+        B       EQ, @cr
+        CMPI2   T, 10
+        B       EQ, @lf
+        MOVI2   r0, 0
+        STR3    r0, r30, G_CRLF
+        CMPI2   T, 8
+        B       EQ, @bs
+        CMPI2   T, 127
+        B       EQ, @bs
+        CMPI2   T, ' '
+        B       LO, @drop               ; other control codes
+        LDR3    r0, PSP, 8              ; the end
+        CMP2    S, r0
+        B       HS, @drop               ; full
+        STRB    T, S
+        INCR    S
+        CALL    w_emit                  ; the echo
+        GOTO    @loop
+@drop:  DROP
+        GOTO    @loop
+@esc:   DROP
+        CALL    w_key
+        CMPI2   T, '['
+        B       EQ, @csi
+        CMPI2   T, 'O'
+        B       NE, @got                ; ESC alone: what follows counts
+        DROP
+        CALL    w_key                   ; ESC O x
+        GOTO    @drop
+@csi:   DROP                            ; ESC [ parameters, then a final byte ($40 .. $7E)
+        CALL    w_key
+        CMPI2   T, $40
+        B       LO, @csi
+        GOTO    @drop
+@bs:    DROP                            ; ( a end p )
+        LDR3    r0, PSP, 8              ; a
+        CMPR    T, r0
+        B       LS, @loop
+        DEC
+        PUSHL   8
+        CALL    w_emit
+        CALL    w_space
+        PUSHL   8
+        CALL    w_emit
+        GOTO    @loop
+@lf:    LDR3    r0, r30, G_CRLF         ; the LF of a CR LF: nothing
+        MOVI2   r1, 0
+        STR3    r1, r30, G_CRLF
+        CMPI2   r0, 0
+        B       NE, @drop
+        GOTO    @end
+@cr:    MOVI2   r0, 1
+        STR3    r0, r30, G_CRLF
+@end:   DROP                            ; ( a end p )
+        NIP
+        SWAP
+        SUB
+        GOTO    w_cr                    ; the output starts on the next line
+
+; ================================================================ numbers out
+        HEAD    w_hold, "HOLD", 0, 0
+        LDR3    r0, r31, U_HLD          ; ( c -- )
+        DECR    r0
+        STRB    T, r0
+        STR3    r0, r31, U_HLD
+        DROP
+        RET
+        HEAD    w_lessnum, "<#", 0, 8
+        LDR3    r0, r31, U_HOLD
+        STR3    r0, r31, U_HLD
+        RET
+        HEAD    w_sharp, "#", 0, 0
+        MOVR    r1, T                   ; ( ud -- ud' ): one digit
+        MOV2    r5, S
+        LDR3    r2, r31, U_BASE
+        MOV2    r0, r1                  ; the high cell first, then its remainder and the low one
+        MOVI2   r1, 0
+        CALL    udiv
+        MOV2    r6, r0
+        MOV2    r1, r3
+        MOV2    r0, r5
+        CALL    udiv
+        MOV2    S, r0
+        MOVR    T, r6
+        CMPI2   r3, 10
+        B       LO, @d
+        ADDI2   r3, 7
+@d:     ADDI2   r3, '0'
+        LDR3    r4, r31, U_HLD
+        DECR    r4
+        STRB    r3, r4
+        STR3    r4, r31, U_HLD
+        RET
+        HEAD    w_sharps, "#S", 0, 0
+@l:     CALL    w_sharp
+        OR3     r0, S, T
+        B       NE, @l
+        RET
+        HEAD    w_numgreater, "#>", 0, 0
+        LDR3    r0, r31, U_HLD          ; ( ud -- a n )
+        LDR3    r1, r31, U_HOLD
+        MOV2    S, r0
+        SUB3    T, r1, r0
+        RET
+        HEAD    w_sign, "SIGN", 0, 0
+        CMPI2   T, 0
+        DROP
+        B       GE, @r
+        PUSHL   '-'
+        GOTO    w_hold
+@r:     RET
+; dotn, udotn ( n -- a n ): the number as text
+dotn:   DUP
+        ABS     T, T
+        PUSHL   0
+        CALL    w_lessnum
+        CALL    w_sharps
+        ROT
+        CALL    w_sign
+        GOTO    w_numgreater
+udotn:  PUSHL   0
+        CALL    w_lessnum
+        CALL    w_sharps
+        GOTO    w_numgreater
+        HEAD    w_dot, ".", 0, 0
+        CALL    dotn
+        CALL    w_type
+        GOTO    w_space
+        HEAD    w_udot, "U.", 0, 0
+        CALL    udotn
+        CALL    w_type
+        GOTO    w_space
+        HEAD    w_dotr, ".R", 0, 0
+        PUSH                            ; ( n w -- )
+        DROP
+        CALL    dotn
+dotr:   DUP
+        POP
+        OVER
+        SUB
+        CALL    w_spaces
+        GOTO    w_type
+        HEAD    w_udotr, "U.R", 0, 0
+        PUSH
+        DROP
+        CALL    udotn
+        GOTO    dotr
+        HEAD    w_question, "?", 0, 0
+        LDR     T, T
+        GOTO    w_dot
+; hexdot ( u -- ): in hex, 8 digits at least
+hexdot: LDR3    r0, r31, U_BASE
+        PUSHR   r0
+        PUSH
+        DROP
+        MOVI2   r0, 16
+        STR3    r0, r31, U_BASE
+        PUSHL   0
+        CALL    w_lessnum
+        .rept   7
+        CALL    w_sharp
+        .endr
+        CALL    w_sharps
+        CALL    w_numgreater
+        CALL    w_type
+base_back:                              ; BASE = R
+        MOV2    r0, R
+        RDROP
+        STR3    r0, r31, U_BASE
+        RET
+        HEAD    w_dots, ".S", 0, 0
+        CALL    w_depth                 ; ( -- ): [depth] the stack, bottom first
+        PUSHL   '['
+        CALL    w_emit
+        DUP
+        CALL    udotn
+        CALL    w_type
+        PUSHL   ']'
+        CALL    w_emit
+        CALL    w_space
+        CMPI2   T, 0
+        B       LE, @none
+        PUSH
+        DROP                            ; R: the count
+@l:     DECR    R
+        DUP
+        MOVR    T, R
+        CALL    w_pick
+        CALL    w_dot
+        CMPI2   R, 0
+        B       NE, @l
+        RDROP
+        RET
+@none:  DROP
+        RET
+        HEAD    w_dump, "DUMP", 0, 0
+        LDR3    r0, r31, U_BASE         ; ( a n -- ): bytes in hex, 16 a line
+        PUSHR   r0
+        PUSH
+        DROP
+        MOVI2   r0, 16
+        STR3    r0, r31, U_BASE
+@line:  CMPI2   T, 0
+        B       LE, @end
+        CALL    w_cr
+        OVER
+        PUSHL   9
+        CALL    w_udotr
+        PUSHL   0                       ; ( a n j )
+@byte:  CMPI2   T, 16
+        B       GE, @next
+        CMP                             ; n - j
+        B       LE, @next
+        DUP
+        LDR3    r0, PSP, 16             ; a
+        ADDR    T, r0
+        LDRB    T, T
+        PUSHL   3
+        CALL    w_udotr
+        INC
+        GOTO    @byte
+@next:  DROP
+        ADDI2   T, -16
+        ADDI2   S, 16
+        GOTO    @line
+@end:   DROP
+        DROP
+        CALL    w_cr
+        GOTO    base_back
+
+; ================================================================ numbers in
+; NUMBER? ( a n -- 0 | x 1 | lo hi 2 ): a number in BASE; $ # % in front: hex, decimal, binary; then a -; 'c' a character;
+; a . at the end: two cells. 0 too if it has more bits than its cells
+        HEAD    w_number, "NUMBER?", 0, 0
+        MOVR    r1, T
+        MOV2    r0, S
+        LDR3    r2, r31, U_BASE
+        MOVI2   r3, 0                   ; negative?
+        MOVI2   r5, 0                   ; the value: low, high
+        MOVI2   r6, 0
+        MOVI2   r7, 0                   ; two cells?
+        MOVI2   r9, 0
+        CMPI2   r1, 0
+        B       EQ, @fail
+        CMPI2   r1, 3                   ; 'c'
+        B       NE, @pre
+        LDRB    r4, r0
+        CMPI2   r4, 39
+        B       NE, @pre
+        LDRB3   r4, r0, 2
+        CMPI2   r4, 39
+        B       NE, @pre
+        LDRB3   r5, r0, 1
+        GOTO    @ok
+@pre:   ADD3    r4, r0, r1              ; a . at the end
+        LDRB3   r4, r4, -1
+        CMPI2   r4, '.'
+        B       NE, @p0
+        MOVI2   r7, 1
+        DECR    r1
+        B       EQ, @fail
+@p0:    LDRB    r4, r0
+        MOVI2   r8, 16
+        CMPI2   r4, '$'
+        B       EQ, @base
+        MOVI2   r8, 10
+        CMPI2   r4, '#'
+        B       EQ, @base
+        MOVI2   r8, 2
+        CMPI2   r4, '%'
+        B       NE, @sign
+@base:  MOV2    r2, r8
+        INCR    r0
+        DECR    r1
+        B       EQ, @fail
+@sign:  LDRB    r4, r0
+        CMPI2   r4, '-'
+        B       NE, @dig
+        MOVI2   r3, 1
+        INCR    r0
+        DECR    r1
+        B       EQ, @fail
+@dig:   LDRB    r4, r0
+        CMPI2   r4, '0'
+        B       LO, @fail
+        CMPI2   r4, '9'
+        B       HI, @alpha
+        ADDI2   r4, -48
+        GOTO    @have
+@alpha: CMPI2   r4, 'a'
+        B       LO, @up
+        ADDI2   r4, -32
+@up:    CMPI2   r4, 'A'
+        B       LO, @fail
+        ADDI2   r4, -55
+@have:  CMP2    r4, r2
+        B       HS, @fail
+        MOVR    T, r5                   ; the value * base + the digit
+        MOV2    S, r2
+        MUL
+        MOVR    r5, T
+        MOV2    r8, S
+        MOVR    T, r6
+        MOV2    S, r2
+        MUL
+        CMPI2   S, 0
+        B       NE, @fail
+        MOVR    r6, T
+        ADD2    r6, r8
+        B       CS, @fail
+        ADD2    r5, r4
+        ADC2    r6, r9
+        INCR    r0
+        DECR    r1
+        B       NE, @dig
+@ok:    CMPI2   r7, 0
+        B       NE, @two
+        CMPI2   r6, 0
+        B       NE, @fail
+@two:   CMPI2   r3, 0
+        B       EQ, @pos
+        SUB3    r5, r9, r5
+        SBC3    r6, r9, r6
+@pos:   MOV2    S, r5
+        MOVI2   T, 1
+        CMPI2   r7, 0
+        B       EQ, @r
+        MOVR    T, r6
+        PUSHL   2
+@r:     RET
+@fail:  DROP
+        MOVI2   T, 0
+        RET
+
+; ================================================================ parsing
+        HEAD    w_parsename, "PARSE-NAME", 0, 0
+        LDR3    r0, r31, U_SOURCE       ; ( -- a n ): the next word (n = 0 at the end)
+        LDR3    r1, r31, U_NSOURCE
+        LDR3    r2, r31, U_IN
+@skip:  CMP2    r2, r1
+        B       HS, @end0
+        LDRB3   r3, r0, r2
+        CMPI2   r3, ' '
+        B       HI, @word
+        INCR    r2
+        GOTO    @skip
+@word:  MOV2    r4, r2
+@scan:  INCR    r2
+        CMP2    r2, r1
+        B       HS, @end
+        LDRB3   r3, r0, r2
+        CMPI2   r3, ' '
+        B       HI, @scan
+        SUB3    r5, r2, r4
+        INCR    r2                      ; past the space
+        GOTO    @set
+@end:   SUB3    r5, r2, r4
+        GOTO    @set
+@end0:  MOV2    r4, r2
+        MOVI2   r5, 0
+@set:   STR3    r2, r31, U_IN
+        ADD2    r4, r0
+        PUSHR   r4
+        PUSHR   r5
+        RET
+        HEAD    w_parse, "PARSE", 0, 0
+        MOVR    r6, T                   ; ( c -- a n ): up to c (or the end)
+        LDR3    r0, r31, U_SOURCE
+        LDR3    r1, r31, U_NSOURCE
+        LDR3    r2, r31, U_IN
+        MOV2    r4, r2
+@scan:  CMP2    r2, r1
+        B       HS, @end
+        LDRB3   r3, r0, r2
+        CMP2    r3, r6
+        B       EQ, @found
+        INCR    r2
+        GOTO    @scan
+@found: SUB3    r5, r2, r4
+        INCR    r2
+        GOTO    @set
+@end:   SUB3    r5, r2, r4
+@set:   STR3    r2, r31, U_IN
+        ADD2    r4, r0
+        MOVR    T, r4
+        PUSHR   r5
+        RET
+; WORD ( c -- c-addr ): a counted string in WORD's buffer, at most 255 characters. BL: every control code is a space too
+        HEAD    w_word, "WORD", 0, 0
+        MOVR    r6, T
+        LDR3    r0, r31, U_SOURCE
+        LDR3    r1, r31, U_NSOURCE
+        LDR3    r2, r31, U_IN
+        MOV2    r7, r6                  ; the delimiters: r7 .. r6
+        CMPI2   r6, ' '
+        B       NE, @skip
+        MOVI2   r7, 0
+@skip:  CMP2    r2, r1                  ; delimiters in front
+        B       HS, @start
+        LDRB3   r3, r0, r2
+        CMP2    r3, r6
+        B       HI, @start
+        CMP2    r3, r7
+        B       LO, @start
+        INCR    r2
+        GOTO    @skip
+@start: MOV2    r4, r2
+@scan:  MOV2    r8, r2                  ; r8: where it ends, r2: where to go on
+        CMP2    r2, r1
+        B       HS, @copy
+        LDRB3   r3, r0, r2
+        INCR    r2
+        CMP2    r3, r6
+        B       HI, @scan
+        CMP2    r3, r7
+        B       LO, @scan
+@copy:  STR3    r2, r31, U_IN
+        SUB3    r2, r8, r4
+        LDA     r3, 255
+        MINU2   r2, r3
+        ADD2    r0, r4
+        LDR3    r1, r31, U_WORD
+        MOVR    T, r1
+        STRB    r2, r1
+        INCR    r1
+        ADD3    r5, r1, r2
+        MOVI2   r3, ' '
+        STRB    r3, r5
+        GOTO    cmove_up
+        HEAD    w_char, "CHAR", 0, 0
+        CALL    w_parsename
+        DROP
+        LDRB    T, T
+        RET
+        HEAD    w_paren, "(", F_IMMEDIATE, 0
+        PUSHL   ')'
+        CALL    w_parse
+        DROP
+        DROP
+        RET
+; a comment to the end of the line
+        HEAD    w_backslash, "\\", F_IMMEDIATE, 0
+        GOTO    w_slashslash
+        HEAD    w_slashslash, "//", F_IMMEDIATE, 0
+        LDR3    r0, r31, U_SOURCE
+        LDR3    r1, r31, U_NSOURCE
+        LDR3    r2, r31, U_IN
+        CMPI2   r2, 0                   ; the space behind the word was the line's end?
+        B       EQ, @s
+        DECR    r2
+@s:     CMP2    r2, r1
+        B       HS, @e
+        LDRB3   r3, r0, r2
+        INCR    r2
+        CMPI2   r3, 10
+        B       EQ, @e
+        CMPI2   r3, 13
+        B       NE, @s
+@e:     STR3    r2, r31, U_IN
+        RET
+; /* a comment up to */, over lines: at the terminal it reads the next ones
+        HEAD    w_slashstar, "/*", F_IMMEDIATE, 0
+@scan:  LDR3    r0, r31, U_SOURCE
+        LDR3    r1, r31, U_NSOURCE
+        LDR3    r2, r31, U_IN
+@l:     MOV2    r3, r2
+        INCR    r3
+        CMP2    r3, r1                  ; two characters left?
+        B       HS, @end
+        LDRB3   r4, r0, r2
+        INCR    r2
+        CMPI2   r4, '*'
+        B       NE, @l
+        LDRB3   r4, r0, r2
+        CMPI2   r4, '/'
+        B       NE, @l
+        INCR    r2                      ; past the */
+        STR3    r2, r31, U_IN
+        RET
+@end:   STR3    r1, r31, U_IN           ; the source is over
+        LDR3    r0, r31, U_SOURCEID
+        CMPI2   r0, 0
+        B       NE, @r                  ; not the terminal: the comment ends here
+        CALL    refill
+        GOTO    @scan
+@r:     RET
+; refill: the next line from the terminal is the source
+refill: LDR3    r0, r31, U_TIB
+        STR3    r0, r31, U_SOURCE
+        PUSHR   r0
+        PUSHL   TIB_SIZE
+        CALL    w_accept
+        STR3    T, r31, U_NSOURCE
+        DROP
+        MOVI2   r0, 0
+        STR3    r0, r31, U_IN
+        RET
+        HEAD    w_dotparen, ".(", F_IMMEDIATE, 0
+        PUSHL   ')'
+        CALL    w_parse
+        GOTO    w_type
+
+; ================================================================ finding words
+; find_name: the name of r1 characters at r0, in capitals, into NAMEBUF; r14 = 8 * its thread: the cell's offset in a word
+; list; r15 = NAMEBUF. The thread is (length + first + last character) mod 32: capitals and small letters are 32 apart.
+; asm.py works it out the same way for the kernel's words. Z = 1: no such name can be (0 or more than 31 characters)
+find_name:
+        LDA     r15, NAMEBUF
+        MOVI2   r14, 0
+        CMPI2   r1, 0
+        B       EQ, @r
+        CMPI2   r1, NAME_MAX
+        B       HI, @no
+        LDRB    r14, r0
+        ADD2    r14, r1
+        ADD3    r4, r0, r1
+        LDRB3   r4, r4, -1
+        ADD2    r14, r4
+        MOVI2   r4, NTHREADS - 1
+        AND2    r14, r4
+        MOVI2   r4, 3
+        LSL2    r14, r4
+        MOV2    r2, r0
+        MOV2    r3, r15
+        MOV2    r5, r1
+@c:     LDRB    r4, r2
+        CMPI2   r4, 'a'
+        B       LO, @s
+        CMPI2   r4, 'z'
+        B       HI, @s
+        ADDI2   r4, -32
+@s:     STRB    r4, r3
+        INCR    r2
+        INCR    r3
+        DECR    r5
+        B       NE, @c
+        CMPI2   r1, 0
+        RET
+@no:    CMP2    r1, r1
+@r:     RET
+; find_in: the name (find_name) in the word list r2: r2 its xt; Z = 1: not there
+find_in:
+        ADD2    r2, r14
+        LDR     r2, r2                  ; the newest word of its thread
+@w:     CMPI2   r2, 0
+        B       EQ, @r
+        LDRB3   r4, r2, H_LEN
+        CMP2    r4, r1
+        B       NE, @older
+        LDRB3   r4, r2, H_FLAGS
+        MOVI2   r5, F_HIDDEN
+        AND2    r4, r5
+        B       NE, @older
+        SUB3    r5, r2, r1              ; its name
+        ADDI2   r5, H_LINK
+        MOV2    r6, r15
+        MOV2    r7, r1
+        DECR    r7
+@c:     LDRB    r3, r5
+        LDRB    r4, r6
+        INCR    r5
+        INCR    r6
+        CMP2    r3, r4
+        B       NE, @older
+        NEXT    r7, @c
+        CMPI2   r2, 0                   ; found: Z = 0
+@r:     RET
+@older: LDRW3   r2, r2, H_LINK
+        GOTO    @w
+; (FIND) ( a n -- xt flags -1 | a n 0 ): the word named a n in the search order, then in ROOT, which is always searched
+        .chain  SYSTEM
+        HEAD    w_pfind, "(FIND)", 0, 0
+        MOVR    r1, T
+        MOV2    r0, S
+        CALL    find_name
+        B       EQ, find_no
+        LDR3    r9, r31, U_NORDER
+        MOV2    r8, r31
+        ADDI2   r8, U_CONTEXT
+@l:     CMPI2   r9, 0
+        B       EQ, @root
+        LDR     r2, r8
+        CALL    find_in
+        B       NE, find_yes
+        INCWR   r8
+        DECR    r9
+        GOTO    @l
+@root:  LDA     r2, WL_ROOT
+        CALL    find_in
+        B       NE, find_yes
+find_no:
+        PUSHL   0
+        RET
+find_yes:
+        MOV2    S, r2
+        LDRB3   T, r2, H_FLAGS
+        PUSHL   -1
+        RET
+; (SEARCH) ( a n wid -- xt flags -1 | a n 0 ): in this word list only
+        HEAD    w_psearch, "(SEARCH)", 0, 0
+        MOVR    r8, T
+        DROP
+        MOVR    r1, T
+        MOV2    r0, S
+        CALL    find_name
+        B       EQ, find_no
+        MOV2    r2, r8
+        CALL    find_in
+        B       NE, find_yes
+        GOTO    find_no
+        .chain  FORTH
+        HEAD    w_find, "FIND", 0, 0
+        DUP                             ; ( c-addr -- c-addr 0 | xt 1 | xt -1 ), 1: IMMEDIATE
+        CALL    w_count
+        CALL    w_pfind
+        CMPI2   T, 0
+        B       EQ, @no
+        DROP                            ; ( c xt flags )
+        CALL    immediate_sign
+        ROT
+        DROP
+        RET
+@no:    NIP
+        NIP
+        RET
+immediate_sign:                         ; ( flags -- 1 | -1 )
+        LSRI    1                       ; C = F_IMMEDIATE
+        MOVI2   T, 1
+        B       CS, @r
+        MOVI2   T, -1
+@r:     RET
+        HEAD    w_searchwl, "SEARCH-WORDLIST", 0, 0
+        CALL    w_psearch               ; ( a n wid -- 0 | xt 1 | xt -1 )
+        CMPI2   T, 0
+        B       EQ, @no
+        DROP
+        GOTO    immediate_sign
+@no:    NIP
+        NIP
+        RET
+        HEAD    w_tick, "'", 0, 0
+        CALL    w_parsename             ; ( "name" -- xt )
+        CALL    w_pfind
+        CMPI2   T, 0
+        B       EQ, undefined
+        DROP
+        DROP
+        RET
+; undefined ( a n 0 -- ): THROW -13 about the word a n (-16: no word)
+undefined:
+        DROP
+        STR3    T, r30, G_ERRLEN
+        STR3    S, r30, G_ERRADDR
+        MOVI2   r0, -13
+        CMPI2   T, 0
+        B       NE, throw_r0
+        MOVI2   r0, -16
+        GOTO    throw_r0
+; WORDS: those of the first list of the search order, the newest first: always the highest xt of the 32 threads
+        .chain  ROOT
+        HEAD    w_words, "WORDS", 0, 0
+        LDR3    r0, r31, U_CONTEXT      ; a copy of its cells: where each thread goes on
+        LDA     r1, WORDSBUF
+        MOVI2   r3, NTHREADS - 1
+@c:     LDR     r2, r0
+        STR     r2, r1
+        INCWR   r0
+        INCWR   r1
+        NEXT    r3, @c
+@l:     LDA     r0, WORDSBUF
+        MOVI2   r1, 0                   ; r1: the highest xt, r2: its cell
+        MOVI2   r3, NTHREADS - 1
+@m:     LDR     r4, r0
+        CMP2    r4, r1
+        B       LS, @m1
+        MOV2    r1, r4
+        MOV2    r2, r0
+@m1:    INCWR   r0
+        NEXT    r3, @m
+        CMPI2   r1, 0
+        B       EQ, w_cr                ; all done
+        LDRW3   r3, r1, H_LINK
+        STR     r3, r2                  ; its thread goes on with the next older word
+        LDRB3   r3, r1, H_FLAGS
+        MOVI2   r4, F_HIDDEN
+        AND2    r3, r4
+        B       NE, @l
+        LDRB3   r3, r1, H_LEN
+        SUB2    r1, r3
+        ADDI2   r1, H_LINK
+        PUSHR   r1
+        PUSHR   r3
+        LDR3    r4, r30, G_COL          ; does it fit into 79 columns?
+        ADD2    r4, r3
+        CMPI2   r4, 79
+        B       LO, @fit
+        CALL    w_cr
+@fit:   CALL    w_type
+        CALL    w_space
+        GOTO    @l
+        .chain  FORTH
+
+; ================================================================ the interpreter
+        HEAD    w_interpret, "INTERPRET", 0, 0
+@l:     CALL    w_parsename             ; ( a n )
+        CMPI2   T, 0
+        B       EQ, @done
+        CALL    w_pfind
+        CMPI2   T, 0
+        DROP
+        B       EQ, @num
+        LDR3    r0, r31, U_STATE        ; ( xt flags )
+        MOVR    r1, T
+        CMPI2   r0, 0
+        B       EQ, @exec
+        LSRI    1                       ; compiling; C = F_IMMEDIATE
+        DROP
+        B       CS, @run
+        CALL    w_compilecomma
+        GOTO    @l
+@exec:  DROP                            ; interpreting
+        MOVI2   r2, F_COMPILE
+        AND2    r1, r2
+        B       NE, @conly
+@run:   CALL    w_execute
+        GOTO    @l
+@conly: LDRB3   r1, T, H_LEN            ; a word only for compiling
+        SUBR    T, r1
+        ADDI2   T, H_LINK
+        STR3    T, r30, G_ERRADDR
+        STR3    r1, r30, G_ERRLEN
+        MOVI2   r0, -14
+        GOTO    throw_r0
+@num:   OVER                            ; ( a n )
+        OVER
+        CALL    w_number
+        CMPI2   T, 0
+        B       EQ, undefined
+        CMPI2   T, 1
+        DROP
+        B       NE, @double
+        NIP                             ; ( x )
+        NIP
+        LDR3    r0, r31, U_STATE
+        CMPI2   r0, 0
+        B       EQ, @l
+        POPR    r6
+        CALL    c_lit
+        GOTO    @l
+@double:
+        ROT                             ; ( a n lo hi -- lo hi )
+        DROP
+        ROT
+        DROP
+        LDR3    r0, r31, U_STATE
+        CMPI2   r0, 0
+        B       EQ, @l
+        MOV2    r6, S
+        CALL    c_lit
+        POPR    r6
+        DROP
+        CALL    c_lit
+        GOTO    @l
+@done:  DROP
+        DROP
+        RET
+; EVALUATE ( a n -- ): the source before comes back also when there is a THROW
+        HEAD    w_evaluate, "EVALUATE", 0, 0
+        LDR3    r0, r31, U_SOURCE
+        LDR3    r1, r31, U_NSOURCE
+        LDR3    r2, r31, U_IN
+        LDR3    r3, r31, U_SOURCEID
+        PUSHR   r0
+        PUSH
+        MOVR    T, r1
+        PUSH
+        MOVR    T, r2
+        PUSH
+        MOVR    T, r3
+        PUSH
+        DROP
+        STR3    T, r31, U_NSOURCE
+        DROP
+        STR3    T, r31, U_SOURCE
+        DROP
+        MOVI2   r0, 0
+        STR3    r0, r31, U_IN
+        MOVI2   r0, -1
+        STR3    r0, r31, U_SOURCEID
+        PUSHL   w_interpret
+        CALL    w_catch
+        CMPI2   T, 0
+        B       EQ, @back
+        LDR3    r0, r31, U_SOURCE       ; an error: where it was read, for eval_catch
+        LDR3    r1, r31, U_IN
+        ADD2    r0, r1
+        STR3    r0, r30, G_ERRAT
+@back:  DUP
+        POP
+        STR3    T, r31, U_SOURCEID
+        POP
+        STR3    T, r31, U_IN
+        POP
+        STR3    T, r31, U_NSOURCE
+        POP
+        STR3    T, r31, U_SOURCE
+        DROP
+        GOTO    w_throw                 ; (0: nothing)
+
+; ================================================================ CATCH and THROW
+; CATCH ( xt -- 0 | n ) keeps a frame on the return stack, and HANDLER points at it:
+;   HANDLER + 8   the HANDLER before      + 16  PSP        + 24  T
+;   HANDLER + 32  S                       + 40  the return address of CATCH
+        HEAD    w_catch, "CATCH", 0, 0
+        POPR    r0                      ; the xt
+        PUSHS                           ; the return address into memory, R = S
+        PUSH                            ; S into memory, R = T
+        MOV2    r1, PSP
+        LDR3    r2, r31, U_HANDLER
+        PUSHR   r1
+        PUSH                            ; T into memory, R = PSP
+        MOVR    T, r2
+        PUSH                            ; PSP into memory, R = the HANDLER before
+        PUSH                            ; it into memory
+        MOV2    r3, RSP
+        STR3    r3, r31, U_HANDLER
+        MOVR    T, r0
+        PUSH
+        DROP
+        EXEC                            ; the xt
+        LDR3    r1, r31, U_HANDLER      ; back without a THROW
+        LDR3    r2, r1, 8
+        STR3    r2, r31, U_HANDLER
+        LDR3    R, r1, 40
+        ADDI2   r1, 40
+        MOV2    RSP, r1
+        PUSHL   0
+        RET
+        HEAD    w_throw, "THROW", 0, 0
+        MOVR    r0, T                   ; ( n -- ): 0 does nothing
+        CMPI2   T, 0
+        B       NE, throw_r0
+        DROP
+        RET
+; throw_r0: THROW r0 (the exceptions come here too, perhaps out of a device's handler)
+throw_r0:
+        MOV2    r1, ST
+        MOVI2   r2, 32                  ; I
+        AND2    r1, r2
+        B       EQ, throw_task
+        LIT     throw_task              ; I = 1: out of all handlers, with E = 1, I = 0, LEVEL = 0
+        MOVR    r1, T
+        LIT     $10_0000_0000
+        ORR     T, r1
+        MOVR    R, T
+        RTI
+throw_task:
+        LDA     r1, I_S0
+        MOV2    iPSP, r1
+        LDA     r1, I_R0
+        MOV2    iRSP, r1
+        LDR3    r1, r31, U_HANDLER
+        CMPI2   r1, 0
+        B       EQ, @none
+        MOV2    r2, RSP                 ; is the frame still there? What was popped is lost
+        CMP2    r2, r1
+        B       HI, @none
+        LDR3    r2, r1, 8
+        STR3    r2, r31, U_HANDLER
+        LDR3    r2, r1, 16
+        MOV2    PSP, r2
+        LDR3    T, r1, 24
+        LDR3    S, r1, 32
+        LDR3    R, r1, 40
+        ADDI2   r1, 40
+        MOV2    RSP, r1
+        PUSHR   r0
+        RET                             ; out of CATCH, with n
+@none:  LDR3    r1, r31, U_R0           ; no CATCH: say it, and QUIT
+        MOV2    RSP, r1
+        LDR3    r1, r31, U_S0
+        MOV2    PSP, r1
+        SETE
+        PUSHR   r0
+        CALL    error_msg
+        GOTO    w_quit
+        HEAD    w_abort, "ABORT", 0, 0
+        MOVI2   r0, -1
+        GOTO    throw_r0
+
+; error_msg ( n -- ): what THROW n means
+error_msg:
+        CMPI2   T, -1
+        B       EQ, @silent
+        CMPI2   T, -2
+        B       NE, @n13
+        LDR3    r0, r30, G_ABORTMSG     ; ABORT" ..."
+        PUSHR   r0
+        CALL    w_count
+        CALL    w_type
+        GOTO    @end
+@n13:   CMPI2   T, -13
+        B       NE, @n14
+        CALL    errword
+        ZDOTQ   " ?"
+        GOTO    @end
+@n14:   CMPI2   T, -14
+        B       NE, @table
+        CALL    errword
+        ZDOTQ   " compile only"
+        GOTO    @end
+@table: LDA     r0, errtab
+@tl:    LDR     r1, r0
+        CMPI2   r1, 0
+        B       EQ, @unknown
+        CMPR    T, r1
+        B       EQ, @found
+        ADDI2   r0, 16
+        GOTO    @tl
+@found: LDR3    r1, r0, 8
+        PUSHR   r1
+        CALL    ztype
+        GOTO    @exc
+@unknown:
+        ZDOTQ   "error "
+        DUP
+        CALL    w_dot
+@exc:   LDR3    r0, r30, G_EXCN         ; the processor raised it: where
+        CMPI2   r0, 0
+        B       EQ, @end
+        ZDOTQ   " at "
+        LDR3    r0, r30, G_EXCPC
+        PUSHR   r0
+        CALL    hexdot
+        LDR3    r0, r30, G_EXCN         ; 2, 3: which address
+        ADDI2   r0, -2
+        CMPI2   r0, 1
+        B       HI, @end
+        ZDOTQ   ", address "
+        LDR3    r0, r30, G_EXCADDR
+        PUSHR   r0
+        CALL    hexdot
+@end:   CALL    w_cr
+@silent:
+        DROP
+        MOVI2   r0, 0
+        STR3    r0, r30, G_EXCN
+        RET
+; errword: the word an error is about
+errword:
+        LDR3    r0, r30, G_ERRADDR
+        LDR3    r1, r30, G_ERRLEN
+        PUSHR   r0
+        PUSHR   r1
+        GOTO    w_type
+
+; ================================================================ QUIT
+        HEAD    w_quit, "QUIT", 0, 0
+        LDR3    r0, r31, U_R0           ; the return stack empty
+        MOV2    RSP, r0
+        MOVI2   r0, 0
+        STR3    r0, r31, U_SOURCEID
+        STR3    r0, r31, U_HANDLER
+        STR3    r0, r31, U_STATE
+        SETE
+@line:  MOVI2   r0, 0
+        STR3    r0, r30, G_EXCN
+        ZDOTQ   "> "                    ; the prompt
+        CALL    refill                  ; a line into the TIB
+        PUSHL   w_interpret
+        CALL    w_catch
+        CMPI2   T, 0
+        B       NE, @err
+        DROP
+        LDR3    r0, r31, U_STATE
+        CMPI2   r0, 0
+        B       NE, @comp
+        ZDOTQ   " ok"
+        CALL    w_cr
+        GOTO    @line
+@comp:  LDR3    r0, r30, G_COL          ; compiling: no " ok", and a new line only when the line
+        CMPI2   r0, 0                   ; printed something
+        B       EQ, @line
+        CALL    w_cr
+        GOTO    @line
+@err:   CALL    error_msg
+        LDR3    r0, r31, U_S0           ; the stack empty, interpreting
+        MOV2    PSP, r0
+        GOTO    w_quit
+        HEAD    w_cold, "COLD", 0, 0
+        LDR3    r1, r30, G_BOOTED
+        GOTO    cold
+
+; ================================================================ putting code down
+; They use r0 .. r5 (c_back, c_lit, c_inl and c_call more) and leave T and S alone.
+; c_room: room for r1 bytes in this line, or a SKIP and the next line. r0 = HERE
+c_room: LDR3    r0, r31, U_DP
+        MOVI2   r2, 31
+        AND2    r2, r0
+        ADD2    r2, r1
+        CMPI2   r2, 32
+        B       LS, c_ret
+; c_line: a SKIP, 0 up to the next line. r0 = HERE
+c_line: LDR3    r0, r31, U_DP
+        MOVI2   r3, $3C
+@l:     STRB    r3, r0
+        INCR    r0
+        MOVI2   r3, 0
+        MOVI2   r2, 31
+        AND2    r2, r0
+        B       NE, @l
+        STR3    r0, r31, U_DP
+c_ret:  RET
+; c_ins: the instruction in r4 (its bytes, the opcode lowest, 0 above), by the line rule: bytes behind the line that are 0 are left
+; out; for any other one that does not fit a SKIP goes in front
+c_ins:  MOVI2   r2, 6                   ; its length
+        LSR3    r1, r4, r2
+        MOVI2   r2, 3
+        AND2    r1, r2
+        INCR    r1
+        LDR3    r0, r31, U_DP
+        MOVI2   r3, 31
+        AND2    r3, r0
+        MOVI2   r2, 32
+        SUB2    r2, r3                  ; the bytes left in this line
+        CMP2    r1, r2
+        B       LS, c_put
+        MOVI2   r3, 3
+        LSL3    r3, r2, r3
+        LSR3    r3, r4, r3              ; those behind it
+        B       NE, @skip
+        MOV2    r1, r2
+        GOTO    c_put
+@skip:  CALL    c_line
+; c_put: r1 bytes of r4 at HERE. r3 = where, r0 = HERE behind them
+c_put:  LDR3    r0, r31, U_DP
+        MOV2    r3, r0
+        MOVI2   r2, 8
+@l:     STRB    r4, r0
+        INCR    r0
+        LSR2    r4, r2
+        DECR    r1
+        B       NE, @l
+        STR3    r0, r31, U_DP
+        RET
+; c_call: a call of the xt r6: JSRS, JSR or JSRM
+c_call: MOVI2   r5, $42
+        MOVI2   r1, 2
+        CALL    c_room
+        SUB3    r4, r6, r0
+        ADDI2   r4, -2
+        MOVI2   r2, 127
+        CMP2    r4, r2
+        B       GT, @jsr
+        MOVI2   r2, -128
+        CMP2    r4, r2
+        B       GE, @have
+@jsr:   LDA     r5, $82
+        MOVI2   r1, 3
+        CALL    c_room
+        SUB3    r4, r6, r0
+        ADDI2   r4, -3
+        LDA     r2, 32767
+        CMP2    r4, r2
+        B       GT, @jsrm
+        LDA     r2, -32768
+        CMP2    r4, r2
+        B       GE, @have
+@jsrm:  LDA     r5, $CA
+        MOVI2   r1, 4
+        CALL    c_room
+        MOVI2   r2, 5
+        LSR3    r4, r6, r2
+        LSR3    r3, r0, r2
+        SUB2    r4, r3
+@have:  STR3    r0, r30, G_CALLAT
+        CALL    c_field
+        OR2     r4, r5
+        CALL    c_put
+        STR3    r0, r30, G_CALLEND
+        RET
+; c_field: r4, an offset, cut to the r1 - 1 bytes behind an opcode and shifted into their place
+c_field:
+        MOVI2   r2, 9
+        SUB2    r2, r1
+        MOVI2   r3, 3
+        LSL2    r2, r3                  ; 64 - 8 * (r1 - 1)
+        LSL2    r4, r2
+        ADDI2   r2, -8
+        LSR2    r4, r2
+        RET
+; c_tail: was a call the last thing, and does no branch go behind it? Then it becomes a jump, and r5 = 1; else 0
+c_tail: MOVI2   r5, 0
+        LDR3    r0, r31, U_DP
+        LDR3    r1, r30, G_CALLAT
+        CMPI2   r1, 0
+        B       EQ, c_ret
+        LDR3    r2, r30, G_CALLEND
+        CMP2    r2, r0
+        B       NE, c_ret
+        LDR3    r2, r30, G_LABEL
+        CMP2    r2, r0
+        B       EQ, c_ret
+        LDRB    r2, r1
+        INCR    r2
+        STRB    r2, r1
+        MOVI2   r5, 1
+        RET
+; c_inl: a copy of r7 bytes of code from r6 on, instruction by instruction
+c_inl:  LDRB    r4, r6
+        INCR    r6
+        DECR    r7
+        MOVI2   r2, 6
+        LSR3    r8, r4, r2              ; the bytes behind the opcode
+        MOVI2   r9, 8
+@b:     CMPI2   r8, 0
+        B       EQ, @i
+        LDRB    r3, r6
+        INCR    r6
+        DECR    r7
+        LSL2    r3, r9
+        OR2     r4, r3
+        ADDI2   r9, 8
+        DECR    r8
+        GOTO    @b
+@i:     CALL    c_ins
+        CMPI2   r7, 0
+        B       NE, c_inl
+        RET
+; c_lit: DUP and the constant r6: LIT8, LIT16 or LIT24, then up to two LITX24
+c_lit:  MOVI2   r4, $02
+        CALL    c_ins
+        MOVI2   r9, 0                   ; the bits for LITX24
+@k:     ASR3    r10, r6, r9
+        MOVI2   r7, 1                   ; the bytes for LIT
+@n:     MOVI2   r2, 8
+        SUB2    r2, r7
+        MOVI2   r3, 3
+        LSL2    r2, r3                  ; 64 - 8 * n
+        LSL3    r3, r10, r2
+        ASR2    r3, r2
+        CMP2    r3, r10
+        B       EQ, @fits
+        INCR    r7
+        CMPI2   r7, 3
+        B       LS, @n
+        ADDI2   r9, 24
+        GOTO    @k
+@fits:  MOV2    r4, r10
+        MOV2    r1, r7
+        INCR    r1
+        CALL    c_field
+        MOVI2   r2, 6
+        LSL3    r3, r7, r2              ; $40, $80, $C0
+        OR2     r4, r3
+@ins:   CALL    c_ins
+        CMPI2   r9, 0
+        B       EQ, c_ret
+        ADDI2   r9, -24
+        LSR3    r4, r6, r9
+        MOVI2   r1, 4
+        CALL    c_field
+        LDA     r3, $C7
+        OR2     r4, r3
+        GOTO    @ins
+; c_label: a branch comes to HERE. r0 = HERE
+c_label:
+        LDR3    r0, r31, U_DP
+        STR3    r0, r30, G_LABEL
+        RET
+; c_fwd: a branch forward with condition r8 (CBRL), its target still open. r10 = its address
+c_fwd:  MOVI2   r1, 4
+        CALL    c_room
+        MOV2    r10, r0
+        LDA     r4, $C1
+        MOVI2   r2, 12
+        LSL3    r3, r8, r2
+        OR2     r4, r3
+        GOTO    c_put
+; c_resolve: the branch at r10 goes to HERE
+c_resolve:
+        CALL    c_label
+        SUB2    r0, r10
+        ADDI2   r0, -4
+        LDA     r2, $7FFFF
+        CMP2    r0, r2
+        B       HI, @far
+        LDRB3   r3, r10, 1
+        MOVI2   r2, 15
+        AND2    r2, r0
+        OR2     r3, r2
+        STRB3   r3, r10, 1
+        MOVI2   r2, 4
+        LSR2    r0, r2
+        STRB3   r0, r10, 2
+        MOVI2   r2, 8
+        LSR2    r0, r2
+        STRB3   r0, r10, 3
+        RET
+@far:   MOVI2   r0, -22                 ; (no branch there either)
+        GOTO    throw_r0
+; c_back: a branch back to r6 with condition r8: CJMPL in the line, CBR, CBRL
+c_back: MOVI2   r1, 2
+        CALL    c_room
+        MOVI2   r2, 5
+        XOR3    r3, r0, r6
+        LSR2    r3, r2
+        B       NE, @cbr
+        MOVI2   r2, 4
+        LSR3    r4, r6, r2              ; the target's bit 4
+        MOVI2   r3, 1
+        AND2    r4, r3
+        MOVI2   r3, $4E
+        OR2     r4, r3
+        MOVI2   r3, 15
+        AND3    r5, r6, r3
+        LSL3    r3, r8, r2
+        OR2     r5, r3
+        MOVI2   r3, 8
+        LSL2    r5, r3
+        OR2     r4, r5
+        GOTO    c_put
+@cbr:   LDA     r5, $81
+        MOVI2   r1, 3
+        CALL    c_room
+        SUB3    r9, r6, r0
+        ADDI2   r9, -3
+        LDA     r2, -2048
+        CMP2    r9, r2
+        B       GE, @have
+        LDA     r5, $C1
+        MOVI2   r1, 4
+        CALL    c_room
+        SUB3    r9, r6, r0
+        ADDI2   r9, -4
+        LDA     r2, -$80000
+        CMP2    r9, r2
+        B       GE, @have
+        MOVI2   r0, -22
+        GOTO    throw_r0
+@have:  MOVI2   r2, 4                   ; {offset above bit 3, the condition, offset bits 3..0}
+        ASR3    r4, r9, r2
+        LSL2    r4, r2
+        OR2     r4, r8
+        LSL2    r4, r2
+        MOVI2   r3, 15
+        AND2    r3, r9
+        OR2     r4, r3
+        CALL    c_field
+        OR2     r4, r5
+        GOTO    c_put
+; c_cond: the test of a flag: r8 = the condition for "it was 0"
+c_cond: LDA     r6, t_cond
+        MOVI2   r7, t_cond_end - t_cond
+        CALL    c_inl
+        MOVI2   r8, 0                   ; EQ
+        RET
+; the LEAVE stack: the branches out of the loops that are being compiled; a 0 begins each loop
+c_lpush:                                ; r10 onto it
+        LDR3    r0, r30, G_LSP
+        LDA     r1, LEAVES + 504
+        CMP2    r0, r1
+        B       HI, @full
+        STR     r10, r0
+        INCWR   r0
+        STR3    r0, r30, G_LSP
+        RET
+@full:  MOVI2   r0, -7
+        GOTO    throw_r0
+c_leaves:                               ; those of the last loop go to HERE
+@l:     LDR3    r0, r30, G_LSP
+        LDA     r1, LEAVES
+        CMP2    r0, r1
+        B       LS, @none
+        DECWR   r0
+        STR3    r0, r30, G_LSP
+        LDR     r10, r0
+        CMPI2   r10, 0
+        B       EQ, c_ret
+        CALL    c_resolve
+        GOTO    @l
+@none:  MOVI2   r0, -22
+        GOTO    throw_r0
+
+; ---- what the control structures put down, each inside a line
+        .align  32
+t_cond: CMPI2   T, 0
+        DROP
+t_cond_end:
+        .align  32
+t_do:   SWAP                            ; ( limit index -- ) ( R: -- limit index )
+        PUSH
+        DROP
+        PUSH
+        DROP
+t_do_end:
+        .align  32
+t_qdo:  CMP
+        SWAP
+        PUSH
+        DROP
+        PUSH
+        DROP
+t_qdo_end:
+        .align  32
+t_loop: LDR3    r0, RSP, 8              ; the limit
+        INCR    R
+        CMP2    R, r0
+t_loop_end:
+        .align  32
+t_ploop:                                ; ( n -- ): between limit - 1 and limit when both the sign of
+        LDR3    r0, RSP, 8              ; index - limit changes, and n had the other sign before
+        SUB3    r1, R, r0
+        ADD2    R, T
+        SUB3    r2, R, r0
+        XORR    T, r1
+        XOR2    r2, r1
+        ANDR    T, r2
+        DROP
+t_ploop_end:
+
+; ================================================================ defining words
+; lay_header: HERE to where the name goes so that the xt is at a line: r1 = its length. r2 = HERE, r4 = 0
+lay_pad:
+        LDR3    r2, r31, U_DP
+        MOVI2   r4, 0
+@p:     ADD3    r3, r2, r1
+        ADDI2   r3, 8
+        MOVI2   r5, 31
+        AND2    r3, r5
+        B       EQ, c_ret
+        STRB    r4, r2
+        INCR    r2
+        GOTO    @p
+; lay_cell: the header cell: LINK r7, LEN r1, INL 0, FLAGS 0. r2 = the xt = HERE, LAST
+lay_cell:
+        STRW    r7, r2
+        STRB3   r1, r2, 4
+        STRB3   r4, r2, 5
+        STRB3   r4, r2, 6
+        STRB3   r4, r2, 7
+        INCWR   r2
+        STR3    r2, r30, G_LAST
+        STR3    r2, r31, U_DP
+; c_begin: nothing of the code before counts any more
+c_begin:
+        MOVI2   r0, 0
+        STR3    r0, r30, G_CALLAT
+        STR3    r0, r30, G_LABEL
+        RET
+        .chain  SYSTEM
+; HEADER ( a n -- ): a header for this name, in CURRENT; HERE = its xt
+        HEAD    w_header, "HEADER", 0, 0
+        POPR    r1
+        POPR    r0
+        CMPI2   r1, 0
+        B       EQ, @noname
+        CMPI2   r1, NAME_MAX
+        B       HI, @long
+        CALL    find_name               ; the capitals, the thread
+        CALL    lay_pad
+        MOV2    r5, r1
+        DECR    r5
+@n:     LDRB    r3, r15
+        STRB    r3, r2
+        INCR    r15
+        INCR    r2
+        NEXT    r5, @n
+        LDR3    r6, r31, U_CURRENT
+        ADD2    r6, r14
+        LDR     r7, r6
+        CALL    lay_cell
+        STR     r2, r6                  ; the newest word of its thread
+        RET
+@noname:
+        MOVI2   r0, -16
+        GOTO    throw_r0
+@long:  MOVI2   r0, -19
+        GOTO    throw_r0
+        .chain  FORTH
+; flag_last: r1 is added to the flags of the newest word
+flag_last:
+        LDR3    r0, r30, G_LAST
+        LDRB3   r2, r0, H_FLAGS
+        OR2     r2, r1
+        STRB3   r2, r0, H_FLAGS
+        RET
+        HEAD    w_colon, ":", 0, 0
+        CALL    w_parsename
+        CALL    w_header
+        MOVI2   r1, F_HIDDEN            ; until ;
+        CALL    flag_last
+colon:  MOVI2   r0, -1
+        STR3    r0, r31, U_STATE
+        LDA     r0, LEAVES
+        STR3    r0, r30, G_LSP
+        RET
+        HEAD    w_noname, ":NONAME", 0, 0
+        MOVI2   r1, 0                   ; ( -- xt ): a header cell of 0, in no word list
+        CALL    lay_pad
+        MOVI2   r7, 0
+        CALL    lay_cell
+        PUSHR   r2
+        GOTO    colon
+        HEAD    w_semicolon, ";", F_IC, 0
+        CALL    w_exit
+        LDR3    r0, r30, G_LAST         ; it can be found now
+        LDRB3   r1, r0, H_FLAGS
+        MOVI2   r2, -1 - F_HIDDEN
+        AND2    r1, r2
+        STRB3   r1, r0, H_FLAGS
+        MOVI2   r0, 0
+        STR3    r0, r31, U_STATE
+        RET
+        HEAD    w_exit, "EXIT", F_IC, 0
+        CALL    c_tail                  ; behind a call: a jump instead
+        CMPI2   r5, 0
+        B       NE, @done
+        MOVI2   r4, $01                 ; RET
+        CALL    c_ins
+@done:  MOVI2   r0, 0
+        STR3    r0, r30, G_CALLAT
+        RET
+        HEAD    w_immediate, "IMMEDIATE", 0, 0
+        MOVI2   r1, F_IMMEDIATE
+        GOTO    flag_last
+        HEAD    w_componly, "COMPILE-ONLY", 0, 0
+        MOVI2   r1, F_COMPILE
+        GOTO    flag_last
+; lay_lit: the newest word's code: DUP LIT r6 RET, INL = the bytes in front of the RET
+lay_lit:
+        CALL    c_lit
+        LDR3    r0, r30, G_LAST
+        LDR3    r1, r31, U_DP
+        SUB2    r1, r0
+        STRB3   r1, r0, H_INL
+        MOVI2   r4, $01
+        GOTO    c_ins
+        HEAD    w_create, "CREATE", 0, 0
+        CALL    w_variable0
+        LDR3    r0, r30, G_LAST         ; a call: DOES> may change its code
+        MOVI2   r1, 0
+        STRB3   r1, r0, H_INL
+        RET
+w_variable0:                            ; a word that gives the address of its body, HERE = there
+        CALL    w_parsename
+        CALL    w_header
+        MOVI2   r1, F_CREATED
+        CALL    flag_last
+        LDR3    r6, r30, G_LAST
+        ADDI2   r6, 32
+        CALL    lay_lit
+        STR3    r6, r31, U_DP
+        RET
+        HEAD    w_variable, "VARIABLE", 0, 0
+        CALL    w_variable0
+        PUSHL   0
+        GOTO    w_comma
+        HEAD    w_constant, "CONSTANT", 0, 0
+        CALL    w_parsename             ; ( x "name" -- )
+        CALL    w_header
+        POPR    r6
+        GOTO    lay_lit
+        HEAD    w_does, "DOES>", F_IC, 0
+        LDA     r6, w_pdoes             ; (DOES>), then at the next line the code of DOES>
+        CALL    c_call
+        MOVI2   r2, 31
+        LDR3    r0, r31, U_DP
+        AND2    r2, r0
+        B       EQ, @l
+        CALL    c_line
+@l:     GOTO    c_begin
+; (DOES>): the newest word goes on with the code at the line behind this call: the RET of its DUP LIT becomes a JMPM. Then back to
+; the caller of the defining word
+        .chain  SYSTEM
+        HEAD    w_pdoes, "(DOES>)", 0, 0
+        LDR3    r0, r30, G_LAST
+        LDRB3   r1, r0, H_FLAGS
+        MOVI2   r2, F_CREATED
+        AND2    r1, r2
+        B       EQ, @no
+        MOVI2   r2, 5
+        MOV2    r4, R
+        ADDI2   r4, 31
+        LSR2    r4, r2                  ; the code's line
+        LSR3    r3, r0, r2
+        SUB2    r4, r3
+        MOVI2   r1, 4
+        CALL    c_field
+        LDA     r3, $CB                 ; JMPM
+        OR2     r4, r3
+        LDRB3   r1, r0, 1               ; behind DUP LIT24, or DUP LIT8 LITX24
+        ADDI2   r0, 5
+        CMPI2   r1, $40
+        B       NE, @w
+        ADDI2   r0, 2
+@w:     MOVI2   r1, 3
+        MOVI2   r2, 8
+@l:     STRB    r4, r0
+        INCR    r0
+        LSR2    r4, r2
+        NEXT    r1, @l
+        RDROP
+        RET
+@no:    MOVI2   r0, -31
+        GOTO    throw_r0
+        .chain  FORTH
+
+; ================================================================ compiling
+        HEAD    w_lbracket, "[", F_IMMEDIATE, 0
+        MOVI2   r0, 0
+        STR3    r0, r31, U_STATE
+        RET
+        HEAD    w_rbracket, "]", 0, 0
+        MOVI2   r0, -1
+        STR3    r0, r31, U_STATE
+        RET
+        HEAD    w_compilecomma, "COMPILE,", 0, 0
+        POPR    r6                      ; ( xt -- ): a call, or its code copied
+        LDRB3   r7, r6, H_INL
+        CMPI2   r7, 0
+        B       EQ, c_call
+        GOTO    c_inl
+        HEAD    w_literal, "LITERAL", F_IC, 0
+        POPR    r6
+        GOTO    c_lit
+        HEAD    w_2literal, "2LITERAL", F_IC, 0
+        SWAP
+        CALL    w_literal
+        GOTO    w_literal
+        HEAD    w_recurse, "RECURSE", F_IC, 0
+        LDR3    r6, r30, G_LAST
+        GOTO    c_call
+        HEAD    w_bracktick, "[']", F_IC, 0
+        CALL    w_tick
+        GOTO    w_literal
+        HEAD    w_brackchar, "[CHAR]", F_IC, 0
+        CALL    w_char
+        GOTO    w_literal
+        HEAD    w_postpone, "POSTPONE", F_IC, 0
+        CALL    w_parsename
+        CALL    w_pfind
+        CMPI2   T, 0
+        B       EQ, undefined
+        DROP                            ; ( xt flags )
+        LSRI    1                       ; C = F_IMMEDIATE
+        DROP
+        POPR    r6
+        B       CS, c_call              ; immediate: a call of it
+        CALL    c_lit                   ; else: code that compiles it
+        LDA     r6, w_compilecomma
+        GOTO    c_call
+
+; ---------------------------------------------------------------- control structures
+        HEAD    w_if, "IF", F_IC, 0
+        CALL    c_cond                  ; ( -- orig )
+fwd:    CALL    c_fwd
+        PUSHR   r10
+        RET
+        HEAD    w_ahead, "AHEAD", F_IC, 0
+        MOVI2   r8, 14                  ; A: always
+        GOTO    fwd
+        HEAD    w_then, "THEN", F_IC, 0
+        POPR    r10                     ; ( orig -- )
+        GOTO    c_resolve
+        HEAD    w_else, "ELSE", F_IC, 0
+        CALL    w_ahead                 ; ( orig -- orig' )
+        SWAP
+        GOTO    w_then
+        HEAD    w_begin, "BEGIN", F_IC, 0
+dest:   CALL    c_label                 ; ( -- dest )
+        PUSHR   r0
+        RET
+        HEAD    w_until, "UNTIL", F_IC, 0
+        CALL    c_cond                  ; ( dest -- )
+back:   POPR    r6
+        GOTO    c_back
+        HEAD    w_again, "AGAIN", F_IC, 0
+        MOVI2   r8, 14
+        GOTO    back
+        HEAD    w_while, "WHILE", F_IC, 0
+        CALL    w_if                    ; ( dest -- orig dest )
+        SWAP
+        RET
+        HEAD    w_repeat, "REPEAT", F_IC, 0
+        CALL    w_again                 ; ( orig dest -- )
+        GOTO    w_then
+        HEAD    w_do, "DO", F_IC, 0
+        LDA     r6, t_do                ; ( -- dest )
+        MOVI2   r7, t_do_end - t_do
+        CALL    c_inl
+        MOVI2   r10, 0
+        CALL    c_lpush
+        GOTO    dest
+        HEAD    w_qdo, "?DO", F_IC, 0
+        LDA     r6, t_qdo
+        MOVI2   r7, t_qdo_end - t_qdo
+        CALL    c_inl
+        MOVI2   r10, 0
+        CALL    c_lpush
+        MOVI2   r8, 0                   ; EQ: the loop is skipped
+        CALL    c_fwd
+        CALL    c_lpush
+        GOTO    dest
+        HEAD    w_leave, "LEAVE", F_IC, 0
+        MOVI2   r8, 14
+        CALL    c_fwd
+        GOTO    c_lpush
+        HEAD    w_loop, "LOOP", F_IC, 0
+        LDA     r6, t_loop              ; ( dest -- )
+        MOVI2   r7, t_loop_end - t_loop
+        CALL    c_inl
+        MOVI2   r8, 1                   ; NE: not at the limit
+loop_end:
+        POPR    r6
+        CALL    c_back
+        CALL    c_leaves
+        LDA     r6, w_unloop
+        MOVI2   r7, 7
+        CALL    c_inl
+        GOTO    c_label                 ; (a loop's end counts as a branch's target)
+        HEAD    w_ploop, "+LOOP", F_IC, 0
+        LDA     r6, t_ploop
+        MOVI2   r7, t_ploop_end - t_ploop
+        CALL    c_inl
+        MOVI2   r8, 5                   ; PL: not over the border
+        GOTO    loop_end
+        HEAD    w_unloop, "UNLOOP", F_COMPILE, 7
+        LDR3    R, RSP, 16
+        ADDI2   RSP, 16
+        RET
+        HEAD    w_i, "I", F_COMPILE, 3
+        DUP
+        MOVR    T, R
+        RET
+        HEAD    w_j, "J", F_COMPILE, 5
+        DUP
+        LDR3    T, RSP, 16
+        RET
+        HEAD    w_for, "FOR", F_IC, 0
+        LDA     r6, w_tor               ; ( -- dest ): the loop runs n + 1 times
+        MOVI2   r7, 2
+        CALL    c_inl
+        GOTO    dest
+        HEAD    w_next, "NEXT", F_IC, 0
+        POPR    r6                      ; ( dest -- ): UNEXT in the line, or NEXT2 R, NEXT3 R
+        MOVI2   r1, 2
+        CALL    c_room
+        XOR3    r3, r0, r6
+        MOVI2   r2, 5
+        LSR2    r3, r2
+        B       NE, @far
+        MOVI2   r2, 31
+        AND3    r4, r6, r2
+        MOVI2   r2, 8
+        LSL2    r4, r2
+        MOVI2   r2, $48
+        OR2     r4, r2
+        GOTO    c_put
+@far:   LDA     r5, $2288
+        MOVI2   r1, 3
+        CALL    c_room
+        SUB3    r4, r6, r0
+        ADDI2   r4, -3
+        MOVI2   r2, -128
+        CMP2    r4, r2
+        B       GE, @have
+        LDA     r5, $22C8
+        MOVI2   r1, 4
+        CALL    c_room
+        SUB3    r4, r6, r0
+        ADDI2   r4, -4
+        LDA     r2, -32768
+        CMP2    r4, r2
+        B       GE, @have
+        MOVI2   r0, -22
+        GOTO    throw_r0
+@have:  DECR    r1                      ; the offset behind two bytes
+        CALL    c_field
+        INCR    r1
+        MOVI2   r2, 8
+        LSL2    r4, r2
+        OR2     r4, r5
+        GOTO    c_put
+
+; ---------------------------------------------------------------- texts
+; c_string ( a n -- ): a counted text at HERE, behind a call
+c_string:
+        POPR    r2
+        POPR    r0
+        LDA     r1, 255
+        CMP2    r2, r1
+        B       HI, @long
+        LDR3    r1, r31, U_DP
+        STRB    r2, r1
+        INCR    r1
+        ADD3    r3, r1, r2
+        STR3    r3, r31, U_DP
+        MOVI2   r3, 0
+        STR3    r3, r30, G_CALLAT       ; no tail call
+        GOTO    cmove_up
+@long:  MOVI2   r0, -18
+        GOTO    throw_r0
+; S" while interpreting: into one of two buffers, in turn
+        HEAD    w_squote, "S\"", F_IMMEDIATE, 0
+        PUSHL   '"'                     ; ( "ccc" -- a n )
+        CALL    w_parse
+        LDR3    r0, r31, U_STATE
+        CMPI2   r0, 0
+        B       EQ, @interp
+        LDA     r6, w_psquote
+@comp:  CALL    c_call
+        GOTO    c_string
+@interp:
+        LDA     r1, 512
+        CMPR    T, r1
+        B       HI, @long
+        MOVR    r2, T
+        MOV2    r0, S
+        LDR3    r3, r30, G_SBUF
+        XOR2    r3, r1
+        STR3    r3, r30, G_SBUF
+        LDA     r1, SBUF
+        ADD2    r1, r3
+        MOV2    S, r1
+        GOTO    cmove_up
+@long:  MOVI2   r0, -18
+        GOTO    throw_r0
+        HEAD    w_dotquote, ".\"", F_IC, 0
+        PUSHL   '"'
+        CALL    w_parse
+        LDA     r6, w_pdotquote
+        CALL    c_call
+        GOTO    c_string
+        HEAD    w_abortq, "ABORT\"", F_IC, 0
+        PUSHL   '"'
+        CALL    w_parse
+        LDA     r6, w_pabortq
+        CALL    c_call
+        GOTO    c_string
+        .chain  SYSTEM
+        HEAD    w_psquote, "(S\")", 0, 0
+        DUP                             ; ( -- a n ): the text behind the call
+        MOVR    T, R
+        LDRB    r0, T
+        INC
+        PUSHR   r0
+        ADD3    R, S, T                 ; back behind it
+        RET
+        HEAD    w_pdotquote, "(.\")", 0, 0
+        DUP
+        MOVR    T, R
+        LDRB    r0, T
+        INC
+        PUSHR   r0
+        ADD3    R, S, T
+        GOTO    w_type
+        HEAD    w_pabortq, "(ABORT\")", 0, 0
+        MOV2    r1, R                   ; ( f -- ): THROW -2 if f
+        LDRB    r0, r1
+        ADD3    R, r1, r0
+        INCR    R
+        CMPI2   T, 0
+        DROP
+        B       NE, @abort
+        RET
+@abort: STR3    r1, r30, G_ABORTMSG
+        MOVI2   r0, -2
+        GOTO    throw_r0
+        .chain  FORTH
+
+; ================================================================ tables
+.macro ERROR pn, pname
+        .cell   pn, pname
+.endm
+        .align  8
+errtab: ERROR   -3, msg_3
+        ERROR   -4, msg_4
+        ERROR   -5, msg_5
+        ERROR   -6, msg_6
+        ERROR   -7, msg_7
+        ERROR   -8, msg_8
+        ERROR   -9, msg_9
+        ERROR   -10, msg_10
+        ERROR   -11, msg_11
+        ERROR   -16, msg_16
+        ERROR   -18, msg_18
+        ERROR   -19, msg_19
+        ERROR   -22, msg_22
+        ERROR   -23, msg_23
+        ERROR   -31, msg_31
+        ERROR   -41, msg_41
+        ERROR   -42, msg_42
+        ERROR   -43, msg_43
+        ERROR   -46, msg_46
+        ERROR   -54, msg_54
+        ERROR   -256, msg_256
+        ERROR   -257, msg_257
+        ERROR   -258, msg_258
+        ERROR   -276, msg_276
+        ERROR   -277, msg_277
+        ERROR   -280, msg_280
+        .cell   0
+msg_3:   .ascii "stack overflow", 0
+msg_4:   .ascii "stack underflow", 0
+msg_5:   .ascii "return stack overflow", 0
+msg_6:   .ascii "return stack underflow", 0
+msg_7:   .ascii "loops nested too deep", 0
+msg_8:   .ascii "dictionary full", 0
+msg_9:   .ascii "no such address", 0
+msg_10:  .ascii "division by zero", 0
+msg_11:  .ascii "result out of range", 0
+msg_16:  .ascii "a name is missing", 0
+msg_18:  .ascii "text too long", 0
+msg_19:  .ascii "name too long", 0
+msg_22:  .ascii "control structure mismatch", 0
+msg_23:  .ascii "address not aligned", 0
+msg_31:  .ascii "not a CREATEd word", 0
+msg_41:  .ascii "float: rounded", 0
+msg_42:  .ascii "float: division by zero", 0
+msg_43:  .ascii "float: too big", 0
+msg_46:  .ascii "float: invalid operation", 0
+msg_54:  .ascii "float: too small", 0
+msg_256: .ascii "undefined opcode", 0
+msg_257: .ascii "heap full", 0
+msg_258: .ascii "unexpected interrupt", 0
+msg_276: .ascii "Lisp stack overflow", 0
+msg_277: .ascii "Lisp stack underflow", 0
+msg_280: .ascii "jump to nowhere", 0
+
+        .align  8
+wl_init:                                ; the word lists, in the order of WL_FORTH ..
+        .threads FORTH
+        .threads COMPUTER
+        .threads SYSTEM
+        .threads ROOT
+
+fs_text:
+        .incbin "core.fs"
+fs_end:
+.ifdef TEST
+test_text:
+        .incbin "test.fs"
+test_end:
+.endif
+        .align  32
+kernel_end:
+        .cell   0

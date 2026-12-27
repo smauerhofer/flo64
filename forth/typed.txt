@@ -1,0 +1,79 @@
+# typed.txt: what the simulation types at the prompt, and what the kernel must answer (test.py):
+#   a line that is typed when the prompt is there       + typed at once behind the line before      \x08 .. as in Python
+#   | a line of the answer, without the echo; * is any text
+1 2 + .
+| 3  ok
+-5 . 5 U. -1 U.
+| -5 5 18446744073709551615  ok
+-5 4 .R 5 4 U.R SPACE 7 1 .R
+|   -5   5 7 ok
+-5. D. 5. UD. -5. 5 D.R
+| -5 5    -5 ok
+.S 1 2 3 .S 2DROP DROP
+| [0] [3] 1 2 3  ok
+BL EMIT 'A' EMIT 3 SPACES 'B' EMIT CR 'C' EMIT
+|  A   B
+| C ok
+S" text" TYPE S" x" DROP 0 TYPE
+| text ok
+.( printed) ( not )
+| printed ok
+: HI ." Hello, " ." world" ; HI
+| Hello, world ok
+: LONG 1
+  IF 5
+  THEN ;
+|  ok
+LONG .
+| 5  ok
+nosuch 1
+| nosuch ?
+: BROKEN nosuch2
+| nosuch2 ?
+IF
+| IF compile only
+: DZ 0 / ; 1 DZ
+| division by zero at 0100????
+$50000000 @
+| no such address at 0001????, address 50000000
+1 2 3 $10001 W@
+| address not aligned at 0001????, address 00010001
+.S DROP
+| [0] stack underflow at 0001????
+: UR BEGIN RDROP AGAIN ; ' UR CATCH
+| return stack underflow at ????????
+: BAD ABORT" that is wrong" ; 1 BAD
+| that is wrong
+12345 THROW
+| error 12345 
+5 ABORT
+QUIT
+.S
+| [0]  ok
+VARIABLE X 42 X ! X ?
+| 42  ok
+CREATE Y $11223344 , Y 18 DUMP
+| 
+|   10????? 44 33 22 11  0  0  0  0 *
+|   10????? ?? ??
+|  ok
+KEY? .
+| 0  ok
+KEY . KEY . KEY . KEY? .
++ab
+| 97 98 13 0  ok
+HERE 10 ACCEPT SPACE . HERE 4 TYPE
++abX\x08cd\x1b[A\x1bOPe
+| *5 abcd ok
+WORDS
+| Y X BAD UR DZ *
+/* a comment
++which goes on */ 5 .
+| *5  ok
+1 2 xx\x7f\x7f+ .
+| 3  ok
+' NOP
+| NOP ?
+COLD
+| *
+| flo64 FORTH, * bytes free

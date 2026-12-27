@@ -387,7 +387,7 @@ The details (operations, the queue, registers): `../display/blitter.md`.
    then.
 
    Its registers: `../cpu/irqc.md`; the interrupt inputs: `../extint/extint.md`.
-6. **The software**: the toolchain for flo64, the boot loader (loads the kernel from the
+6. **The software**: the assembler (`computer/asm.py`; a toolchain with a linker later, if it is needed), the boot loader (loads the kernel from the
    SD card or the flash; built and simulated, `../computer/boot.md`), the FORTH kernel at 64-bit cells, app blocks guarded against loading twice.
 7. **Then the extras**: a bigger blitter, more sprites, a branch predictor.
 
@@ -542,3 +542,8 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-27 | With Ethernet the bitstream reaches 51.0 MHz, after the video fetch's place counter got a second copy; 304 of 340 block RAMs are used. |
 | 2026-12-27 | The performance counters are built (`cpu/perf.md`, "How it is built") and in the computer: one adder goes round the 21 counters, instead of 21 adders; about 500 LUTs. |
 | 2026-12-27 | No bitstream is built until the board is there. What is added until then is simulated only; its speed is not known. |
+| 2026-12-27 | FORTH's dictionary has 32 threads, as in flo32, with its hash: (length + first + last character) mod 32. |
+| 2026-12-27 | Proposed: the FORTH kernel (`forth/forth.md`): flo32's, at 64-bit cells; words at lines of 32 bytes, a header cell of 64 bits, calls with JSRM. `DO ... LOOP` stays as in flo32: one that ends on the overflow flag was measured, and loses as soon as the loop uses `I` twice. |
+| 2026-12-27 | The kernel's open points are decided: `W@` 32 bits, `H@` 16; the assembler is `asm.py`; 160 x 45 characters, a source block and its shadow block can be shown together; the card's layout is flo32's; a flag (FST's enable bits, `FTRAPS`) decides whether a float error THROWs or gives infinity or NaN; 128 MB dictionary, 576 MB FORTH heap, 255 MB Lisp heap. |
+| 2026-12-27 | `asm.py` can assemble the kernel: all instructions, jumps that grow, macros, files, word headers linked into 32 threads. The threads agree with flo32's own table. |
+| 2026-12-27 | FORTH's core is built (`forth/forth.md`, "The core, as it is built") and tested on the simulated computer: 262 words, 395 tests, 36 lines typed at the prompt. `NUMBER?` gives the number of cells, 0, 1 or 2; EVALUATE puts the old source back also after a THROW; a return stack underflow goes to QUIT, past any CATCH, as its frame is lost. |
