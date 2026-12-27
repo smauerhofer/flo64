@@ -20,7 +20,7 @@ module stage3_tb;
     wire [3:0]  fl;
     wire [18:0] ctl;
     aluctl dec (.op(op), .ctl(ctl));
-    alu dut (.ctl(ctl), .a(a), .b(b), .cin(cin), .tmpl(tmpl), .y(y), .ys(ys), .tmpl_y(ty), .flags(fl));
+    alu dut (.ctl(ctl), .a(a), .b(b), .b_cp(b), .cin(cin), .tmpl(tmpl), .y(y), .ys(ys), .tmpl_y(ty), .flags(fl));
 
     // ---------------------------------------------------------------- the multiplier
     reg          sgn, rz, rn;

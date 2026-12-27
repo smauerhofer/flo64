@@ -217,7 +217,7 @@ first fault's address.
 
 1. a **stack cache** that has the line: its data in the same tick (never for an address in
    the I/O);
-2. else the **store buffer**, if it has all the bytes;
+2. else the **store buffer**, if it has all the bytes: 2 ticks;
 3. else a load asks the **D-cache** on its **short way** (`q_*`), which has begun to look while the load was in execute: 2
    ticks if the line is there;
 4. else **boot RAM**, the **D-cache** or the **I/O**, by the address.
@@ -324,7 +324,7 @@ What an instruction costs when its code and data are in the caches:
 |---|---|---|
 | most instructions | 1 | 1 |
 | a push or pop | 2, a store 1 | 1 |
-| a load (LDR ..); of a cell in a stack cache or in the store buffer | 2 | 2; 1 |
+| a load (LDR ..); of a cell in a stack cache | 2 | 2; 1 |
 | using a loaded value at once | + 1 | + 1 |
 | ROT, DROT, LPUSH, LPOP, ABS, MIN .. | 2 and the memory | 2 |
 | CONS | 4 and the memory | 4 |
@@ -465,11 +465,30 @@ and after):
 - **A line from the D-cache** on its way into a stack cache is chosen by `filling`, a flip-flop, not by the hit.
 - **Z of a shift** comes from the operand and a mask, not from the shifted value.
 - **The predecoder** first works out from where in the instruction a register's number comes, and only then takes the number.
+- **The predecoder does not wait for `inject`** (2026-12-26): it works on the bytes at the PC alone. What it says of INTR and EXC never changes, and is chosen at the end.
+- **"a stays" in the ALU** (CSUB, DIVS; 2026-12-26) comes late and goes to 64 bits that lie far apart: a copy for each 16 of them.
 - **The I/O port** has registers of its own for address, size and data, so that the devices do not hang on `x_addr`.
   They are written while the access waits for its second tick anyway.
+- **A load from the store buffer** takes 2 ticks (2026-12-26; before: 1). The comparison of the two addresses was in front of
+  the whole processor's `advance`, and so in nearly all of the slowest ways. Now it ends in the flip-flop `got`, as for the D-cache.
+- **The FPU's list of registers that wait** takes a new one from stage 1's flip-flops, not from execute's `go`.
+- **The result of execute** has four parts (`r_sum`, `r_cs`, `r_sh`, `r_rest`): each late source has one LUT with its enable and one OR behind
+  it. `syn_keep` holds them apart; else Gowin makes one selection of all, 4 to 6 LUTs deep.
 
 Tested: all simulations of the processor, the FPU, the timers and the computer; `stackcache_tb.v`, a new test of the stack caches alone, in which
 one access in four fails; 31 mistakes put in on purpose. 28 were found; the other 3 change no result.
+
+**Six more, with the blitter** (2026-12-27), as the chip is fuller and the placer spreads everything wider; again without a tick more:
+
+- **The PC** does not wait for the choice "redirect or not". Everything is worked out for `advance` = 1 and for 0, and the late `advance` only
+  picks one (`go_1`, `go_0` in `fetch.v`). So execute hands on `jump` and `fault`, not `redirect`.
+- **Operand b** has a copy of its own for the comparison of CSUB and DIVS (`b_cp`).
+- **The adder's carry in** has a LUT of its own (`c_add`). It was shared with Z, lay near that, and its wire to the adder took 6 to 7 ns.
+- **The shifter's levels are kept** (`syn_keep` on `in`, `s`, `f1`, `f2`). Gowin had mixed the three levels of four-way choices into a way
+  10 to 11 LUTs deep, and into 1,741 LUTs. Kept as written it has 883.
+- **The predecoder is kept by itself** (`predecode_alone`). Gowin had shared parts of it with the big decoder, which lies elsewhere on the
+  chip, so the way from the PC went there and back twice.
+- **The blitter's port** takes a new question by a flip-flop (`roomy`), not by counting in that tick (`../display/blitter.md`).
 
 Tried and taken back: the choice of a dead stack line without the way over `work`. It is shorter on paper, but all six placements then were at
 46 to 48 MHz. **A change of a few LUTs moves the result by 3 MHz either way**, as the placer begins anew.
@@ -554,10 +573,10 @@ and through Gowin's place and route, for the slow corner of the chip:
 | part | files | LUTs | DSP blocks | highest clock |
 |---|---|---|---|---|
 | the ALU with shifter, counters, flags and conditions | `alu.v`, `shifter.v`, `count.v`, `flags.v`, `cond.v` | 3,256 | 0 | 74.7 MHz (13.4 ns) |
-| the shifter alone | `shifter.v` | 1,741 | 0 | 79.6 MHz |
+| the shifter alone | `shifter.v` | 883 | 0 | 77.1 MHz |
 | the counters alone | `count.v` | 208 | 0 | 118 MHz |
 | the multiplier | `mul.v` | 406 | 12 | 97.6 MHz |
-| **the whole path** of execute, without the multiplier | the ALU's and `forward.v`, `sread.v`, `stackregs.v`, `limits.v`, `status.v`, `specials.v` | 6,787 | 0 | 62.2 MHz (16.1 ns) |
+| **the whole path** of execute, without the multiplier | the ALU's and `forward.v`, `sread.v`, `stackregs.v`, `limits.v`, `status.v`, `specials.v` | 5,715 | 0 | 60.3 MHz (16.6 ns) |
 
 The LUTs include a few for the test around the part. Two changes brought the
 ALU from 56 to 77 MHz (74.7 with the comparator for CSUB): the control wires from decode, and a zero flag that does not wait

@@ -4,7 +4,7 @@
 //
 // ---------------------------------------------------------------- where an access goes
 //   1. a stack cache that has the line: 1 tick, no waiting
-//   2. a load: the store buffer, if it has all its bytes: 1 tick
+//   2. a load: the store buffer, if it has all its bytes: 2 ticks (got)
 //      a store: into the store buffer, if that is empty: 1 tick
 //   3. a load: the D-cache's short way (q_*): it has begun to look while the load was in execute, and in the
 //      load's first tick here it says whether it has the cell: 2 ticks
@@ -146,7 +146,7 @@ module memaccess (
     // ================================================================ the data port
     reg          got;                                      // the load's cell is here
     reg  [63:0]  got_cell;
-    wire         want_load = acc & later & x_load & !x_stack & !hit & !sb_has & !got;
+    wire         want_load = acc & later & x_load & !x_stack & !hit & !got;       // (sb_has: got is there by now)
     assign b_wdata = b_line ? sp_line : {4{sb_data}};
     always @(posedge clk)
         if (reset) begin
@@ -165,9 +165,11 @@ module memaccess (
         end
     // the short way: not if an older store to this cell, or this line on its way out, is not there yet
     wire         quick = acc & x_load & !x_stack & !later & q_hit & !sb_same & !(sp_v & (sp_addr == x_addr[31:5])) & !fault;
+    // from the store buffer: the comparison is too long for the same tick, so this takes 2 ticks as well
+    wire         from_sb = acc & x_load & !x_stack & sb_has & !fault;
     always @(posedge clk) begin
-        got <= !reset & stall & (got | quick | (b_done & loading));
-        if (!got) got_cell <= later ? b_rdata[{x_addr[4:3], 6'd0} +: 64] : q_cell;
+        got <= !reset & stall & (got | quick | from_sb | (b_done & loading));
+        if (!got) got_cell <= sb_has ? sb_data : later ? b_rdata[{x_addr[4:3], 6'd0} +: 64] : q_cell;
     end
 
     // ================================================================ the I/O
@@ -186,7 +188,7 @@ module memaccess (
     end
 
     // ================================================================ the end of an access
-    wire done = fresh_miss | (!x_stack & (x_store ? !sb_v : (sb_has | got)));     // without a hit
+    wire done = fresh_miss | (!x_stack & (x_store ? !sb_v : got));     // without a hit
     assign stall_hit  = (io & !io_fin) | (x_valid & scf_busy);
     assign stall_miss = stall_hit | (acc & !done);
     assign stall      = hit ? stall_hit : stall_miss;
@@ -194,7 +196,7 @@ module memaccess (
     // What goes on to stage 5: the loaded value, or execute's result. hit is late, so the stack
     // caches' values and the others are brought into place before it chooses.
     wire [63:0] value;
-    align al (.cell_(io ? io_got : got ? got_cell : sb_data), .offset(x_addr[2:0] & {3{!io}}), .size(x_size),
+    align al (.cell_(io ? io_got : got_cell), .offset(x_addr[2:0] & {3{!io}}), .size(x_size),
         .signed_(x_signed), .value(value));
     wire [63:0] other = x_load ? value : x_result;
     assign m_result = rdata | (other & {64{!(hit & x_load)}});

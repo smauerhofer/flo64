@@ -31,7 +31,8 @@ module cache_tb;
         .q_cell(q_cell), .wt_base(18'h3C000), .wt_mask(18'h3C000), .wt_on(1'b1), .flush(flush),
         .d_sel(d_sel), .d_we(d_we), .d_addr(d_addr), .d_wdata(d_wdata), .d_bytes(d_bytes), .d_take(d_take),
         .d_rvalid(d_rvalid), .d_rdata(d_rdata));
-    ddr3 mem (.clk(clk), .reset(reset), .sel(d_sel), .we(d_we), .addr(d_addr), .wdata(d_wdata), .bytes(d_bytes),
+    ddr3 mem (.v_sel(1'b0), .v_addr(25'd0), .b_sel(1'b0), .b_we(1'b0), .b_addr(25'd0), .b_wdata(256'd0), .b_bytes(32'd0),
+        .clk(clk), .reset(reset), .sel(d_sel), .we(d_we), .addr(d_addr), .wdata(d_wdata), .bytes(d_bytes),
         .take(d_take), .rvalid(d_rvalid), .rdata(d_rdata));
 
     // ================================================================ the lines, and what they must be

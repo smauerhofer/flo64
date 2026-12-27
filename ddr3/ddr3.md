@@ -6,13 +6,13 @@ the board.**)
 
 | file | |
 |---|---|
-| `ddr3.v` | the DDR3 as a memory of lines of 32 bytes, for the caches: a port in step with the computer's clock |
+| `ddr3.v` | the DDR3 as a memory of lines of 32 bytes, for the caches: a port in step with the computer's clock, and two on the controller's |
 | `pll.v` | the 400 MHz from the board's 50 |
 | `ip/*.v` | the settings for Gowin's controller |
 | `ddr3.cst` | the DDR3's pins, and the places of the PLL and the clock divider |
 | `model.v` | for the simulation, in place of Gowin's controller and `pll.v` |
 | `ddr3test.v`, `top.v`, `test.cst`, `top.sdc`, `build.tcl` | the test of the DDR3 alone, on the board |
-| `test_tb.v` | its test bench |
+| `test_tb.v`, `port_tb.v` | the test benches: the test, and both ports together |
 | `Makefile` | `make test`, `make board`, `make load` |
 
 ## The controller
@@ -61,8 +61,36 @@ A burst of 8 on 32 bits is a line of 32 bytes, and one tick of the controller's 
 A read takes about 23 ticks of 50 MHz with the model (`../cache/cache.md`). How long the real controller takes is not
 known yet: the encrypted core does not say, and the model's 16 to 40 ticks of 100 MHz are a guess.
 
-**Later:** several orders on their way at once, for the video unit; one line in 23 ticks is 70 MB/s, and
-1280 x 720 needs much more (`../docs/plan.md`, "Display").
+### The video unit's port
+
+It only reads, and it is on the controller's own clock, which goes out as `v_clk`:
+
+| signal | |
+|---|---|
+| `v_sel`, `v_addr[29:5]` | a line is wanted; they hold until `v_take`, then the next one may be there at once |
+| `v_valid`, `v_data` | the lines, in the order they were asked for |
+
+- **Many orders at once:** up to about 40 lines on their way, and an order each tick if the controller takes it.
+- **The video unit comes first,** but after 16 of its lines the processor gets one order in, if it waits. In the simulation with the
+  video unit reading all the time the processor waited 74 ticks of 50 MHz at most.
+- **The lines come back in order** (so the model does it, and Gowin's controller has no other sign). `ddr3.v` counts how many of
+  the video unit's lines are on their way before the processor's.
+- A read of the processor that gets no line (`error`) is no longer waited for. If its line came later all the same, it would go to the video unit.
+
+### The blitter's port
+
+Also on `v_clk`. It reads and writes (`../display/blitter.md`):
+
+| signal | |
+|---|---|
+| `b_sel`, `b_we`, `b_addr[29:5]`, `b_wdata`, `b_bytes` | an order; it holds until `b_take`, then the next one may be there at once |
+| `b_valid`, with the line in `v_data` | the lines of the reads, in the order they were asked for |
+| `busy` | on `clk`: an order of the processor is not with the controller yet, or its line not here |
+
+- **It comes last:** only when neither the video unit nor the processor wants something. A small memory of 64 bits remembers for each
+  line on its way whether it is the video unit's or the blitter's.
+- **In order:** what the blitter gave before is done before every later order of the other two.
+- A port that nobody uses must have its `sel` at 0: left open it stops everything in the simulation.
 
 ## The test on the board
 
@@ -85,7 +113,11 @@ and reading it tests the byte masks in the first 32 lines. S1 begins again.
 ## Tested
 
 `make test`: the test on `ddr3.v` and the model, with 256 lines: good rounds, a reset in the middle of a read, a bit that
-is wrong and two reads that are lost; both are found. The model gives an order only some ticks,
+is wrong and two reads that are lost; both are found. The model takes an order only in some ticks,
 answers after 16 to 40, now and then 80, and complains about an order at the wrong time. **What it cannot say:** whether
-Gowin's controller behaves as the model does. The model follows Sipeed's example: `cmd_en` and
-`wr_data_en` one tick after both ready were seen.
+Gowin's controller behaves as the model does. In Sipeed's example `cmd_en` and
+`wr_data_en` are 1 one tick after both ready were seen; in the usual reading of such a port an order counts in a tick in which enable and
+ready are both 1. Gowin's user guide was not at hand. `ddr3.v` gives an order only in a tick with ready, which fits both.
+
+`port_tb.v` (also in `make -j2 test`): both ports at once, 65,000 lines for the video unit and 3,000 reads and writes of the processor: each gets
+its own lines, in order. The blitter's port is tested by `../display/blitter_tb.v`, with the other two at the same time.

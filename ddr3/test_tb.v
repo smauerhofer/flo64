@@ -10,8 +10,9 @@ module test_tb;
     always #10 clk = !clk;
     ddr3test #(.ADDRESS_BITS(8), .DIV(20'd64)) test (.clk(clk), .reset(reset), .uart_tx(tx), .sel(sel), .we(we), .addr(addr),
         .wdata(wdata), .bytes(bytes), .take(take), .rvalid(rvalid), .rdata(rdata), .ready(ready), .error(error));
-    ddr3 mem (.clk(clk), .reset(reset), .sel(sel), .we(we), .addr(addr), .wdata(wdata), .bytes(bytes), .take(take),
-        .rvalid(rvalid), .rdata(rdata), .ready(ready), .error(error));
+    ddr3 mem (.b_sel(1'b0), .b_we(1'b0), .b_addr(25'd0), .b_wdata(256'd0), .b_bytes(32'd0),
+        .clk(clk), .reset(reset), .sel(sel), .we(we), .addr(addr), .wdata(wdata), .bytes(bytes), .take(take),
+        .rvalid(rvalid), .rdata(rdata), .ready(ready), .error(error), .v_sel(1'b0), .v_addr(25'd0));
     reg [7:0] g; integer k, wrong = 0, good = 0, failed = 0; reg [31:0] last = 0;
     always begin
         @(negedge tx); #40; for (k = 0; k < 8; k = k + 1) begin #80; g[k] = tx; end #80;

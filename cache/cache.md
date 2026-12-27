@@ -57,6 +57,9 @@ is one write a line. The buffer goes to the DDR3:
 The line read last can be read again without the DDR3, until something else is read from there, or stored into the region, or a device is
 asked: it might have been the blitter, whether it is done.
 
+`old` says that something stored before a device was asked has not gone to the DDR3 yet: the blitter waits for that before it starts
+(`../display/blitter.md`).
+
 ## Code that a program writes
 
 A store in stage 4 is told to the I-cache (`snoop`), which has its tags twice, so that this does not disturb fetch. Two ticks later the

@@ -62,7 +62,7 @@ module path (
         .lim(lim), .lim_late(llate), .tmph(tmph), .we_tmph(k[15]), .tmpl(tmpl), .st(st), .eaddr(64'h0), .d(ys),
         .fst(13'd0), .f_busy(1'b0), .value(s3), .settle(settle));
     wire [63:0] ib = bsel ? s3 : b;
-    alu u (.ctl(c[18:0]), .a(a), .b(ib), .cin(usec & st[0]), .tmpl(tmpl),
+    alu u (.ctl(c[18:0]), .a(a), .b(ib), .b_cp(ib), .cin(usec & st[0]), .tmpl(tmpl),
            .y(y), .ys(ys), .tmpl_y(ty), .flags(fl));
 
     // ---- execute's registers

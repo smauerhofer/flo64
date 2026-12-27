@@ -169,7 +169,7 @@ module ticks_tb;
         start(0, 0, 0); b4(32'h02020202); b4(32'h03030303); b2(16'h43F6);             ticks("4 DUP, 4 DROP, JMPS", 13);   // (a DROP needs the S that the one before loads)
         start(0, 0, 0); b1(0); b1(8'h0E); b2(16'h43FC);                                     ticks("1 NOP, ROT, JMPS", 5);
         start(0, 0, 0); b1(0); b1(8'h34); b1(8'h35); b2(16'h43FB);                          ticks("1 NOP, LPUSH, LPOP, JMPS", 8);   // (LPOP needs the S that LPUSH loads)
-        start(0, 0, 0); b4(32'hC5C14201); b4(32'hC4C34201); b3(0); b2(16'h43F3);     ticks("STR, LDR of the same cell, 3 NOP, JMPS", 7);
+        start(0, 0, 0); b4(32'hC5C14201); b4(32'hC4C34201); b3(0); b2(16'h43F3);     ticks("STR, LDR of the same cell, 3 NOP, JMPS", 8);
         start(0, 0, 0); b4(32'hC5C17001); b4(32'hC4C37001); b2(16'h43F6);            ticks("STR and LDR of a cell of the stack, JMPS", 4);
         $display("ticks_tb: floating point and divisions; JMPS alone takes 2");
         start(0, 0, 0); b4(32'hF0040102); b4(32'hF2050102); b4(32'hF0060102); b4(32'hF2070102); b4(32'hF0080102); b4(32'hF2090102); b2(16'h43E6);

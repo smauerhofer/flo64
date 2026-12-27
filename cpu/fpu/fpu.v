@@ -54,7 +54,7 @@ module fpu (
 
     output wire        div_busy,
     output wire        busy,           // something may still change FST
-    output reg  [35:0] pend,           // r0 .. r31, T, S, R, L: a result is on its way
+    output wire [35:0] pend,           // r0 .. r31, T, S, R, L: a result is on its way
     output reg         t_done,
     output reg  [4:0]  t_flags,
 
@@ -76,7 +76,7 @@ module fpu (
 
     // ================================================================ the operands
     reg  [63:0] ra, rb, rc;
-    reg         c_next, v1, t1;
+    reg         c_next, v1, t1, g1;
     reg  [5:0]  op1, rd1;
     wire        stop = kill & v1 & !t1;
     always @(posedge clk) begin
@@ -85,6 +85,7 @@ module fpu (
         if (c_next) rc <= ra;
         v1 <= !reset & (go | try_);
         t1 <= try_;
+        g1 <= !reset & go;
     end
 
     // ================================================================ the fast ones: from ra, rb
@@ -392,12 +393,14 @@ module fpu (
 
     // ================================================================ the registers that wait
     function [35:0] which(input [5:0] sel); which = sel[5] ? {{32'd0, 4'd1} << sel[1:0], 32'd0} : 36'd1 << sel[4:0]; endfunction
-    wire two = op[5] & op[3], two1 = op1[5] & op1[3];              // DIVMOD: S too
     wire [35:0] s_bit = 36'h2_0000_0000;
+    // go is late, so the newest one is not written into the register: it is added from stage 1
+    reg  [35:0] older, newest;
+    always @(posedge clk) newest <= which(rd) | (s_bit & {36{op[5] & op[3]}});     // DIVMOD: S too
+    assign pend = older | (newest & {36{g1}});
     always @(posedge clk)
-        if (reset) pend <= 36'd0;
-        else pend <= (pend & ~(which(w_sel) & {36{w_en}}) & ~((which(rd1) | (s_bit & {36{two1}})) & {36{stop}}))
-                   | ((which(rd) | (s_bit & {36{two}})) & {36{go}});
+        if (reset) older <= 36'd0;
+        else older <= pend & ~(which(w_sel) & {36{w_en}}) & ~(newest & {36{stop}});
 endmodule
 
 // 164 bits shifted right by 0 .. 164; lost: a 1 fell out

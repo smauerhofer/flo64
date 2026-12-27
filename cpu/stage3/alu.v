@@ -88,12 +88,17 @@ module alu (
     input  wire [18:0] ctl,
     input  wire [63:0] a,
     input  wire [63:0] b,
+    input  wire [63:0] b_cp,           // b again, for the comparison
     input  wire        cin,
     input  wire [63:0] tmpl,
     output wire [63:0] y,
     output wire [63:0] ys,             // the sum or the logic only: for addresses, the registers
                                        // of execute and the second write. Not CSUB's y: which
                                        // of its two it is hangs on the carry, too late here
+    // y in parts, for execute: each late one is put together there with nothing but one OR behind it
+    output wire [63:0] y_cs,           // CSUB's
+    output wire [63:0] y_sh,           // the shifts'
+    output wire [63:0] y_few,          // DIVS, MULS, TTAG, CLZ, PCNT; 0 if it is another
     output wire [63:0] tmpl_y,
     output wire [3:0]  flags
 );
@@ -107,8 +112,9 @@ module alu (
     wire [63:0] a_in = rev ? ~a : a;
     wire [63:0] b_in = sub ? ~b : b & {64{!muls | tmpl[0]}};
     wire        c_in = usec ? cin : one;
+    wire        c_add /* synthesis syn_keep = 1 */ = usec ? cin : one;     // the adder's own, so that it lies there
     // one 66-bit addition: the carry goes in through an extra bit at the bottom
-    wire [65:0] full = {1'b0, a_in, 1'b1} + {1'b0, b_in, c_in};
+    wire [65:0] full = {1'b0, a_in, 1'b1} + {1'b0, b_in, c_add};
     wire [63:0] sum  = full[64:1];
     wire        cy   = full[65];
     wire        ov   = (a_in[63] == b_in[63]) & (sum[63] != a_in[63]);
@@ -116,11 +122,18 @@ module alu (
     // CSUB, DIVS choose between the sum and a, all 64 bits, by a >= b. That is also cy, but
     // a comparator of its own has it earlier: no carry in, no inverted b
     wire        ge;
-    compare cp (.a(a), .b(b), .ge(ge));
+    compare cp (.a(a), .b(b_cp), .ge(ge));
     wire        q    = cin | ge;                         // DIVS: {cin, a} >= b
-    wire        keep = (csub & !ge) | (divs & !q);       // a stays
-    wire [62:0] dlow = keep ? a[62:0] : sum[62:0];
-    wire        dtop = keep ? a[63]   : sum[63];
+    // a stays: a copy for each 16 bits, as it comes late and the bits lie far apart
+    wire [3:0]  keep /* synthesis syn_keep = 1 */;
+    wire [63:0] dall;
+    genvar      j;
+    generate for (j = 0; j < 4; j = j + 1) begin : part
+        assign keep[j] = (csub & !ge) | (divs & !q);
+        assign dall[16*j +: 16] = keep[j] ? a[16*j +: 16] : sum[16*j +: 16];
+    end endgenerate
+    wire [62:0] dlow = dall[62:0];
+    wire        dtop = dall[63];
 
     // ---------------------------------------------------------------- the logic
     reg [63:0] lg;
@@ -157,9 +170,12 @@ module alu (
     // ---------------------------------------------------------------- the result
     assign ys = s_lg ? lg : sum;
     assign y = ({64{(s_sum & !csub) | s_lg}} & ys)
-             | ({64{s_sum & csub}} & {dtop, dlow})
-             | ({64{s_sh}}  & y1)
-             | ({64{s_sl}}  & {dlow, tmpl[63]})
+             | ({64{s_sum & csub}} & y_cs)
+             | ({64{s_sh}}  & y_sh)
+             | y_few;
+    assign y_cs  = {dtop, dlow};
+    assign y_sh  = y1;
+    assign y_few = ({64{s_sl}}  & {dlow, tmpl[63]})
              | ({64{s_sr}}  & {cy, sum[63:1]})
              | {56'h0, ({8{s_tag}} & tag) | ({8{s_ct}} & {1'b0, y2})};
 

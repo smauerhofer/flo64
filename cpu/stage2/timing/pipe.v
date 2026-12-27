@@ -37,7 +37,7 @@ module top (
     reg  [5:0]  w_sel;
     reg  [1:0]  w2_sel;
     reg  [63:0] w_data, w2_data;
-    wire        xr, xe, d_valid, d_a_use, d_b_use, d_sr_bank;
+    wire        xr, xe, fault, d_valid, d_a_use, d_b_use, d_sr_bank;
     wire [31:0] xpc, d_pc;
     wire [7:0]  xn;
     wire [5:0]  d_a_sel, d_b_sel;
@@ -55,15 +55,15 @@ module top (
         .fp_en(fp_en), .fp_sel(fp_sel), .fp_data(fp_data),
         .clk(clk), .reset(reset), .f_valid(f_valid), .f_pc(f_pc), .f_after(f_after), .f_instr(f_instr), .f_inject(f_inject),
         .f_pred(f_pred), .f_p(f_p), .f_next_p(n_p), .f_load(f_load), .stall(stall), .advance(advance), .bank(st[5]),
-        .ex_redirect(xr), .ex_redirect_pc(xpc), .ex_redirect_exc(xe), .ex_redirect_n(xn),
-        .redirect(redirect), .redirect_pc(redirect_pc), .redirect_exc(redirect_exc), .redirect_n(redirect_n),
+        .ex_fault(fault), .ex_jump(xr), .ex_redirect_pc(xpc), .ex_redirect_exc(xe), .ex_redirect_n(xn),
+        .redirect(redirect), .jump(), .last(), .redirect_pc(redirect_pc), .redirect_exc(redirect_exc), .redirect_n(redirect_n),
         .w_en(w_en), .w_sel(w_sel), .w_data(w_data), .w2_en(w2_en), .w2_sel(w2_sel), .w2_data(w2_data),
         .d_valid(d_valid), .d_pc(d_pc), .d_a_use(d_a_use), .d_a_sel(d_a_sel), .d_a_data(d_a_data),
         .d_b_use(d_b_use), .d_b_sel(d_b_sel), .d_b_data(d_b_data), .d_sr(d_sr), .d_sr_bank(d_sr_bank),
         .d_imm(d_imm), .d_control(d_control), .t(t), .s(s), .r(r), .l(l));
 
     // ---- stage 4: busy for as long as a bit says so
-    wire        fault, x_valid, x_load, x_store, x_again, x_cons, x_two, x_stack, x_vec, x_full, x_past, x_signed, x_wen, x2_wen;
+    wire        x_valid, x_load, x_store, x_again, x_cons, x_two, x_stack, x_vec, x_full, x_past, x_signed, x_wen, x2_wen;
     wire [7:0]  fault_n;
     wire [3:0]  x_limit;
     wire [1:0]  x_size, x2_sel;
@@ -83,7 +83,7 @@ module top (
         .x_stack(x_stack), .x_spop(), .x_spsel(), .x_bank(), .x_adj(), .x_vec(x_vec), .x_full(x_full),
         .x_limit(x_limit), .x_past(x_past), .x_size(x_size), .x_signed(x_signed), .x_addr(x_addr), .x_addr2(x_addr2), .x_wdata(x_wdata), .x_scf(x_scf),
         .x_wen(x_wen), .x_rd(x_rd), .x_result(x_result), .x2_wen(x2_wen), .x2_sel(x2_sel), .x2_data(x2_data),
-        .w_data(w_data), .w2_data(w2_data), .redirect(xr), .redirect_pc(xpc),
+        .w_data(w_data), .w2_data(w2_data), .jump(xr), .redirect_pc(xpc),
         .redirect_exc(xe), .redirect_n(xn), .st(st), .psp0(p0), .rsp0(r0), .psp1(p1), .rsp1(r1), .lsp(lsp));
     check chk (
         .clk(clk), .reset(reset), .boot_lock(q[45]), .x_valid(x_valid), .x_load(x_load), .x_store(x_store),

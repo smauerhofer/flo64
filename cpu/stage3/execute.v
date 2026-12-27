@@ -121,7 +121,7 @@ module execute (
     input  wire [63:0] w2_data,
 
     // ---- to decode and fetch
-    output wire        redirect,
+    output wire        jump,           // a redirect if advance = 1; one by fault comes whatever advance is
     output wire [31:0] redirect_pc,
     output wire        redirect_exc,
     output wire [7:0]  redirect_n,
@@ -142,7 +142,7 @@ module execute (
 
     // ================================================================ the operands
     wire        valid, waits, load_use, settle, tz;
-    wire [63:0] a, b, sv, y, ys, tmpl_y, tmpl, tmph, tmp;
+    wire [63:0] a, b, sv, ys, y_cs, y_sh, y_few, tmpl_y, tmpl, tmph, tmp;
     wire [3:0]  fl;
     wire        skip    = c_loop & !tz;
     wire        load    = c_load & !skip;
@@ -185,8 +185,11 @@ module execute (
     assign e_wr_r = pend[34] | (valid & ((c_wen & (c_rd == 6'h22)) | (c_wen2 & (c_rd2 == 2'd2)) | (c_fgo & (f_rd == 6'h22))));
 
     // ================================================================ calculating
-    alu alu (.ctl(c_alu), .a(a), .b(c_bsel ? sv : b), .cin(st[0]), .tmpl(tmpl),
-             .y(y), .ys(ys), .tmpl_y(tmpl_y), .flags(fl));
+    // operand b, and a copy for the comparison, as it goes to so many places
+    wire [63:0] b_op /* synthesis syn_keep = 1 */ = c_bsel ? sv : b;
+    wire [63:0] b_cp /* synthesis syn_keep = 1 */ = c_bsel ? sv : b;
+    alu alu (.ctl(c_alu), .a(a), .b(b_op), .b_cp(b_cp), .cin(st[0]), .tmpl(tmpl),
+             .y(), .ys(ys), .y_cs(y_cs), .y_sh(y_sh), .y_few(y_few), .tmpl_y(tmpl_y), .flags(fl));
 
     wire [127:0] product;
     wire         mz, mn;
@@ -235,8 +238,16 @@ module execute (
     wire   take;
     cond cnd (.cond(c_cond), .f(st[3:0]), .tz(tz), .take(take));
 
-    wire [63:0] result =
-          ({64{c_res[0]}}  & y)
+    // The sum, CSUB's choice and the shifter are the late ones. Each has a LUT of its own with its enable, and only one OR
+    // behind it; without syn_keep Gowin puts them all into one selection, 4 to 6 LUTs deep.
+    wire         e_sum = (c_res[0] & ((c_alu[9] & !c_alu[3]) | c_alu[13])) | (c_res[10] & take) | (c_res[12] & !tz);
+    wire         e_cs  = c_res[0] & c_alu[9] & c_alu[3];
+    wire         e_sh  = c_res[0] & c_alu[14];
+    wire [63:0]  r_sum  /* synthesis syn_keep = 1 */ = {64{e_sum}} & ys;
+    wire [63:0]  r_cs   /* synthesis syn_keep = 1 */ = {64{e_cs}}  & y_cs;
+    wire [63:0]  r_sh   /* synthesis syn_keep = 1 */ = {64{e_sh}}  & y_sh;
+    wire [63:0]  r_rest /* synthesis syn_keep = 1 */ =
+          ({64{c_res[0]}}  & y_few)
         | ({64{c_res[1] | (c_res[8] & take) | (c_res[9] & take) | (c_res[10] & !take)}} & a)
         | ({64{c_res[2] | (c_res[9] & !take)}} & b)
         | ({64{c_res[3]}}  & sv)
@@ -244,8 +255,8 @@ module execute (
         | ({64{c_res[5]}}  & {60'h0, fl})
         | ({64{c_res[6]}}  & {19'h0, st, sv[31:0]})
         | ({64{c_res[7]}}  & {a[39:0], sv[23:0]})
-        | ({64{(c_res[10] & take) | (c_res[12] & !tz)}} & ys)
         | ({64{c_res[11]}} & late_low);
+    wire [63:0] result = r_sum | r_cs | r_sh | r_rest;
     wire [63:0] result2 = (c_res2 == 2'd0) ? ys : (c_res2 == 2'd1) ? late_high : (c_res2 == 2'd2) ? a : b;
 
     // ================================================================ execute's registers
@@ -279,8 +290,8 @@ module execute (
 
     // ================================================================ jumps
     wire loop_jump = c_loop & (c_pred ? tz : !tz);
-    assign jumping = go & ((c_jump & take & (c_wait | !c_pred)) | loop_jump | c_vec | raise);
-    assign redirect     = fault | jumping;
+    assign jump    = valid & !fault & ((c_jump & take & (c_wait | !c_pred)) | loop_jump | c_vec | raise);
+    assign jumping = advance & jump;
     assign redirect_pc  = fault  ? (x_vec ? vec : x_pc) :
                           raise  ? pc :
                           c_vec  ? (refuse ? sv[31:0] : {vec[31:11], a[10:3], 3'd0}) :

@@ -29,7 +29,7 @@ module timing #(parameter WHAT = 0) (
             reg  [18:0] ctl;           // made in decode, a tick early
             aluctl d (.op(sr[5:0]), .ctl(c0));
             always @(posedge clk) ctl <= c0;
-            alu u (.ctl(ctl), .a(x[69:6]), .b(x[133:70]), .cin(f[0]), .tmpl(x[197:134]),
+            alu u (.ctl(ctl), .a(x[69:6]), .b(x[133:70]), .b_cp(x[133:70]), .cin(f[0]), .tmpl(x[197:134]),
                    .y(y), .ys(), .tmpl_y(ty), .flags(fl));
             flags r (.clk(clk), .reset(1'b0), .en(x[198]), .mask(x[202:199]), .alu_flags(fl),
                      .load(x[203]), .old(x[202:199]), .f(f));

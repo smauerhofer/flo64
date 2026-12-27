@@ -40,13 +40,16 @@ module decode (
     // ---- from execute
     input  wire        advance,        // it takes this instruction at the edge
     input  wire        bank,           // I of ST
-    input  wire        ex_redirect,
+    input  wire        ex_fault,        // a redirect from execute, whatever advance is
+    input  wire        ex_jump,         // one if advance = 1
     input  wire [31:0] ex_redirect_pc,
     input  wire        ex_redirect_exc,
     input  wire [7:0]  ex_redirect_n,
 
     // ---- to fetch
     output wire        redirect,
+    output wire        jump,            // redirect if advance = 1 (fetch.v)
+    output wire        last,            // the last step
     output wire [31:0] redirect_pc,
     output wire        redirect_exc,   // put EXC redirect_n at redirect_pc
     output wire [7:0]  redirect_n,
@@ -161,8 +164,11 @@ module decode (
     assign d_b_data = d_b_use ? b_reg : b_const;
 
     // ================================================================ redirects
-    wire here = f_valid & advance & (call | undef);
-    assign redirect     = ex_redirect | here;
+    // (which one it is need not wait for advance: without redirect nobody looks)
+    wire ex_redirect    = ex_fault | ex_jump;
+    assign jump         = ex_jump | (f_valid & (call | undef));
+    assign redirect     = ex_fault | (advance & jump);
+    assign last         = (step == f_p[23:22]);
     assign redirect_pc  = ex_redirect ? ex_redirect_pc : call ? target : f_pc;
     assign redirect_exc = ex_redirect ? ex_redirect_exc : undef;
     assign redirect_n   = ex_redirect ? ex_redirect_n : 8'd1;

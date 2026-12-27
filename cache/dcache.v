@@ -53,6 +53,7 @@ module dcache (
     input  wire [29:12] wt_mask,            // 0 in the bits inside the region
     input  wire         wt_on,
     input  wire         flush,
+    output reg          old,                // something stored there before flush has not gone to the DDR3 yet (../display/blitter.v)
 
     // ---- the DDR3 (../ddr3/ddr3.v)
     output wire         d_sel,
@@ -203,6 +204,8 @@ module dcache (
             state <= IDLE; o_sel <= 1'b0; i_busy <= 1'b0; last_v <= 1'b0; wb_v <= 1'b0; wb_go <= 1'b0;
         end
     end
+
+    always @(posedge clk) old <= !reset & wb_v & (flush | old) & !(!o_sel & wb_go & d_take);
 
     // ================================================================ the DDR3: a read goes first
     assign d_sel   = o_sel | (wb_v & wb_go);

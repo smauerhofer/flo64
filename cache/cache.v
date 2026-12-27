@@ -29,6 +29,7 @@ module cache (
     input  wire [29:12] wt_mask,
     input  wire         wt_on,
     input  wire         flush,
+    output wire         old,
     // ---- the DDR3
     output wire         d_sel,
     output wire         d_we,
@@ -49,6 +50,6 @@ module cache (
         .clk(clk), .reset(reset), .m_sel(m_sel), .b_we(b_we), .b_line(b_line), .b_addr(b_addr), .b_be(b_be), .b_wdata(b_wdata),
         .m_rdata(m_rdata), .m_ready(m_ready), .q_index(q_index), .x_addr(x_addr), .q_hit(q_hit), .q_cell(q_cell),
         .i_sel(i_sel), .i_addr(i_addr), .i_rdata(i_rdata), .i_ready(i_ready),
-        .wt_base(wt_base), .wt_mask(wt_mask), .wt_on(wt_on), .flush(flush), .d_sel(d_sel), .d_we(d_we), .d_addr(d_addr),
+        .wt_base(wt_base), .wt_mask(wt_mask), .wt_on(wt_on), .flush(flush), .old(old), .d_sel(d_sel), .d_we(d_we), .d_addr(d_addr),
         .d_wdata(d_wdata), .d_bytes(d_bytes), .d_take(d_take), .d_rvalid(d_rvalid), .d_rdata(d_rdata));
 endmodule

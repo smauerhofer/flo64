@@ -57,7 +57,7 @@ module cpu (
     output wire [12:0]  st
 );
     // ================================================================ stage 1
-    wire        redirect, redirect_exc, stall, advance;
+    wire        jump, last, fault, redirect_exc, advance;
     wire [31:0] redirect_pc;
     wire [7:0]  redirect_n;
     wire        f_valid, f_inject, f_pred, f_load;
@@ -70,10 +70,10 @@ module cpu (
     wire        x_valid, x_load, x_store;
     wire [63:0] x_addr;
     fetch fe (
-        .clk(clk), .reset(reset), .redirect(redirect), .redirect_pc(redirect_pc),
+        .clk(clk), .reset(reset), .advance(advance), .fault(fault), .jump(jump), .last(last), .redirect_pc(redirect_pc),
         .redirect_exc(redirect_exc), .redirect_n(redirect_n), .irq_pending(irq & st[4]), .irq_num(irq_num),
         .snoop(snoop), .snoop_line(x_addr[31:5]), .r(r[31:0]), .r_free(r_free), .f_store(f_store),
-        .stall(stall), .f_valid(f_valid), .f_pc(f_pc), .f_after(f_after), .f_instr(f_instr), .f_inject(f_inject),
+        .f_valid(f_valid), .f_pc(f_pc), .f_after(f_after), .f_instr(f_instr), .f_inject(f_inject),
         .f_pred(f_pred), .f_next_instr(f_next_instr), .f_p(f_p), .f_next_p(f_next_p), .f_load(f_load),
         .line_sel(f_line_sel), .line_addr(line_addr), .line_data(line_data), .line_ready(line_ready),
         .next_line(f_next_line));
@@ -91,7 +91,7 @@ module cpu (
     reg  [5:0]  w_sel;
     reg  [1:0]  w2_sel;
     reg  [63:0] w_data, w2_data;
-    wire        ex_redirect, ex_redirect_exc, d_valid, d_a_use, d_b_use, d_sr_bank;
+    wire        ex_jump, ex_redirect_exc, d_valid, d_a_use, d_b_use, d_sr_bank;
     wire [31:0] ex_redirect_pc, d_pc;
     wire [7:0]  ex_redirect_n;
     wire [5:0]  d_a_sel, d_b_sel;
@@ -103,9 +103,9 @@ module cpu (
     wire [63:0] fp_data;
     decode dec (
         .clk(clk), .reset(reset), .f_valid(f_valid), .f_pc(f_pc), .f_after(f_after), .f_instr(f_instr), .f_inject(f_inject),
-        .f_pred(f_pred), .f_p(f_p), .f_next_p(f_next_p), .f_load(f_load), .stall(stall), .advance(advance), .bank(st[5]),
-        .ex_redirect(ex_redirect), .ex_redirect_pc(ex_redirect_pc), .ex_redirect_exc(ex_redirect_exc),
-        .ex_redirect_n(ex_redirect_n), .redirect(redirect), .redirect_pc(redirect_pc),
+        .f_pred(f_pred), .f_p(f_p), .f_next_p(f_next_p), .f_load(f_load), .stall(), .advance(advance), .bank(st[5]),
+        .ex_fault(fault), .ex_jump(ex_jump), .ex_redirect_pc(ex_redirect_pc), .ex_redirect_exc(ex_redirect_exc),
+        .ex_redirect_n(ex_redirect_n), .redirect(), .jump(jump), .last(last), .redirect_pc(redirect_pc),
         .redirect_exc(redirect_exc), .redirect_n(redirect_n),
         .w_en(w_en), .w_sel(w_sel), .w_data(w_data), .w2_en(w2_en), .w2_sel(w2_sel), .w2_data(w2_data),
         .fp_en(fp_en), .fp_sel(fp_sel), .fp_data(fp_data), .d_valid(d_valid), .d_pc(d_pc), .d_a_use(d_a_use), .d_a_sel(d_a_sel), .d_a_data(d_a_data),
@@ -113,7 +113,7 @@ module cpu (
         .d_imm(d_imm), .d_control(d_control), .t(t), .s(s), .r(r), .l(l));
 
     // ================================================================ stage 3
-    wire        mem_stall, mem_hit, stall_hit, stall_miss, fault, x_mem, io_fault, io_blit, x_stack, x_bank, x_adj, x_signed;
+    wire        mem_stall, mem_hit, stall_hit, stall_miss, x_mem, io_fault, io_blit, x_stack, x_bank, x_adj, x_signed;
     wire [2:0]  x_spop;
     wire [1:0]  x_spsel, x_size;
     wire [63:0] x_wdata, m_result;
@@ -139,7 +139,7 @@ module cpu (
         .x_vec(x_vec), .x_full(x_full), .x_limit(x_limit), .x_past(x_past), .x_size(x_size),
         .x_signed(x_signed), .x_addr(x_addr), .q_index(q_index), .x_slots(x_slots), .x_addr2(x_addr2), .x_wdata(x_wdata), .x_scf(x_scf),
         .x_wen(x_wen), .x_rd(x_rd), .x_result(x_result), .x2_wen(x2_wen), .x2_sel(x2_sel), .x2_data(x2_data),
-        .w_data(w_data), .w2_data(w2_data), .redirect(ex_redirect), .redirect_pc(ex_redirect_pc),
+        .w_data(w_data), .w2_data(w2_data), .jump(ex_jump), .redirect_pc(ex_redirect_pc),
         .redirect_exc(ex_redirect_exc), .redirect_n(ex_redirect_n), .st(st),
         .psp0(), .rsp0(), .psp1(), .rsp1(), .lsp());
 

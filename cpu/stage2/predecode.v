@@ -167,3 +167,12 @@ module predecode (
     wire       st = (op == 8'h85) | (op == 8'hC5) | (op[7:1] == 7'b0010_111);
     assign p = {ki, kb, ka, st, wr_r, call, last, !def, sr, b_use, b_sel, a_use, a_sel};
 endmodule
+
+// The same, kept by itself in synthesis: else Gowin shares parts of it with the decoder, which lies elsewhere on the
+// chip, and the way from the PC goes there and back twice.
+module predecode_alone (
+    input  wire [31:0] instr,
+    output wire [38:0] p
+) /* synthesis syn_hier = "hard" */;
+    predecode pre (.instr(instr), .p(p));
+endmodule

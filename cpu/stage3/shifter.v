@@ -39,12 +39,13 @@ module shifter (
                          : {64{ext & v[63]}};
     wire [62:0] x  = rot ? (ext ? {cin, v[63:2]} : v[63:1]) : 63'h0;
 
-    wire [128:0] in = right ? {hi, v, 1'b0} : {1'b0, v, x, 1'b0};
-    wire [5:0]   s  = right ? n : ~n;                  // 63 - n
+    // syn_keep: the levels stay what they are; without it Gowin mixes them, and the way becomes 10 or 11 LUTs deep
+    wire [128:0] in /* synthesis syn_keep = 1 */ = right ? {hi, v, 1'b0} : {1'b0, v, x, 1'b0};
+    wire [5:0]   s  /* synthesis syn_keep = 1 */ = right ? n : ~n;     // 63 - n
 
     // three levels of four-way muxes: by 0/16/32/48, 0/4/8/12, 0/1/2/3
-    reg [80:0] f1;                                     // 66 + 15
-    reg [68:0] f2;                                     // 66 + 3
+    reg [80:0] f1 /* synthesis syn_keep = 1 */;        // 66 + 15
+    reg [68:0] f2 /* synthesis syn_keep = 1 */;        // 66 + 3
     reg [65:0] f3;
     always @* begin
         case (s[5:4])

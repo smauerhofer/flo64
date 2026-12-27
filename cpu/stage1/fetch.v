@@ -49,7 +49,7 @@
 // redirect of an older instruction throws them away too; what still holds comes again.
 //
 // ---------------------------------------------------------------- decode
-//   f_* are registers; decode takes them at the edge if stall = 0. f_next_instr is what f_instr
+//   f_* are registers; decode takes them at the edge if advance & last. f_next_instr is what f_instr
 //   will be after the edge if f_load = 1. f_load does not look at redirect: that comes late,
 //   and clears f_valid anyway. f_p and f_next_p are what predecode.v says of these two.
 
@@ -58,7 +58,11 @@ module fetch (
     input  wire         reset,
 
     // ---- from later stages
-    input  wire         redirect,
+    // advance is the latest signal of the processor. So all else is worked out before it, for both cases, and chosen at the end
+    input  wire         advance,        // execute takes decode's instruction at the edge
+    input  wire         fault,          // redirect, whatever advance is
+    input  wire         jump,           // redirect if advance = 1
+    input  wire         last,           // decode is done with f_* if advance = 1: its last step
     input  wire [31:0]  redirect_pc,
     input  wire         redirect_exc,   // put EXC redirect_n there
     input  wire [7:0]   redirect_n,
@@ -71,7 +75,6 @@ module fetch (
     input  wire         f_store,        // the instruction in f_* stores (not a push)
 
     // ---- to decode
-    input  wire         stall,
     output reg          f_valid,
     output reg  [31:0]  f_pc,
     output reg  [31:5]  f_after,        // the line behind f_pc's, for decode
@@ -91,6 +94,7 @@ module fetch (
     output wire [31:5]  next_line
 );
     reg  [31:0] pc;
+    wire        redirect = fault | (advance & jump);
 
     // ================================================================ the line store
     reg [255:0] lines [0:15] /* synthesis syn_ramstyle = "distributed_ram" */;
@@ -145,11 +149,21 @@ module fetch (
     wire [15:0]  vector = exc ? {exc_n, 8'h4A} : nothing ? 16'h054A : {2'b01, irq_num, 8'h49};
 
     // ================================================================ f_*, the PC
-    wire         take  = !stall | !f_valid;
+    wire         take     = !f_valid | (advance & last);
     wire         fresh = hit & !inject & !late;
     assign       f_next_instr = inject ? {16'h0, vector} : window;
-    predecode pre (.instr(f_next_instr), .p(f_next_p));
-    assign       f_load = take & (inject | fresh);
+    // each kind on its own, chosen at the end: what predecode.v says of the window does not wait for inject. What it says of INTR and EXC is constant
+    wire [38:0]  p_window, p_intr, p_exc;
+    predecode_alone pre (.instr(window),    .p(p_window));
+    predecode pre_i (.instr(32'h0000_0049), .p(p_intr));
+    predecode pre_e (.instr(32'h0000_004A), .p(p_exc));
+    assign       f_next_p = !inject ? p_window : (exc | nothing) ? p_exc : p_intr;
+    wire         some  /* synthesis syn_keep = 1 */ = inject | fresh;
+    assign       f_load = some & take;
+    // the PC changes: if advance is 1, if it is 0
+    wire         go_1  /* synthesis syn_keep = 1 */ = reset | fault | jump | ((last | !f_valid) & fresh);
+    wire         go_0  /* synthesis syn_keep = 1 */ = reset | fault | (!f_valid & fresh);
+    wire         go    = advance ? go_1 : go_0;
 
     always @(posedge clk) begin
         if (f_load) begin
@@ -166,12 +180,10 @@ module fetch (
             exc     <= !reset & redirect_exc;
             exc_n   <= redirect_n;
         end else if (take) begin
-            f_valid <= inject | fresh;
+            f_valid <= some;
             late    <= fresh & ret & f_valid & f_store;
             if (inject) exc <= 1'b0;
         end
-        if (reset)               pc <= 32'h0;
-        else if (redirect)       pc <= redirect_pc;
-        else if (take & fresh)   pc <= pc_next;
+        if (go) pc <= reset ? 32'h0 : redirect ? redirect_pc : pc_next;
     end
 endmodule
