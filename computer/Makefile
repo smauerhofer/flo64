@@ -94,13 +94,14 @@ build/computer_tb.vvp: computer_tb.v $(CPU)/control.vh $(CPU)/selectors.vh $(SRC
 	mkdir -p build
 	iverilog -g2005 -DFLO64_SIM -I$(CPU) -s computer_tb -o $@ computer_tb.v $(SRC) $(MODEL)
 
-# the FORTH kernel (../forth/Makefile, make test)
+# the FORTH kernel (../forth/Makefile): RUN=test or bench
+RUN      ?= test
 build/vl_forth/run: ../forth/forth_tb.v $(CPU)/control.vh $(CPU)/selectors.vh $(SRC) $(MODEL)
 	mkdir -p build
 	sh ../display/verilate.sh build forth $(filter %.v,$^)
 
 run-forth: build/vl_forth/run $(FONTS) build/boot3.hex
-	$(VRUN) build/vl_forth/run +card=../forth/build/test.img +type=../forth/build/typed.bin > ../forth/build/forth.txt || true
+	$(VRUN) build/vl_forth/run +card=../forth/build/$(RUN).img +type=../forth/build/$(RUN).bin > ../forth/build/$(RUN).txt || true
 
 test-boot: build/vl_boot/run $(FONTS) build/boot3.hex build/hello.img boot_test.py
 	$(PYTHON) boot_test.py

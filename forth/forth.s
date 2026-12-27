@@ -212,6 +212,8 @@ cold:   CLRE
         INCWR   r2
         NEXT    r3, @clear
         STR3    r1, r30, G_BOOTED
+        MOVI2   r2, 15
+        STR3    r2, r30, G_INLMAX
         LIT     DICT_END
         STR3    T, r30, G_DICTEND
         LIT     LEAVES
@@ -227,6 +229,17 @@ cold:   CLRE
         INCWR   r3
         NEXT    r4, @lists
 
+        LIT     p_ops                   ; the words that the peephole knows: their place in p_ops
+        MOVR    r2, T
+        MOVI2   r3, 0
+@ops:   INCR    r3
+        LDR     r4, r2
+        ADDI2   r2, 24
+        CMPI2   r4, 0
+        B       EQ, @opsend
+        STRB3   r3, r4, H_PEEP
+        GOTO    @ops
+@opsend:
         ; ---- OPERATOR, alone in the ring of tasks
         MOVI2   r2, 1
         STR3    r2, r31, U_STATUS
@@ -309,9 +322,15 @@ cold:   CLRE
         PUSHL   fs_end - fs_text
         CALL    eval_catch
 .ifdef TEST
+        LIT     test_done               ; once: not again at COLD
+        LDR     r0, T
+        STR     T, T
+        CMPI2   r0, 0
+        B       NE, @tested
         PUSHL   test_text
         PUSHL   test_end - test_text
         CALL    eval_catch
+@tested:
 .endif
         LIT     WL_FORTH                ; the search order from here on: FORTH COMPUTER, then ROOT
         STR3    T, r31, U_CONTEXT
@@ -1037,6 +1056,10 @@ fill:   CMPI2   r1, 0
         HEAD    w_last, "LAST", 0, 0
         DUP                             ; ( -- xt ): the newest word
         LDR3    T, r30, G_LAST
+        RET
+        HEAD    w_inlinemax, "INLINE-MAX", 0, 7
+        DUP                             ; ( -- a ): words of up to so many bytes are copied, 31 at most
+        LIT     GP_BASE + G_INLMAX
         RET
         .chain  ROOT
         HEAD    w_forthwl, "FORTH-WORDLIST", 0, 7
@@ -2384,8 +2407,9 @@ c_tail: MOVI2   r5, 0
         STRB    r2, r1
         MOVI2   r5, 1
         RET
-; c_inl: a copy of r7 bytes of code from r6 on, instruction by instruction
-c_inl:  LDRB    r4, r6
+; c_copy: a copy of r7 bytes of code from r6 on, instruction by instruction. r11 = the last opcode
+c_copy: LDRB    r4, r6
+        MOV2    r11, r4
         INCR    r6
         DECR    r7
         MOVI2   r2, 6
@@ -2403,12 +2427,83 @@ c_inl:  LDRB    r4, r6
         GOTO    @b
 @i:     CALL    c_ins
         CMPI2   r7, 0
-        B       NE, c_inl
+        B       NE, c_copy
         RET
-; c_lit: DUP and the constant r6: LIT8, LIT16 or LIT24, then up to two LITX24
-c_lit:  MOVI2   r4, $02
+; c_inl: the copy of a word (r6 its xt, r7 its INL). If it begins with a DUP whose T the next instruction overwrites, a pop
+; just before cancels it (p_pop). What it was, and whether it ends with a pop of S, is remembered. Uses r0 .. r12
+c_inl:  MOV2    r10, r6
+        LDR3    r0, r31, U_DP
+        STR3    r0, r30, G_LITAT
+        MOVI2   r0, 0
+        STR3    r0, r30, G_LITOP
+        LDRB    r2, r6
+        CMPI2   r2, $02                 ; DUP ...
+        B       NE, @copy
+        CMPI2   r7, 1                   ; ... alone
+        B       EQ, @push
+        LDRSB3  r2, r6, 1               ; ... then what?
+        LDRB3   r3, r6, 2
+        CMPI2   r2, $0B                 ; POP
+        B       EQ, @push
+        CMPI2   r2, $4C                 ; MOVR T, a register
+        B       EQ, @reg
+        CMPI2   r2, $C4 - 256           ; LDR3 T, a register, n
+        B       NE, @copy
+        LDRSB3  r4, r6, 2
+        CMPI2   r4, $E0 - 256           ; 64 bits, to T
+        B       NE, @copy
+        LDRB3   r3, r6, 3
+@reg:   ADDI2   r3, -64                 ; bit 6 is 1: to T; a constant offset
+        CMPI2   r3, 32                  ; r0 .. r31, R, RSP: not changed by p_pop
+        B       LO, @push
+        CMPI2   r3, $22
+        B       EQ, @push
+        CMPI2   r3, $32
+        B       NE, @copy
+@push:  CALL    p_pop
+        CMPI2   r5, 0
+        B       EQ, @copy
+        INCR    r6                      ; the code behind the DUP
+        DECR    r7
+        B       NE, @copy
+        LDA     r4, $614C              ; DUP itself: MOVR T, S
         CALL    c_ins
-        MOVI2   r9, 0                   ; the bits for LITX24
+        MOVI2   r11, 0
+        GOTO    @note
+@copy:  CALL    c_copy
+@note:  LDR3    r0, r31, U_DP
+        STR3    r0, r30, G_LITEND
+        STR3    r10, r30, G_LITXT
+        CMPI2   r11, $03                ; DROP
+        B       EQ, @pop
+        CMPI2   r11, $07                ; NIP
+        B       EQ, @pop
+        CMPI2   r11, $10                ; ADD
+        B       EQ, @pop
+        CMPI2   r11, $12                ; SUB
+        B       EQ, @pop
+        CMPI2   r11, $18                ; AND, OR, XOR
+        B       LO, c_ret
+        CMPI2   r11, $1A
+        B       HI, c_ret
+@pop:   STR3    r0, r30, G_POPEND
+        STR3    r11, r30, G_POPOP
+        RET
+; c_lit: code that pushes the constant r6: DUP, unless a pop just before cancels it, and c_litv. Remembered for the peephole. Keeps r6
+c_lit:  CALL    p_pop
+        CMPI2   r5, 0
+        B       NE, @v
+        MOVI2   r4, $02
+        CALL    c_ins
+@v:     CALL    c_litv
+        LDR3    r0, r31, U_DP
+        STR3    r0, r30, G_LITEND
+        STR3    r6, r30, G_LITVAL
+        MOVI2   r0, 0
+        STR3    r0, r30, G_LITXT
+        RET
+; c_litv: T = the constant r6: LIT8, LIT16 or LIT24, then up to two LITX24. Uses r0 .. r5, r7, r9, r10
+c_litv: MOVI2   r9, 0                   ; the bits for LITX24
 @k:     ASR3    r10, r6, r9
         MOVI2   r7, 1                   ; the bytes for LIT
 @n:     MOVI2   r2, 8
@@ -2441,6 +2536,387 @@ c_lit:  MOVI2   r4, $02
         LDA     r3, $C7
         OR2     r4, r3
         GOTO    @ins
+
+; ================================================================ the peephole
+; The compiler remembers the last thing it put down: a literal or a copied word (G_LITAT .. G_LITEND; G_LITVAL, or G_LITXT its
+; xt), a comparison (G_CMPAT .. G_CMPEND), a pop of S of 1 byte (up to G_POPEND). If the next word can be one instruction with it,
+; it is taken back: HERE = where it began. Nothing is taken back over a branch's target (G_LABEL) (forth.md, "The peephole").
+; p_pop: a push comes next. Does a pop of S end at HERE? The push's DUP would push the very cell that it pops. So the pop is taken
+; back and only what leaves S as both would is put down: DROP nothing; NIP MOVR S, T; ADD ADD2 S, T; the others too. r5 = 1 then: no
+; DUP is wanted; else 0. G_LITAT = where the push begins, G_LITOP = the pop taken back (0: none). Uses r0 .. r5
+p_pop:  MOVI2   r5, 0
+        LDR3    r0, r31, U_DP
+        STR3    r0, r30, G_LITAT
+        STR3    r5, r30, G_LITOP
+        LDR3    r2, r30, G_POPEND
+        CMP2    r2, r0
+        B       NE, c_ret
+        LDR3    r2, r30, G_LABEL
+        CMP2    r2, r0
+        B       EQ, c_ret
+        STR3    r5, r30, G_POPEND
+        DECR    r0
+        STR3    r0, r31, U_DP
+        STR3    r0, r30, G_LITAT
+        LDR3    r5, r30, G_POPOP
+        STR3    r5, r30, G_LITOP
+        CMPI2   r5, $03                 ; DROP
+        B       EQ, @yes
+        LDA     r4, $214C               ; MOVR S, T
+        CMPI2   r5, $07
+        B       EQ, @ins
+        LDA     r4, $202190             ; ADD2 S, T: $10 ADD, $12 SUB: $90, $92
+        CMPI2   r5, $18                 ; $18 AND, $19 OR, $1A XOR: $94 .. $96
+        B       LO, @op
+        ADDI2   r5, -4
+@op:    ADD2    r4, r5
+        ADDI2   r4, -16
+@ins:   CALL    c_ins
+@yes:   MOVI2   r5, 1
+        RET
+; p_back: the literal or word before is taken back; the pop that it had cancelled is there again
+p_back: LDR3    r0, r30, G_LITAT
+        STR3    r0, r31, U_DP
+        LDR3    r4, r30, G_LITOP
+        CMPI2   r4, 0
+        B       EQ, p_clear
+        CALL    c_ins
+; p_clear: nothing is remembered
+p_clear:
+        MOVI2   r0, 0
+        STR3    r0, r30, G_LITEND
+        STR3    r0, r30, G_CMPEND
+        STR3    r0, r30, G_POPEND
+        RET
+; p_last: Z = 1 if the literal or word before ends at HERE, and no branch goes there
+p_last: LDR3    r0, r31, U_DP
+        LDR3    r2, r30, G_LABEL
+        CMP2    r2, r0
+        B       EQ, @no
+        LDR3    r2, r30, G_LITEND
+        CMP2    r2, r0
+        RET
+@no:    CMPI2   r0, 0                   ; (HERE is never 0)
+        RET
+; c_pair: does the word r6 make a pair of p_pairs with the word before? r5 = 1: done
+c_pair: MOVI2   r5, 0
+        CALL    p_last
+        B       NE, c_ret
+        LDR3    r3, r30, G_LITXT        ; (0: a literal, which is in no pair)
+        LDA     r1, p_pairs
+@l:     LDR     r2, r1
+        CMPI2   r2, 0
+        B       EQ, c_ret
+        CMP2    r2, r3
+        B       NE, @next
+        LDR3    r2, r1, 8
+        CMP2    r2, r6
+        B       EQ, @found
+@next:  ADDI2   r1, 32
+        GOTO    @l
+@found: LDR3    r12, r1, 16
+        LDR3    r7, r1, 24
+        CALL    p_back
+        MOV2    r6, r12
+        CALL    c_inl
+        MOVI2   r5, 1
+        RET
+        .align  8
+p_pairs:                                ; the word before, this one, the code for both, its bytes
+        .cell   w_over, w_plus, t_oadd, 3
+        .cell   w_over, w_minus, t_osub, 3
+        .cell   w_over, w_and, t_oand, 3
+        .cell   w_over, w_or, t_oor, 3
+        .cell   w_over, w_xor, t_oxor, 3
+        .cell   w_dup, w_tor, t_push, 1
+        .cell   w_rfrom, w_drop, w_rdrop, 1
+        .cell   w_swap, w_drop, w_nip, 1
+        .cell   w_swap, w_over, w_tuck, 1
+        .cell   0
+        .align  32
+t_oadd: ADD2    T, S                    ; ( a b -- a a+b )
+t_osub: SUB2    T, S                    ; ( a b -- a b-a )
+t_oand: AND2    T, S
+t_oor:  OR2     T, S
+t_oxor: XOR2    T, S
+t_push: PUSH
+
+; c_peep: is the word r6 in p_ops, and does it fit behind what is before it? r5 = 1: done; 0: not, r6 is kept. The rules get r10 =
+; the argument in p_ops; r5 = 1: a literal is before the word, r8 = its value, r9 = 1: it fits into 8 bits
+c_peep: MOVI2   r5, 0
+        LDRB3   r2, r6, H_PEEP          ; its place in p_ops, from 1 on (COLD put it there)
+        CMPI2   r2, 0
+        B       EQ, c_ret
+        MOVI2   r3, 24
+        MOVR    r1, T
+        MOV2    r0, S
+        MOVR    T, r2
+        MOV2    S, r3
+        MUL
+        MOVR    r2, T
+        MOVR    T, r1
+        MOV2    S, r0
+        LDA     r1, p_ops - 24
+        ADD2    r1, r2
+        LDR3    r11, r1, 8
+        LDR3    r10, r1, 16
+        MOVI2   r8, 0
+        MOVI2   r9, 0
+        CALL    p_last
+        B       NE, @rule
+        LDR3    r2, r30, G_LITXT
+        CMPI2   r2, 0
+        B       NE, @rule
+        MOVI2   r5, 1
+        LDR3    r8, r30, G_LITVAL
+        CALL    p_fits
+@rule:  PUSHR   r11                     ; on in the rule
+        PUSH
+        DROP
+        RET
+p_fits: MOVI2   r2, 56                  ; r9 = 1 if r8 fits into 8 bits
+        LSL3    r3, r8, r2
+        ASR2    r3, r2
+        CMP2    r3, r8
+        SETB2   r9, EQ
+        RET
+
+.macro SHIFTS pword, pcode              ; LSLI .. RORI as they are with n = 0
+        .cell   pword, r_shift, pcode
+.endm
+        .align  8
+p_ops:  .cell   w_plus, r_add, 0        ; the word, its rule, an argument
+        .cell   w_minus, r_sub, 0
+        .cell   w_and, r_logic, $4D54   ; ANDR T, r13
+        .cell   w_or, r_logic, $4D55
+        .cell   w_xor, r_logic, $4D56
+        SHIFTS  w_lshift, $0058
+        SHIFTS  w_rshift, $4058
+        SHIFTS  w_arshift, $C058
+        SHIFTS  w_lrotate, $0059
+        SHIFTS  w_rrotate, $4059
+        .cell   w_star, r_power, $0058
+        .cell   w_uslash, r_power, $4058
+        .cell   w_umod, r_umod, $4D54
+        .cell   w_equal, r_cmp, 0       ; the condition
+        .cell   w_nequal, r_cmp, 1
+        .cell   w_less, r_cmp, 11
+        .cell   w_greater, r_cmp, 12
+        .cell   w_lesseq, r_cmp, 13
+        .cell   w_greatereq, r_cmp, 10
+        .cell   w_uless, r_cmp, 3
+        .cell   w_ugreater, r_cmp, 8
+        .cell   w_ulesseq, r_cmp, 9
+        .cell   w_ugreatereq, r_cmp, 2
+        .cell   w_zequal, r_zero, 0
+        .cell   w_znequal, r_zero, 1
+        .cell   w_zless, r_zero, 11
+        .cell   w_zgreatereq, r_zero, 10
+        .cell   w_zgreater, r_zero, 12
+        .cell   w_zlesseq, r_zero, 13
+        .cell   0
+; n -, n +: INC DEC INCW DECW, ADDI2 T, n, or the wide form; 0: nothing
+r_sub:  CMPI2   r5, 0
+        B       EQ, c_ret
+        MOVI2   r2, 0
+        SUB3    r8, r2, r8
+        CALL    p_fits
+r_add:  CMPI2   r5, 0
+        B       EQ, c_ret
+        CALL    p_back
+        CMPI2   r8, 0
+        B       EQ, p_done
+        MOVI2   r4, $28                 ; INC
+        CMPI2   r8, 1
+        B       EQ, p_ins
+        MOVI2   r4, $29
+        CMPI2   r8, -1
+        B       EQ, p_ins
+        MOVI2   r4, $2A                 ; INCW
+        CMPI2   r8, 8
+        B       EQ, p_ins
+        MOVI2   r4, $2B
+        CMPI2   r8, -8
+        B       EQ, p_ins
+        LDA     r10, $4D50              ; ADDR T, r13
+        LDA     r4, $208A               ; ADDI2 T, n
+        CMPI2   r9, 0
+        B       EQ, p_wide
+        CALL    p_byte
+        GOTO    p_ins
+; the wide form: MOV2 r13, T, the literal in T, and the operation r10 with r13
+p_wide: LDA     r4, $200D8C
+        CALL    c_ins
+        MOV2    r6, r8
+        MOV2    r12, r10
+        CALL    c_litv
+        MOV2    r4, r12
+p_ins:  CALL    c_ins
+p_done: MOVI2   r5, 1
+        RET
+p_byte: MOVI2   r2, 56                  ; r4 with r8 as its byte 2
+        LSL3    r2, r8, r2
+        MOVI2   r3, 40
+        LSR2    r2, r3
+        OR2     r4, r2
+        RET
+; n UMOD, n = 2^k: n - 1 AND
+r_umod: CALL    p_power
+        B       NE, p_not
+        DECR    r8
+        CALL    p_fits
+; n AND, OR, XOR: MOVI2 r13, n and the operation, or the wide form
+r_logic:
+        CMPI2   r5, 0
+        B       EQ, c_ret
+        CALL    p_back
+        CMPI2   r9, 0
+        B       EQ, p_wide
+        LDA     r4, $8D8C               ; MOVI2 r13, n
+        CALL    p_byte
+        CALL    c_ins
+        MOV2    r4, r10
+        GOTO    p_ins
+; p_power: Z = 1 if there is a literal before, and it is a power of 2
+p_power:
+        PCNT    r2, r8                  ; (no literal: r8 = 0)
+        CMPI2   r2, 1
+        RET
+p_not:  MOVI2   r5, 0
+        RET
+; n *, n U/, n = 2^k: LSLI k, LSRI k
+r_power:
+        CALL    p_power
+        B       NE, p_not
+        CLZ     r2, r8
+        MOVI2   r8, 63
+        SUB2    r8, r2
+; n LSHIFT ..: LSLI n .., for 0 .. 63
+r_shift:
+        CMPI2   r5, 0
+        B       EQ, c_ret
+        CMPI2   r8, 63
+        B       HI, p_not
+        CALL    p_back
+        MOVI2   r2, 8
+        LSL3    r4, r8, r2
+        OR2     r4, r10
+        CMPI2   r8, 0
+        B       EQ, p_done
+        GOTO    p_ins
+; the comparisons: n = with 8 bits: CMPI2 T, n and SET; else as they are. All are remembered for c_cond
+r_cmp:  AND2    r5, r9
+        B       EQ, @two
+        CALL    p_back
+        LDR3    r0, r31, U_DP
+        STR3    r0, r30, G_CMPAT
+        CALL    p_cmpi
+        MOVI2   r2, 12
+        LSL3    r4, r10, r2
+        MOVI2   r2, $4B                 ; SET
+        OR2     r4, r2
+        CALL    c_ins
+        MOVI2   r5, 1
+        GOTO    p_compared
+@two:   MOVI2   r8, 0
+        GOTO    p_word
+r_zero: MOVI2   r5, 1                   ; 0= ..: for c_cond as 0 =
+        MOVI2   r8, 0
+p_word: LDR3    r0, r31, U_DP
+        STR3    r0, r30, G_CMPAT
+        STR3    r5, r30, G_CMPN
+        LDRB3   r7, r6, H_INL
+        STR3    r8, r30, G_CMPV
+        CALL    c_copy
+        GOTO    p_noted
+p_compared:
+        STR3    r5, r30, G_CMPN
+        STR3    r8, r30, G_CMPV
+p_noted:
+        STR3    r10, r30, G_CMPCC
+        LDR3    r0, r31, U_DP
+        STR3    r0, r30, G_CMPEND
+        GOTO    p_done
+p_cmpi: LDA     r4, $608A               ; CMPI2 T, r8
+        CALL    p_byte
+        GOTO    c_ins
+
+; ---------------------------------------------------------------- short words
+; c_short: the word that ; ends, LAST .. HERE without its RET: may its callers get a copy of it? If it has at most INLINE-MAX bytes,
+; only instructions that t_plain allows, and no R, RSP, iRSP, FP or PC, then INL = its bytes. A word without a name is called
+c_short:
+        LDR3    r6, r30, G_LAST
+        LDRB3   r2, r6, H_LEN
+        CMPI2   r2, 0
+        B       EQ, c_ret
+        LDR3    r7, r31, U_DP
+        SUB2    r7, r6
+        CMPI2   r7, 31
+        B       HI, c_ret
+        LDR3    r2, r30, G_INLMAX
+        CMP2    r7, r2
+        B       HI, c_ret
+        MOV2    r8, r6
+        LDR3    r9, r31, U_DP
+@i:     CMP2    r8, r9
+        B       HS, @yes
+        LDRB    r3, r8
+        LDA     r1, t_plain
+        LDRB3   r4, r1, r3              ; bit 0: allowed; bits 1 .. 3: this byte names a register
+        CMPI2   r4, 0
+        B       EQ, c_ret
+        MOVI2   r2, 6
+        LSR2    r3, r2                  ; the bytes behind the opcode
+        LDRB    r5, r8
+        LDA     r2, $8C
+        CMP2    r5, r2
+        B       NE, @reg
+        LDRSB3  r2, r8, 1
+        CMPI2   r2, 0
+        B       GE, @reg
+        MOVI2   r4, 3                   ; MOVI2: byte 2 is the constant
+@reg:   INCR    r8
+        MOVI2   r5, 1
+@b:     LSR2    r4, r5
+        CMPI2   r3, 0
+        B       EQ, @i
+        DECR    r3
+        LDRB    r0, r8
+        INCR    r8
+        AND3    r2, r4, r5
+        B       EQ, @b
+        MOVI2   r2, 63
+        AND2    r0, r2
+        CMPI2   r0, $22
+        B       EQ, c_ret
+        CMPI2   r0, $26
+        B       EQ, c_ret
+        CMPI2   r0, $27
+        B       EQ, c_ret
+        CMPI2   r0, $32
+        B       EQ, c_ret
+        CMPI2   r0, $3A
+        B       NE, @b
+        RET
+@yes:   STRB3   r7, r6, H_INL
+        RET
+t_plain:
+        .byte   1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1                  ; $00
+        .byte   1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0                  ; $10
+        .byte   1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1                  ; $20
+        .byte   0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0                  ; $30
+        .byte   1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 1, 3, 0, 0, 0                  ; $40
+        .byte   3, 3, 3, 3, 3, 3, 3, 3, 1, 1, 1, 1, 0, 0, 0, 0                  ; $50
+        .byte   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0                  ; $60
+        .byte   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0                  ; $70
+        .byte   1, 0, 0, 0, 7, 7, 0, 1, 0, 7, 3, 3, 7, 0, 0, 0                  ; $80
+        .byte   7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7                  ; $90
+        .byte   7, 7, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0                  ; $A0
+        .byte   7, 7, 7, 7, 7, 7, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0                  ; $B0
+        .byte   1, 0, 0, 0, 15, 15, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0                ; $C0
+        .byte   15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15  ; $D0
+        .byte   15, 15, 15, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0              ; $E0
+        .byte   15, 15, 15, 15, 15, 15, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0           ; $F0
 ; c_label: a branch comes to HERE. r0 = HERE
 c_label:
         LDR3    r0, r31, U_DP
@@ -2527,12 +3003,38 @@ c_back: MOVI2   r1, 2
         CALL    c_field
         OR2     r4, r5
         GOTO    c_put
-; c_cond: the test of a flag: r8 = the condition for "it was 0"
-c_cond: LDA     r6, t_cond
-        MOVI2   r7, t_cond_end - t_cond
-        CALL    c_inl
-        MOVI2   r8, 0                   ; EQ
+; c_cond: the test for IF, WHILE, UNTIL: r8 = the condition under which the flag is 0. A comparison just before is taken back, and the
+; branch uses its flags
+c_cond: LDR3    r0, r31, U_DP
+        LDR3    r2, r30, G_CMPEND
+        CMP2    r2, r0
+        B       NE, @flag
+        LDR3    r2, r30, G_LABEL
+        CMP2    r2, r0
+        B       EQ, @flag
+        LDR3    r0, r30, G_CMPAT
+        STR3    r0, r31, U_DP
+        CALL    p_clear
+        LDR3    r2, r30, G_CMPN
+        CMPI2   r2, 0
+        B       EQ, @two
+        LDR3    r8, r30, G_CMPV         ; T with a constant
+        CALL    p_cmpi
+        GOTO    @drop
+@two:   MOVI2   r4, $1E                 ; S and T: CMP DROP DROP
+        CALL    c_ins
+        MOVI2   r4, $03
+        CALL    c_ins
+@drop:  MOVI2   r4, $03
+        CALL    c_ins
+        LDR3    r8, r30, G_CMPCC
+        MOVI2   r2, 1                   ; the opposite condition
+        XOR2    r8, r2
         RET
+@flag:  MOVI2   r8, 0                   ; EQ
+        CALL    p_cmpi
+        MOVI2   r4, $03
+        GOTO    c_ins
 ; the LEAVE stack: the branches out of the loops that are being compiled; a 0 begins each loop
 c_lpush:                                ; r10 onto it
         LDR3    r0, r30, G_LSP
@@ -2561,10 +3063,6 @@ c_leaves:                               ; those of the last loop go to HERE
         GOTO    throw_r0
 
 ; ---- what the control structures put down, each inside a line
-        .align  32
-t_cond: CMPI2   T, 0
-        DROP
-t_cond_end:
         .align  32
 t_do:   SWAP                            ; ( limit index -- ) ( R: -- limit index )
         PUSH
@@ -2625,7 +3123,7 @@ c_begin:
         MOVI2   r0, 0
         STR3    r0, r30, G_CALLAT
         STR3    r0, r30, G_LABEL
-        RET
+        GOTO    p_clear
         .chain  SYSTEM
 ; HEADER ( a n -- ): a header for this name, in CURRENT; HERE = its xt
         HEAD    w_header, "HEADER", 0, 0
@@ -2681,7 +3179,12 @@ colon:  MOVI2   r0, -1
         PUSHR   r2
         GOTO    colon
         HEAD    w_semicolon, ";", F_IC, 0
-        CALL    w_exit
+        CALL    c_tail
+        CMPI2   r5, 0
+        B       NE, @end
+        CALL    c_short                 ; its callers may get a copy of it
+        CALL    c_return
+@end:   CALL    p_clear
         LDR3    r0, r30, G_LAST         ; it can be found now
         LDRB3   r1, r0, H_FLAGS
         MOVI2   r2, -1 - F_HIDDEN
@@ -2693,10 +3196,12 @@ colon:  MOVI2   r0, -1
         HEAD    w_exit, "EXIT", F_IC, 0
         CALL    c_tail                  ; behind a call: a jump instead
         CMPI2   r5, 0
-        B       NE, @done
+        B       NE, c_begin1
+c_return:
         MOVI2   r4, $01                 ; RET
         CALL    c_ins
-@done:  MOVI2   r0, 0
+c_begin1:
+        MOVI2   r0, 0
         STR3    r0, r30, G_CALLAT
         RET
         HEAD    w_immediate, "IMMEDIATE", 0, 0
@@ -2792,12 +3297,67 @@ w_variable0:                            ; a word that gives the address of its b
         HEAD    w_rbracket, "]", 0, 0
         MOVI2   r0, -1
         STR3    r0, r31, U_STATE
-        RET
+        GOTO    p_clear                 ; the peephole does not look over [ ... ]
         HEAD    w_compilecomma, "COMPILE,", 0, 0
         POPR    r6                      ; ( xt -- ): a call, or its code copied
         LDRB3   r7, r6, H_INL
         CMPI2   r7, 0
         B       EQ, c_call
+        LDRB    r2, r6                  ; only DUP and a literal (CONSTANT, VARIABLE, TRUE ..): that literal
+        CMPI2   r2, $02
+        B       NE, @peep
+        ADD3    r8, r6, r7              ; its end
+        MOV2    r9, r6
+        INCR    r9
+        LDRB    r3, r9
+        MOVI2   r2, 63
+        AND2    r2, r3
+        B       NE, @peep               ; $40, $80, $C0: LIT8, LIT16, LIT24
+        MOVI2   r2, 6
+        LSR2    r3, r2                  ; the bytes behind it
+        B       EQ, @peep
+        MOVI2   r10, 0
+@l:     ADD2    r9, r3                  ; r10 = r10 shifted, and these bytes
+        MOV2    r1, r9
+        MOVI2   r2, 8
+        MOV2    r4, r3
+@b:     LSL2    r10, r2
+        LDRB    r0, r1
+        OR2     r10, r0
+        DECR    r1
+        DECR    r4
+        B       NE, @b
+        LDRB3   r0, r6, 1               ; the first ones: their sign
+        SUB3    r1, r9, r6
+        MOVI2   r2, 6
+        LSR2    r0, r2
+        INCR    r0
+        CMP2    r1, r0
+        B       NE, @more
+        MOVI2   r2, 8
+        SUB2    r2, r3
+        MOVI2   r1, 3
+        LSL2    r2, r1
+        LSL2    r10, r2
+        ASR2    r10, r2
+@more:  INCR    r9
+        CMP2    r9, r8
+        B       HS, @lit
+        LDRB    r2, r9
+        LDA     r3, $C7                 ; LITX24
+        CMP2    r2, r3
+        B       NE, @peep
+        MOVI2   r3, 3
+        GOTO    @l
+@lit:   MOV2    r6, r10
+        GOTO    c_lit
+@peep:  CALL    c_pair                  ; one instruction with what is before it?
+        CMPI2   r5, 0
+        B       NE, c_ret
+        CALL    c_peep
+        CMPI2   r5, 0
+        B       NE, c_ret
+        LDRB3   r7, r6, H_INL
         GOTO    c_inl
         HEAD    w_literal, "LITERAL", F_IC, 0
         POPR    r6
@@ -2866,14 +3426,14 @@ back:   POPR    r6
         HEAD    w_do, "DO", F_IC, 0
         LDA     r6, t_do                ; ( -- dest )
         MOVI2   r7, t_do_end - t_do
-        CALL    c_inl
+        CALL    c_copy
         MOVI2   r10, 0
         CALL    c_lpush
         GOTO    dest
         HEAD    w_qdo, "?DO", F_IC, 0
         LDA     r6, t_qdo
         MOVI2   r7, t_qdo_end - t_qdo
-        CALL    c_inl
+        CALL    c_copy
         MOVI2   r10, 0
         CALL    c_lpush
         MOVI2   r8, 0                   ; EQ: the loop is skipped
@@ -2887,7 +3447,7 @@ back:   POPR    r6
         HEAD    w_loop, "LOOP", F_IC, 0
         LDA     r6, t_loop              ; ( dest -- )
         MOVI2   r7, t_loop_end - t_loop
-        CALL    c_inl
+        CALL    c_copy
         MOVI2   r8, 1                   ; NE: not at the limit
 loop_end:
         POPR    r6
@@ -2895,12 +3455,12 @@ loop_end:
         CALL    c_leaves
         LDA     r6, w_unloop
         MOVI2   r7, 7
-        CALL    c_inl
+        CALL    c_copy
         GOTO    c_label                 ; (a loop's end counts as a branch's target)
         HEAD    w_ploop, "+LOOP", F_IC, 0
         LDA     r6, t_ploop
         MOVI2   r7, t_ploop_end - t_ploop
-        CALL    c_inl
+        CALL    c_copy
         MOVI2   r8, 5                   ; PL: not over the border
         GOTO    loop_end
         HEAD    w_unloop, "UNLOOP", F_COMPILE, 7
@@ -2918,7 +3478,7 @@ loop_end:
         HEAD    w_for, "FOR", F_IC, 0
         LDA     r6, w_tor               ; ( -- dest ): the loop runs n + 1 times
         MOVI2   r7, 2
-        CALL    c_inl
+        CALL    c_copy
         GOTO    dest
         HEAD    w_next, "NEXT", F_IC, 0
         POPR    r6                      ; ( dest -- ): UNEXT in the line, or NEXT2 R, NEXT3 R
@@ -3117,8 +3677,20 @@ fs_text:
         .incbin "core.fs"
 fs_end:
 .ifdef TEST
+        .align  8
+test_done:
+        .cell   0
 test_text:
+.ifdef BENCH
+        .incbin "bench.fs"
+.else
+        .incbin "tester.fs"
+.ifdef FUZZ
+        .incbin "build/fuzz.fs"
+.else
         .incbin "test.fs"
+.endif
+.endif
 test_end:
 .endif
         .align  32

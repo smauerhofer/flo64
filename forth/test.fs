@@ -2,15 +2,6 @@
 //   T{ what is done -> what must be on the stack }T
 // What needs a terminal, or shows something, is in typed.txt. test.py checks that every word is in one of the two.
 
-VARIABLE WRONG   VARIABLE TESTS   VARIABLE FROM   VARIABLE DEPTH0   VARIABLE COUNT1   VARIABLE BAD
-CREATE RESULTS 64 CELLS ALLOT
-: T{ ( -- )  >IN @ FROM !  DEPTH DEPTH0 ! ;
-: -> ( .. -- )  DEPTH DEPTH0 @ - 0 MAX DUP COUNT1 !  0 ?DO RESULTS I CELLS + ! LOOP ;
-: FAILS ( -- )  1 WRONG +!  CR ." WRONG: T{" SOURCE DROP FROM @ + >IN @ FROM @ - TYPE ;
-: }T ( .. -- )
-  1 TESTS +!  DEPTH DEPTH0 @ - DUP COUNT1 @ <> BAD !
-  0 MAX 0 ?DO RESULTS I CELLS + @ <> IF TRUE BAD ! THEN LOOP  BAD @ IF FAILS THEN ;
-
 T{ -> }T   T{ 1 -> 1 }T   T{ 1 2 3 -> 1 2 3 }T
 -1 1 RSHIFT CONSTANT MAX-INT   MAX-INT INVERT CONSTANT MIN-INT   -1 CONSTANT MAX-U
 
@@ -186,6 +177,45 @@ T{ : CO 5 ; COMPILE-ONLY S" CO" ' EVALUATE CATCH NIP NIP -> -14 }T
 T{ : A$b 3 ; a$B A$B -> 3 3 }T   T{ S" (X)" HEADER LAST HERE = -> -1 }T
 : DUPE 1 ;  : DUPE2 DUPE ;  : DUPE 2 ;   T{ DUPE DUPE2 -> 2 1 }T
 : DUPE DUPE 10 + ;   T{ DUPE -> 12 }T
+
+// ---------------------------------------------------------------- the peephole, short words: LEN is what ; found out about a word's code
+: LEN ( xt -- n )  3 - C@ ;   : OP ( xt i -- byte )  + C@ ;
+: E1 1 + ;   : E2 -1 + ;   : E3 8 + ;   : E4 -8 + ;   : E5 0 + 0 - ;   : E6 5 + ;   : E7 1000 - ;   : E8 MIN-INT - ;
+T{ ' E1 LEN ' E2 LEN ' E3 LEN ' E4 LEN ' E5 LEN ' E6 LEN ' E7 LEN -> 1 1 1 1 0 3 8 }T
+T{ ' E1 C@ ' E2 C@ ' E3 C@ ' E4 C@ -> $28 $29 $2A $2B }T
+T{ 7 E1 7 E2 7 E3 7 E4 7 E5 7 E6 7 E7 7 E8 -> 8 6 15 -1 7 12 -993 $8000000000000007 }T
+: G1 5 AND ;   : G2 $FF00 OR ;   : G3 -1 XOR ;   T{ ' G1 LEN ' G2 LEN ' G3 LEN 6 G1 6 G2 6 G3 -> 5 9 5 4 $FF06 -7 }T
+: G4 63 LSHIFT ;  : G5 4 RSHIFT ;  : G6 1 ARSHIFT ;  : G7 1 LROTATE ;  : G8 1 RROTATE ;  : G9 0 LSHIFT ;  : G10 64 RSHIFT ;
+T{ ' G4 LEN ' G5 LEN ' G6 LEN ' G7 LEN ' G8 LEN ' G9 LEN ' G10 LEN -> 2 2 2 2 2 0 8 }T
+T{ 1 G4 -1 G5 -5 G6 MIN-INT G7 1 G8 9 G9 -> MIN-INT $0FFFFFFFFFFFFFFF -3 1 MIN-INT 9 }T   T{ 5 G10 -> 5 64 RSHIFT }T
+: H1 8 * ;  : H2 1 * ;  : H3 6 * ;  : H4 $8000000000000000 * ;  : H5 16 U/ ;  : H6 16 UMOD ;  : H7 1 UMOD ;  : H8 0 * ;  : H9 7 UMOD ;
+T{ ' H1 LEN ' H2 LEN ' H3 LEN ' H4 LEN ' H5 LEN ' H6 LEN -> 2 0 5 2 2 5 }T
+T{ 5 H1 5 H2 5 H3 5 H4 -1 H5 -1 H6 9 H7 5 H8 9 H9 -> 40 5 30 MIN-INT $0FFFFFFFFFFFFFFF 15 0 0 2 }T
+: J1 5 = ;   : J2 300 < ;   : J3 0= ;   T{ ' J1 LEN 5 J1 6 J1 299 J2 300 J2 0 J3 -> 5 -1 0 -1 0 -1 }T
+// pops and pushes
+: K1 DROP 5 ;  : K2 + 5 ;  : K3 NIP 5 ;  : K4 + DUP ;  : K5 + 5 + ;  : K6 DROP DUP ;  : K7 XOR BASE ;  : K8 - 5 ;  : K9 * DUP ;
+T{ ' K1 LEN ' K2 LEN ' K3 LEN ' K4 LEN ' K5 LEN ' K6 LEN ' K7 LEN -> 2 5 4 5 4 2 8 }T
+T{ 1 2 K1 1 2 K2 1 2 K3 1 2 K4 -> 1 5 3 5 2 5 3 3 }T   T{ 1 2 K5 1 2 K6 7 2 K8 3 4 K9 -> 8 1 1 5 5 12 12 }T   T{ 5 6 K7 -> 3 BASE }T
+: L1 OVER + ;  : L3 OVER - ;  : L4 OVER AND ;  : L5 OVER OR ;  : L6 OVER XOR ;  : L7 SWAP DROP ;  : L8 SWAP OVER ;
+T{ ' L1 LEN ' L3 LEN ' L4 LEN ' L5 LEN ' L6 LEN ' L7 LEN ' L8 LEN -> 3 3 3 3 3 1 1 }T
+T{ 3 5 L1 3 5 L3 3 5 L4 3 5 L5 3 5 L6 -> 3 8 3 2 3 1 3 7 3 6 }T   T{ 3 5 L7 3 5 L8 -> 5 5 3 5 }T
+: M1 DUP >R 1+ R> DROP ;   : M2 >R DROP R@ R> + ;   T{ 5 M1 1 2 3 M2 -> 6 1 6 }T   T{ ' M1 LEN ' M2 LEN -> 0 0 }T
+// comparisons before IF, WHILE, UNTIL
+: N1 < IF 1 ELSE 2 THEN ;  : N2 5 = IF 1 ELSE 2 THEN ;  : N3 0< IF 1 ELSE 2 THEN ;  : N4 300 U>= IF 1 ELSE 2 THEN ;  : N5 0> IF 1 ELSE 2 THEN ;
+T{ 1 2 N1 2 2 N1 -1 1 N1 -> 1 2 1 }T   T{ 5 N2 6 N2 -1 N3 0 N3 300 N4 299 N4 -1 N4 -> 1 2 1 2 1 2 1 }T   T{ 1 N5 0 N5 -1 N5 -> 1 2 2 }T
+: N6 BEGIN 1- DUP 3 <= UNTIL ;  : N7 BEGIN DUP 3 <> WHILE 1- REPEAT ;  : N8 = 0= IF 1 ELSE 2 THEN ;   T{ 9 N6 9 N7 1 1 N8 1 2 N8 -> 3 3 2 1 }T
+T{ ' N2 @ $FFFFFFFFFF AND -> $C10305608A }T   T{ ' N1 @ $FFFFFFFF AND -> $C103031E }T
+// nothing is taken back over a branch's target, [ .. ], or the start of a word
+: O1 IF DROP 5 THEN 1 + ;   : O2 IF 5 ELSE 6 THEN + ;   : O3 IF 1 = ELSE 2 = THEN IF 3 ELSE 4 THEN ;   : O4 5 BEGIN 1 + DUP 9 = UNTIL ;
+T{ 7 8 1 O1 7 0 O1 -> 7 6 8 }T   T{ 10 1 O2 10 0 O2 -> 15 16 }T   T{ 1 1 O3 1 0 O3 2 0 O3 -> 3 4 3 }T   T{ O4 -> 9 }T
+: O5 5 [ ] + ;   : O6 DROP [ ] 5 ;   T{ ' O5 LEN ' O6 LEN 1 O5 1 2 O6 -> 4 4 6 1 5 }T   : O7 IF + THEN DUP ;   T{ 1 2 1 O7 1 2 0 O7 -> 3 3 1 2 2 }T
+// short words
+: Q1 DUP * ;   : Q2 Q1 Q1 ;   : Q3 Q2 1+ ;   T{ ' Q1 LEN ' Q2 LEN ' Q3 LEN 3 Q3 -> 3 6 7 82 }T
+: FIVE 5 ;   : Q4 FIVE + ;   : Q5 C13 ;   : Q6 Q5 XOR ;   T{ ' Q4 LEN 1 Q4 Q5 0 Q6 -> 3 6 C13 C13 }T
+: Q7 R@ ;  : Q8 5 SQ4 ;   T{ ' Q7 LEN ' FAC LEN -> 0 0 }T   T{ 7 :NONAME 1+ ; EXECUTE -> 8 }T
+T{ INLINE-MAX @ 0 INLINE-MAX ! -> 15 }T   : Q9 1+ ;   T{ ' Q9 LEN 5 Q9 -> 0 6 }T   T{ 99 INLINE-MAX ! -> }T
+: Q10 1000 + 2000 XOR 3000 + 40 AND ;   : Q11 Q10 Q10 ;   : Q12 1000 + 2000 XOR 3000 + 4000 XOR ;   T{ ' Q10 LEN ' Q12 LEN ' Q11 LEN -> 29 0 0 }T
+T{ 77 Q11 -> 77 1000 + 2000 XOR 3000 + 40 AND 1000 + 2000 XOR 3000 + 40 AND }T   T{ 15 INLINE-MAX ! -> }T
 
 // ---------------------------------------------------------------- finding words
 T{ S" DUP" (FIND) NIP -> ' DUP -1 }T   T{ S" dup" (FIND) NIP -> ' DUP -1 }T   T{ S" IF" (FIND) -> ' IF 3 -1 }T

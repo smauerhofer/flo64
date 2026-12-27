@@ -4,8 +4,8 @@ The description. It takes over flo32's FORTH (`../../flo32/forth`)
 and says what changes with 64-bit cells, lines of 32 bytes and flo64's devices. What is not
 named here stays as in flo32: its `README.md`, `dictionary.md`, `memory.md` and `tasks.md`.
 
-What the user decided is at the end ("Decided"). **Built so far:** the assembler and the core
-(steps 1 and 2 of "The steps"), tried in simulation only; the rest of this file is the plan.
+What the user decided is at the end ("Decided"). **Built so far:** the assembler, the core and the peephole
+(steps 1 to 3 of "The steps"), tried in simulation only; the rest of this file is the plan.
 
 ## In short
 
@@ -67,7 +67,7 @@ The header is right in front of the code, as in flo32:
 | 39..32 | xt - 4 | LEN | the name's length, 0 .. 31 |
 | 47..40 | xt - 3 | INL | 0: a call; 1 .. 31: copy this many bytes of the code |
 | 55..48 | xt - 2 | FLAGS | bit 0 IMMEDIATE, 1 COMPILE-ONLY, 2 HIDDEN, 3 CREATED (it has a body) |
-| 63..56 | xt - 1 | | 0, free |
+| 63..56 | xt - 1 | PEEP | the word's place in the peephole's table, 0: none; COLD fills it in for the kernel's words |
 
 With 64 bits nothing has to be packed: LINK is a whole address, INL reaches a whole line, and
 every field is loaded alone (LDRW, LDRB) without masks.
@@ -378,7 +378,9 @@ graphics, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, 
 | `core.fs` | the core's words written in FORTH: `D.` `>NUMBER` `VALUE` `DEFER` `CASE` and theirs |
 | `wordlists.fs`, `asm.fs`, `editor.fs`, `float.fs` | the words written in FORTH, in the image as text |
 | `test.fs`, `typed.txt` | the tests: in the image, only for the simulation; and what is typed at the prompt, with the answers |
-| `forth_tb.v`, `test.py` | the test bench; what judges its output |
+| `tester.fs` | `T{ .. -> .. }T` |
+| `bench.fs` | small programs whose ticks are counted (`make bench`) |
+| `forth_tb.v`, `test.py` | the test bench; what judges its output, and makes the random programs |
 | `Makefile` | `make`, `make test`, `make send PORT=COM4` |
 | `reference.md` | every word, made from the sources |
 
@@ -393,14 +395,14 @@ words after it into another list, `.threads SYSTEM` lays down the 32 cells of a 
 **The test** runs the whole computer with Verilator, as `make test` in `../computer`. The tests are FORTH text in the image,
 not typed over the serial port: a character there takes 4,400 ticks. The kernel answers on UART0 with the number of errors, and the test bench
 reads it. flo32 needed 0.3 s at 42 MHz to compile its own FORTH sources, 13 million ticks; the computer's test program had
-0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The core's whole test, twice as `COLD` is one of its lines, has
-7.8 million ticks and takes 45 seconds, and 25 to build the simulation once.
+0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's whole test has
+6.5 million ticks and takes 40 seconds, and 25 to build the simulation once.
 
 **No bitstream**, until the board is there.
 
 ## The core, as it is built
 
-`forth.s` and `core.fs`: 262 words, 15 KB. `make test` boots the kernel from a card on the simulated computer: 395 tests (`T{ 3 4 + -> 7 }T`) and
+`forth.s` and `core.fs`: 263 words, 18 KB. `make test` boots the kernel from a card on the simulated computer: 436 tests (`T{ 3 4 + -> 7 }T`) and
 36 typed lines, 0 wrong (2026-12-27). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
 Where it differs from flo32, or from the plan above:
 
@@ -419,6 +421,45 @@ Where it differs from flo32, or from the plan above:
 - While the core waits for a key, or for room in the output queue, it does `WAIT` itself; with the tasks (step 4) that becomes `PAUSE`. Until then
   exceptions 7 and 14 are errors (-258).
 
+### The peephole, as it is built
+
+`COMPILE,` looks at the word before, if no branch goes to the place between, and not over `[ ... ]`. `T{ .. }T` checks every rule here.
+
+| source | code |
+|---|---|
+| `1 +` `-1 +` `8 +` `-8 +`; `n -` as `-n +` | `INC` `DEC` `INCW` `DECW` |
+| `n +`, 8 bits; `0 +` | `ADDI2 T, n`; nothing |
+| `n AND` `OR` `XOR`, 8 bits | `MOVI2 r13, n`, `ANDR T, r13` |
+| the same with a wider n, `+` too | `MOV2 r13, T`, `LIT n`, `ANDR T, r13` |
+| `n LSHIFT` `RSHIFT` `ARSHIFT` `LROTATE` `RROTATE`, 0 .. 63 | `LSLI n` .. |
+| `n *`, `n U/`, `n UMOD`, n = 2^k | `LSLI k`, `LSRI k`, `n - 1 AND` |
+| `n =` and the 9 other comparisons, 8 bits | `CMPI2 T, n`, `SET EQ` |
+| a comparison (also `0=` `0<>` `0<` `0>=` `0>` `0<=`) before `IF` `WHILE` `UNTIL` | its flags, the opposite condition: `CMP DROP DROP CBRL GE` |
+| a pop of S before a push: `DROP 5`, `+ 5`, `NIP 5`, `+ DUP` | `LIT8 5`; `ADD2 S, T`, `LIT8 5`; `MOVR S, T`, `LIT8 5`; `ADD2 S, T`, `MOVR T, S` |
+| `OVER +` (`-` `AND` `OR` `XOR`), `DUP >R`, `R> DROP`, `SWAP DROP`, `SWAP OVER` | `ADD2 T, S`, `PUSH`, `RDROP`, `NIP`, `TUCK` |
+
+- New against flo32: `U/`, `UMOD`, `<=` `>=` `U<=` `U>=` `0>=` `0>` `0<=`, `SWAP DROP`, `SWAP OVER`; shifts up to 63.
+- **Short colon words**: `;` sets INL if the code has at most `INLINE-MAX` bytes (in SYSTEM; 15 at the start, 31 at most, 0: none), no call, no
+  jump and nothing on the return stack. `: SQ DUP * ;` is copied, 3 bytes. A word that is only a literal compiles as that literal.
+- PEEP in the header says at once whether the table has a word; searching the table for each word made the compiler slower by another 9 %.
+
+**What it brings**, `make bench`, the ticks on the simulated computer (the results are the same):
+
+| program | before | with it | |
+|---|---|---|---|
+| sieve | 166,405 | 151,629 | - 9 % |
+| Fibonacci, recursive | 66,209 | 42,254 | - 36 % |
+| bubble sort | 148,578 | 143,336 | - 4 % |
+| 8 x 8 matrices | 41,455 | 37,039 | - 11 % |
+| CRC-32, bit by bit | 51,369 | 42,664 | - 17 % |
+| Collatz | 70,650 | 47,865 | - 32 % |
+| the compiler itself, 20 definitions | 243,006 | 310,086 | + 28 % |
+
+`INLINE-MAX` = 31 changes nothing here: none of these programs has a short word of 16 to 31 bytes. It stays at 15, until larger programs run.
+
+**200 random programs** run beside the tests: each is interpreted word by word, where the peephole has nothing to do, and compiled as two words;
+both must leave the same stack. `make test SEED=2` takes others. Two sets were right; a kernel with one wrong rule, made to try this, gave 11 errors.
+
 Not tested: the errors of the Lisp stack and heap and of the floats, as no word can cause them yet; an input queue that runs over; a branch that
 is too far.
 
@@ -429,7 +470,7 @@ Each is tested in simulation before the next one.
 1. **Done** (2026-12-27): the assembler, HEAD, the threads (`../computer/computer.md`, "The assembler").
 2. **Done** (2026-12-27): the core: COLD, UART0, exceptions, QUIT, numbers, `(FIND)`, the compiler without the peephole, control structures, `CREATE DOES>`,
    CATCH and THROW; with tests of every word ("The core, as it is built").
-3. The peephole and short colon words; the same tests, and the counters before and after.
+3. **Done** (2026-12-27): the peephole and short colon words; the same tests, and the counters before and after ("The peephole, as it is built").
 4. Tasks, timer 0, `MS`, exceptions 7 and 14.
 5. The card, blocks, `LOAD`, the volume, `INSTALL`.
 6. The screen, the keyboard.
