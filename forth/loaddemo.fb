@@ -1,0 +1,17 @@
+loaddemo.fb: a small app for the tests of the blocks (loadtest.fs, loadtyped.txt). It goes on the simulated card at block 1024.
+
+@block title="DEMO: an app" type=app
+// DEMO: two blocks and a shadow block
+[DEFINED] DEMO [IF] DEMO \\S [THEN]   // loaded already: only started
+VARIABLE LOADS                                                 1 // one
+LOADS !                                                               //
+ : DEMO ( -- )   // a definition that goes on in the next block
+    ." demo "
+@shadow
+DEMO prints its name and how often it was loaded
+@block title="DEMO 2" type=part
+    LOADS ? ;
+DEMO
+@block title="a library" type=app
+[DEFINED] DOUBLE [IF] \\S [THEN]
+: DOUBLE 2* ;

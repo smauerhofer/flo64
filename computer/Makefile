@@ -101,7 +101,7 @@ build/vl_forth/run: ../forth/forth_tb.v $(CPU)/control.vh $(CPU)/selectors.vh $(
 	sh ../display/verilate.sh build forth $(filter %.v,$^)
 
 run-forth: build/vl_forth/run $(FONTS) build/boot3.hex
-	$(VRUN) build/vl_forth/run +card=../forth/build/$(RUN).img +type=../forth/build/$(RUN).bin > ../forth/build/$(RUN).txt || true
+	$(VRUN) build/vl_forth/run +card=../forth/build/$(RUN).img +type=../forth/build/$(RUN).bin $(PLUS) > ../forth/build/$(RUN).txt || true
 
 test-boot: build/vl_boot/run $(FONTS) build/boot3.hex build/hello.img boot_test.py
 	$(PYTHON) boot_test.py

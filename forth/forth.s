@@ -452,6 +452,9 @@ cold:   CLRE
         PUSHL   tasks_text
         PUSHL   tasks_end - tasks_text
         CALL    eval_catch
+        PUSHL   blocks_text
+        PUSHL   blocks_end - blocks_text
+        CALL    eval_catch
 .ifdef TEST
         LIT     test_done               ; once: not again at COLD
         LDR     r0, T
@@ -475,7 +478,17 @@ cold:   CLRE
         CALL    w_udot
         ZDOTQ   "bytes free"
         CALL    w_cr
+        LDR3    r0, r30, G_AUTOLOAD     ; the card's blocks for the start
+        CMPI2   r0, 0
+        B       EQ, @quit
+        PUSHR   r0
+        CALL    w_catch
+        CMPI2   T, 0
+        B       EQ, @drop
+        CALL    error_msg
         GOTO    w_quit
+@drop:  DROP
+@quit:  GOTO    w_quit
 ; eval_catch ( a n -- ): EVALUATE; an error is shown, with the text behind which it happened
 eval_catch:
         PUSHL   w_evaluate
@@ -1357,6 +1370,9 @@ fill:   CMPI2   r1, 0
         GLOBV   w_screen, "SCREEN", G_SCREEN
         GLOBV   w_serial, "SERIAL", G_SERIAL
         GLOBV   w_keys, "KEYS", G_KEYS
+        GLOBV   w_card, "CARD", G_CARD
+        .chain  SYSTEM
+        GLOBV   w_gauto, "'AUTOLOAD", G_AUTOLOAD
         .chain  COMPUTER
         GLOBV   w_millis, "MILLIS", G_MILLIS
         .chain  SYSTEM
@@ -2005,6 +2021,9 @@ base_back:                              ; BASE = R
         HEAD    w_backslash, "\\", F_IMMEDIATE, 0
         GOTO    w_slashslash
         HEAD    w_slashslash, "//", F_IMMEDIATE, 0
+        LDR3    r0, r31, U_BLK          ; in a block: up to the end of its line, a multiple of 72
+        CMPI2   r0, 0
+        B       NE, @blk
         LDR3    r0, r31, U_SOURCE
         LDR3    r1, r31, U_NSOURCE
         LDR3    r2, r31, U_IN
@@ -2021,6 +2040,15 @@ base_back:                              ; BASE = R
         B       NE, @s
 @e:     STR3    r2, r31, U_IN
         RET
+@blk:   LDR3    r2, r31, U_IN           ; (the space behind the word may be the next line's)
+        ADDI2   r2, 70
+        MOVI2   r3, 72
+        UDIV3   r2, r2, r3
+        MOVI2   r3, 3
+        LSL2    r2, r3
+        LSL3    r3, r2, r3
+        ADD2    r2, r3
+        GOTO    @e
 ; /* a comment up to */, over lines: at the terminal it reads the next ones
         HEAD    w_slashstar, "/*", F_IMMEDIATE, 0
 @scan:  LDR3    r0, r31, U_SOURCE
@@ -2329,6 +2357,13 @@ undefined:
         RET
 ; EVALUATE ( a n -- ): the source before comes back also when there is a THROW
         HEAD    w_evaluate, "EVALUATE", 0, 0
+        PUSHL   0
+        GOTO    w_peval
+        .chain  SYSTEM
+        HEAD    w_peval, "(EVAL)", 0, 0 ; ( a n u -- ): EVALUATE, as the text of block u; 0: no block
+        POPR    r4
+        LDR3    r5, r31, U_BLK
+        STR3    r4, r31, U_BLK
         LDR3    r0, r31, U_SOURCE
         LDR3    r1, r31, U_NSOURCE
         LDR3    r2, r31, U_IN
@@ -2340,6 +2375,8 @@ undefined:
         MOVR    T, r2
         PUSH
         MOVR    T, r3
+        PUSH
+        MOVR    T, r5
         PUSH
         DROP
         STR3    T, r31, U_NSOURCE
@@ -2358,7 +2395,21 @@ undefined:
         LDR3    r1, r31, U_IN
         ADD2    r0, r1
         STR3    r0, r30, G_ERRAT
+        LDR3    r0, r31, U_BLK          ; and in which block and line, the innermost
+        CMPI2   r0, 0
+        B       EQ, @back
+        LDR3    r2, r30, G_ERRBLK
+        CMPI2   r2, 0
+        B       NE, @back
+        STR3    r0, r30, G_ERRBLK
+        STR3    T, r30, G_ERRCODE
+        ADDI2   r1, -2
+        MOVI2   r2, 72
+        DIV3    r1, r1, r2
+        STR3    r1, r30, G_ERRLINE
 @back:  DUP
+        POP
+        STR3    T, r31, U_BLK
         POP
         STR3    T, r31, U_SOURCEID
         POP
@@ -2369,12 +2420,15 @@ undefined:
         STR3    T, r31, U_SOURCE
         DROP
         GOTO    w_throw                 ; (0: nothing)
+        .chain  FORTH
 
 ; ================================================================ CATCH and THROW
 ; CATCH ( xt -- 0 | n ) keeps a frame on the return stack, and HANDLER points at it:
 ;   HANDLER + 8   the HANDLER before      + 16  PSP        + 24  T
 ;   HANDLER + 32  S                       + 40  the return address of CATCH
         HEAD    w_catch, "CATCH", 0, 0
+        MOVI2   r0, 0                   ; what was caught before is over
+        STR3    r0, r30, G_ERRBLK
         POPR    r0                      ; the xt
         PUSHS                           ; the return address into memory, R = S
         PUSH                            ; S into memory, R = T
@@ -2450,6 +2504,7 @@ throw_task:
         STR3    r0, r31, U_ERROR        ; a task but OPERATOR: it stops, and lets go what it owns; ACTIVATE starts it again
         MOVI2   r2, 0
         STR3    r2, r30, G_EXCN
+        STR3    r2, r30, G_ERRBLK
         LDR3    r3, r30, G_SCREEN
         CMP2    r3, r31
         B       NE, @serial
@@ -2461,8 +2516,12 @@ throw_task:
         STR3    r2, r30, G_SERIAL
 @keys:  LDR3    r3, r30, G_KEYS
         CMP2    r3, r31
-        B       NE, @stop
+        B       NE, @card
         STR3    r2, r30, G_KEYS
+@card:  LDR3    r3, r30, G_CARD
+        CMP2    r3, r31
+        B       NE, @stop
+        STR3    r2, r30, G_CARD
 @stop:  CALL    w_stop
         GOTO    @stop
 @say:   PUSHR   r0
@@ -2473,7 +2532,8 @@ throw_task:
         GOTO    throw_r0
 
 ; error_msg ( n -- ): what THROW n means
-error_msg:
+        HEAD    w_doterror, ".ERROR", 0, 0
+error_msg:                              ; ( n -- ): the message for a THROW
         CMPI2   T, -1
         B       EQ, @silent
         CMPI2   T, -2
@@ -2512,7 +2572,15 @@ error_msg:
 @exc:   LDR3    r0, r30, G_EXCN         ; the processor raised it: where
         CMPI2   r0, 0
         B       EQ, @end
-        ZDOTQ   " at "
+        CMPI2   r0, 21                  ; (not if a CATCH had that one, and this is another)
+        B       HS, @at
+        LDA     r1, exctab
+        ADD2    r1, r0
+        ADD2    r1, r0
+        LDRSH   r1, r1
+        CMPR    T, r1
+        B       NE, @end
+@at:        ZDOTQ   " at "
         LDR3    r0, r30, G_EXCPC
         PUSHR   r0
         CALL    hexdot
@@ -2524,11 +2592,26 @@ error_msg:
         LDR3    r0, r30, G_EXCADDR
         PUSHR   r0
         CALL    hexdot
-@end:   CALL    w_cr
+@end:   LDR3    r0, r30, G_ERRBLK       ; it was in a block that is LOADed: where
+        CMPI2   r0, 0
+        B       EQ, @cr
+        LDR3    r0, r30, G_ERRCODE      ; (or that one was caught, and this is another)
+        CMPR    T, r0
+        B       NE, @cr
+        ZDOTQ   " in block "
+        LDR3    r0, r30, G_ERRBLK
+        PUSHR   r0
+        CALL    w_udot
+        ZDOTQ   "line "
+        LDR3    r0, r30, G_ERRLINE
+        PUSHR   r0
+        CALL    w_udot
+@cr:    CALL    w_cr
 @silent:
         DROP
         MOVI2   r0, 0
         STR3    r0, r30, G_EXCN
+        STR3    r0, r30, G_ERRBLK
         RET
 ; errword: the word an error is about
 errword:
@@ -2546,9 +2629,12 @@ errword:
         STR3    r0, r31, U_SOURCEID
         STR3    r0, r31, U_HANDLER
         STR3    r0, r31, U_STATE
+        STR3    r0, r31, U_BLK
+        STR3    r0, r31, U_PINS
         SETE
 @line:  MOVI2   r0, 0
         STR3    r0, r30, G_EXCN
+        STR3    r0, r30, G_ERRBLK
         ZDOTQ   "> "                    ; the prompt
         CALL    refill                  ; a line into the TIB
         PUSHL   w_interpret
@@ -3909,7 +3995,11 @@ errtab: ERROR   -3, msg_3
         ERROR   -19, msg_19
         ERROR   -22, msg_22
         ERROR   -23, msg_23
+        ERROR   -24, msg_24
         ERROR   -31, msg_31
+        ERROR   -33, msg_33
+        ERROR   -34, msg_34
+        ERROR   -35, msg_35
         ERROR   -41, msg_41
         ERROR   -42, msg_42
         ERROR   -43, msg_43
@@ -3918,8 +4008,17 @@ errtab: ERROR   -3, msg_3
         ERROR   -256, msg_256
         ERROR   -257, msg_257
         ERROR   -258, msg_258
+        ERROR   -259, msg_259
+        ERROR   -260, msg_260
+        ERROR   -261, msg_261
+        ERROR   -262, msg_262
+        ERROR   -263, msg_263
+        ERROR   -264, msg_264
+        ERROR   -271, msg_271
+        ERROR   -275, msg_275
         ERROR   -276, msg_276
         ERROR   -277, msg_277
+        ERROR   -278, msg_278
         ERROR   -280, msg_280
         .cell   0
 msg_3:   .ascii "stack overflow", 0
@@ -3936,6 +4035,10 @@ msg_18:  .ascii "text too long", 0
 msg_19:  .ascii "name too long", 0
 msg_22:  .ascii "control structure mismatch", 0
 msg_23:  .ascii "address not aligned", 0
+msg_24:  .ascii "invalid numeric argument", 0
+msg_33:  .ascii "block read error (no card?)", 0
+msg_34:  .ascii "block write error", 0
+msg_35:  .ascii "invalid block number", 0
 msg_31:  .ascii "not a CREATEd word", 0
 msg_41:  .ascii "float: rounded", 0
 msg_42:  .ascii "float: division by zero", 0
@@ -3945,6 +4048,15 @@ msg_54:  .ascii "float: too small", 0
 msg_256: .ascii "undefined opcode", 0
 msg_257: .ascii "heap full", 0
 msg_258: .ascii "unexpected interrupt", 0
+msg_259: .ascii "not a source block", 0
+msg_260: .ascii "no such range", 0
+msg_261: .ascii "block damaged (its CRC)", 0
+msg_262: .ascii "no volume (NEW-VOLUME makes one)", 0
+msg_263: .ascii "bad image", 0
+msg_264: .ascii "no shadow block", 0
+msg_271: .ascii "no room for it in the range", 0
+msg_275: .ascii "LOADs nested too deep", 0
+msg_278: .ascii "a Scheme block", 0
 msg_276: .ascii "Lisp stack overflow", 0
 msg_277: .ascii "Lisp stack underflow", 0
 msg_280: .ascii "jump to nowhere", 0
@@ -3962,6 +4074,9 @@ fs_end:
 tasks_text:
         .incbin "tasks.fs"
 tasks_end:
+blocks_text:
+        .incbin "blocks.fs"
+blocks_end:
 .ifdef TEST
         .align  8
 test_done:
@@ -3977,7 +4092,15 @@ test_text:
 .ifdef TASKTEST
         .incbin "tasktest.fs"
 .else
+.ifdef CARDTEST
+        .incbin "cardtest.fs"
+.else
+.ifdef LOADTEST
+        .incbin "loadtest.fs"
+.else
         .incbin "test.fs"
+.endif
+.endif
 .endif
 .endif
 .endif

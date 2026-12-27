@@ -1,0 +1,90 @@
+# cardtyped.txt: what the simulation types behind cardtest.fs, as typed.txt; and
+#   {S2} presses or releases the button S2 before the line, {card} takes the card out or puts it in, {sdsc} makes another card of it
+#   <blocks sends a file, as send.py does (test.py: files)
+VOLUME
+| volume TESTCARD                         startup 600
+|   BOOT              1        255
+|   FONTS           256        256
+|   SYSTEM          512        512
+|   SOURCE         1024       1024
+|   DIR            2048          0
+|   DATA           2048          0
+|  ok
+SD-INFO
+| SDHC/SDXC card, 8 MB, 2048 blocks of 4 KB, FLO64
+|  ok
+600 602 INDEX
+| 
+|    600 the start                       
+|    601 about the start                 
+|  ok
+600 DOC
+| [601] about the start                  version 1
+|  0 *
+|  2 what it does *
+| 55 *
+|  ok
+600 LIST
+| [600] the start                        shadow 601 version 1
+|  0 .( started ) FORTH-WORDLIST DROP *
+|  ok
+717 LOAD
+| division by zero at * in block 717 line 7 
+718 ' LOAD CATCH . 1 0 /
+| -10 division by zero at ????????*
+700 0 = 1000 LOAD
+| not a source block
+SYS
+|  ok
+900 RECEIVE RECEIVED ? 900 BLOCK W@ . 900 BLOCK 44 + W@ . 1024 BLOCK 64 + 4032 CRC32 900 BLOCK 64 + 4032 CRC32 = .
++<blocks
+| send the image
+| received 4096 bytes
+| 4096 2416832525 1 -1  ok
+900 RECEIVE
++<bad
+| send the image
+| bad image
+900 RECEIVE
++<header
+| send the image
+| bad image
+900 RECEIVE
++x
+| send the image
+| bad image
+INSTALL
++<data
+| send the image
+| received 256 bytes
+| bad image
+INSTALL
++<program
+| send the image
+| received 6000 bytes
+| installed from block 1 on: a reset boots it
+|  ok
+1 BLOCK 8 + @ . 1 BLOCK 16 + @ . HERE 95 + -32 AND 4096 + 1968 CRC32 2 BLOCK 1968 CRC32 = .
+| 65536 6000 -1  ok
+AUTOLOAD
+| system block 512
+| sys startup block 600
+| started nosuch ? in block 600 line 5 
+|  ok
+AUTOLOAD
+| AUTOLOAD ?
+{S2}SYS AUTOLOAD
+| S2: no startup block
+|  ok
+{S2}{card}5 .
+| 5  ok
+100 BLOCK
+| block read error (no card?)
+SYS SD-INFO AUTOLOAD
+| no card
+|  ok
+{card}{sdsc}SD-INIT . SD-INFO
+| 0 SDSC card, 8 MB, 2048 blocks of 4 KB, FLO64
+|  ok
+EMPTY-BUFFERS 1024 LOAD 1024 LOAD
+| demo 1 demo 1  ok

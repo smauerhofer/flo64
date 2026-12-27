@@ -1,4 +1,5 @@
-# send.py: an image to the boot loader over the serial port, then a terminal (boot.md). Needs pyserial.
+# send.py: an image to the boot loader, or to FORTH's INSTALL and RECEIVE, over the serial port, then a terminal (boot.md). Needs pyserial.
+# A file that is no image gets a header with load = 0: RECEIVE takes it, the loader and INSTALL refuse it.
 #   python send.py --port COM4 build/hello.img            waits until the loader asks: load the bitstream, or press S1
 #   python send.py --port COM4 build/hello.img --now      sends at once: the loader has asked already
 #   python send.py --port COM4                            only the terminal
@@ -37,7 +38,9 @@ def main():
     ap.add_argument("--now", action="store_true")
     a = ap.parse_args()
     data = open(a.image, "rb").read() if a.image else b""
-    if a.image and image.problem(data):
+    if a.image and data[:8] != image.MAGIC:
+        data = image.wrap(data)
+    elif a.image and image.problem(data):
         sys.exit("%s: %s" % (a.image, image.problem(data)))
     try:
         import serial

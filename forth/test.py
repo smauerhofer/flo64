@@ -1,26 +1,45 @@
 # test.py: judges the simulation of the kernel (make test):
-#   python test.py type                typed.txt -> build/typed.bin for forth_tb.v
+#   python test.py type                typed.txt, cardtyped.txt -> build/test.bin, build/cardtest.bin for forth_tb.v
 #   python test.py fuzz 200 7          build/fuzz.fs: 200 random programs (7: which ones), compiled and interpreted word by word
-#   python test.py check build/test.txt build/tasktest.txt build/fuzz.txt   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
+#   python test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
 import random, re, sys
 
+sys.path.insert(0, "../computer")
+import image
 
-def script():
-    """[(what is typed, the bytes sent, the pattern of the answer or None)]"""
+
+def script(name):
+    """[(what is typed, the bytes for the bench, the pattern of the answer or None)]"""
     out = []
-    for s in open("typed.txt", encoding="utf8").read().splitlines():
+    for s in open(name, encoding="utf8").read().splitlines():
         if s.startswith("#"):
             continue
         if s.startswith("|"):
             out[-1][2].append(s[2:])
             continue
         more = s.startswith("+")
-        data = s[more:].encode().decode("unicode_escape").encode("latin1") + b"\r"
+        s, data = s[more:], b""
+        for k, switch in enumerate(("{S2}", "{card}", "{sdsc}"), 1):    # what the bench does before it types, in this order
+            if s.startswith(switch):
+                s, data = s[len(switch):], data + bytes([2, k])
+        if s[:1] == "<":
+            send = files()[s[1:]]
+        else:
+            send = s.encode().decode("unicode_escape").encode("latin1") + b"\r"
+        data += b"".join(bytes([0, c]) for c in send)
         if more:
             out[-1][1] += data
         else:
-            out.append([s, b"\1" + data, []])
+            out.append([s, b"\1\0" + data, []])
     return out
+
+
+def files():
+    """what the PC sends in cardtyped.txt"""
+    program = bytes(i * i >> 3 & 255 for i in range(6000))
+    good = image.wrap(open("build/demo.blk", "rb").read()[:4096])
+    data = image.wrap(bytes(range(256)))
+    return {"blocks": good, "data": data, "bad": data[:200] + bytes([data[200] ^ 1]) + data[201:], "program": image.make(program), "header": good[:20] + b"x" + good[21:64]}
 
 
 def fuzz(count, seed):
@@ -74,7 +93,8 @@ def like(pattern, text):
 
 
 if sys.argv[1] == "type":
-    open("build/test.bin", "wb").write(b"".join(d for _, d, _ in script()))
+    for name in ("typed.txt", "cardtyped.txt"):
+        open({"typed.txt": "build/test.bin", "cardtyped.txt": "build/cardtest.bin"}[name], "wb").write(b"".join(d for _, d, _ in script(name)))
     sys.exit()
 
 if sys.argv[1] == "fuzz":
@@ -98,25 +118,43 @@ t = re.search(r"(\d+) tests, (\d+) wrong", tasks)
 if not t or t[2] != "0" or "<end;" not in tasks:
     wrong += 1
     print("WRONG: the tasks\n" + re.sub(r"\.{9,}", "...", tasks)[:3000])
-answers = re.split(r"(?:^|(?<=\n))> ", text)[1:]
-for i, (typed, _, want) in enumerate(script()):
-    got = answers[i].partition("\n")[2] if i < len(answers) else "(nothing)"
-    pattern = "".join(w + "\n" for w in want)
-    if not like(pattern, got):
+blocks = 0
+for name in (sys.argv[6], sys.argv[5]):       # (the prompt is in the second one)
+    cards = open(name, encoding="latin1").read()
+    c = re.search(r"(\d+) tests, (\d+) wrong", cards)
+    blocks += int(c[1]) if c else 0
+    if not c or c[2] != "0" or "<end;" not in cards:
         wrong += 1
-        print("WRONG: %s\n  expected %r\n  got      %r" % (typed, pattern, got))
+        print("WRONG: %s\n%s" % (name, cards[:3000]))
+if not like("*bytes free\nsystem block 512\nsys startup block 600\nstarted nosuch ? in block 600 line 5 \n", cards.partition("\n> ")[0] + "\n"):
+    wrong += 1
+    print("WRONG: the start with the blocks SYSTEM and STARTUP")
+lines = 0
+for name, said in (("typed.txt", text), ("cardtyped.txt", cards)):
+    answers = re.split(r"(?:^|(?<=\n))> ", said)[1:]
+    for i, (typed, _, want) in enumerate(script(name)):
+        got = answers[i].partition("\n")[2] if i < len(answers) else "(nothing)"
+        pattern = "".join(w + "\n" for w in want)
+        lines += 1
+        if not like(pattern, got):
+            wrong += 1
+            print("WRONG: %s\n  expected %r\n  got      %r" % (typed, pattern, got))
 # every word must be used somewhere
 source = open("forth.s", encoding="utf8").read()
 words = re.findall(r'^\s+(?:HEAD|USERV|GLOBV|COMPARE|LOADW|STOREW|COMMA)\s+w_\w+, "((?:\\.|[^"\\])+)"', source, re.M)
 words = [w.replace('\\"', '"').replace("\\\\", "\\") for w in words]
-for name in ("core.fs", "tasks.fs"):
+for name in ("core.fs", "tasks.fs", "blocks.fs"):
     s = open(name, encoding="utf8").read()
     words += re.findall(r"^: (\S+)", s, re.M) + re.findall(r"^[^:/\s]\S* (?:CONSTANT|\(USER\)) (\S+)", s, re.M) + re.findall(r"^VARIABLE (\S+)", s, re.M)
-used = set((open("tester.fs", encoding="utf8").read() + open("test.fs", encoding="utf8").read() + open("tasktest.fs", encoding="utf8").read() + open("typed.txt", encoding="utf8").read()).upper().split())
+used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb")).upper().split())
+# the helpers in blocks.fs are tested through the words that use them, and not always by name
+source = re.sub(r"// .*", "", open("blocks.fs", encoding="utf8").read())
+helpers = "".join(re.findall(r"^SYSTEM-WORDLIST CURRENT !$(.*?)^\S+-WORDLIST CURRENT !$", source, re.M | re.S))
+used |= {w for w in re.findall(r"^: (\S+)|(?:VARIABLE|CONSTANT) (\S+)", helpers, re.M) for w in w if source.split().count(w) > 1} | {"'AUTOLOAD", "(EVAL)", ".ERROR"}
 # (these are used through DOES>, S", .", ABORT")
 missing = [w for w in words if w not in used and w not in ('(DOES>)', '(S")', '(.")', '(ABORT")')]
 if missing:
     wrong += 1
     print("WRONG: without a test: " + " ".join(missing))
-print("%d words, %d tests, %s random programs, %d lines typed: %d wrong" % (len(words), (int(m[1]) if m else 0) + (int(t[1]) if t else 0), f[1] if f else 0, len(script()), wrong))
+print("%d words, %d tests, %s random programs, %d lines typed: %d wrong" % (len(words), (int(m[1]) if m else 0) + (int(t[1]) if t else 0) + blocks, f[1] if f else 0, lines, wrong))
 sys.exit(wrong != 0)

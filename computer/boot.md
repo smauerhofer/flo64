@@ -7,7 +7,7 @@
 |---|---|
 | `boot.s` | the boot loader |
 | `image.py` | makes an image of a program, or checks one (`--info`) |
-| `send.py` | sends an image over the serial port, then a terminal |
+| `send.py` | sends an image over the serial port, then a terminal; also to FORTH's `INSTALL` and `RECEIVE` (`../forth/forth.md`) |
 | `hello.s` | a small program to boot, until the kernel is there: it says what the loader gave it, tries to write into the boot RAM, and sends back what is typed |
 | `boot_tb.v`, `boot_test.py` | the test (`make test-boot`) |
 

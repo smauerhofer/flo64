@@ -63,9 +63,14 @@ SYSTEM-WORDLIST CURRENT !
 88 (USER) TASK-XT
 96 (USER) L0
 104 (USER) 'LSTACK
+-664 (USER) PINS
+-656 (USER) BCUR
+-648 (USER) ENDED
 VARIABLE #USER   128 #USER !
 : U! ( x task off -- )  + ! ;
 FORTH-WORDLIST CURRENT !
+112 (USER) BLK   // the block that is interpreted, 0: none
+120 (USER) SCR   // the block of LIST
 $3BF00C00 CONSTANT OPERATOR
 : HIS ( task a -- a' )  UP@ - + ;   // the task's own of a user variable: CLOCK BASE HIS @
 : USER ( "name" -- )  #USER @ 1016 > ABORT" the user area is full" #USER @ (USER) 8 #USER +! ;
@@ -80,7 +85,7 @@ SYSTEM-WORDLIST CURRENT !
   0 R@ -992 U! 0 R@ -928 U! 0 R@ -680 U! 0 R@ -672 U!                // FP, FST, MS-LEFT, TASK-ERROR
   10 R@ -128 U! 0 R@ -120 U! 0 R@ -40 U! R@ 56 - @ R@ -104 U!        // BASE, STATE, HANDLER, HLD
   OPERATOR 8 - R@ 8 - 96 MOVE                                        // CURRENT, #ORDER, CONTEXT, 'KEY, 'EMIT
-  R@ 104 + @ ?DUP IF FREE DROP THEN  R@ 952 - 24 0 FILL  R> 96 + 16 0 FILL ;   // no Lisp stack
+  R@ 104 + @ ?DUP IF FREE DROP THEN  R@ 952 - 24 0 FILL  R> 96 + 32 0 FILL ;   // no Lisp stack
 : (TASK) ( bufs "name" -- task )   // from the FORTH heap: the user area, the buffers, two stacks of 2 KB each
   DUP 6144 + DUP ALLOCATE ABORT" TASK: no room in the FORTH heap"
   DUP ROT 0 FILL 1024 + SWAP
@@ -90,7 +95,7 @@ SYSTEM-WORDLIST CURRENT !
   DOES> ( -- task ) @ ;
 : (UNHOOK) ( task a -- task )  2DUP @ = IF 0 SWAP ! ELSE DROP THEN ;
 : LET-GO ( task -- task )   // it waits for no key, no room; it owns nothing
-  IN-WAIT (UNHOOK) OUT-WAIT (UNHOOK) SCREEN (UNHOOK) SERIAL (UNHOOK) KEYS (UNHOOK) ;
+  IN-WAIT (UNHOOK) OUT-WAIT (UNHOOK) SCREEN (UNHOOK) SERIAL (UNHOOK) KEYS (UNHOOK) CARD (UNHOOK) ;
 FORTH-WORDLIST CURRENT !
 : TASK ( "name" -- )   // HOLD and PAD have 256 bytes each
   512 (TASK) DUP 1280 + 2DUP SWAP -56 U! OVER -48 U! BUILD ;
@@ -101,7 +106,8 @@ FORTH-WORDLIST CURRENT !
   R> SWAP DUP UP@ = ABORT" ACTIVATE: the running task"  LET-GO
   DUP 24 - @ 0 OVER ! ['] (HALTED) OVER 8 - ! ROT OVER 16 - ! 24 - OVER -1000 U!   // R0: 0, (HALTED), the code
   DUP 32 - @ 0 OVER ! 0 OVER 8 - ! 16 - OVER -1008 U!                              // S0: T, S
-  0 OVER -992 U! 0 OVER -40 U! 0 OVER -680 U! 0 OVER -672 U! WAKE ;
+  0 OVER -992 U! 0 OVER -40 U! 0 OVER -680 U! 0 OVER -672 U!
+  0 OVER -664 U! 0 OVER 112 U! WAKE ;   // no LOAD
 : HALT ( task -- )  ACTIVATE (HALTED) ;
 : KILL ( task -- )   // out of the ring, its memory back to the FORTH heap; its name names no task any more
   DUP OPERATOR = ABORT" KILL: OPERATOR"  DUP UP@ = ABORT" KILL: the running task"

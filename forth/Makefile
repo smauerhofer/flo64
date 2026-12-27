@@ -1,20 +1,25 @@
 # The FORTH kernel of the flo64 computer (forth.md).
 #
 #   make           build/forth.img, for the boot loader
-#   make test      the whole computer boots the kernel with its tests (test.fs, tasktest.fs) from a card and types at its prompt (typed.txt), in
-#                  simulation: Verilator and WSL, 1 minute to build it once, then about a minute
+#   make test      the whole computer boots the kernel with its tests (test.fs, tasktest.fs, cardtest.fs, loadtest.fs) from a card and types at its prompt (typed.txt,
+#                  cardtyped.txt), in simulation: Verilator and WSL, 1 minute to build it once, then about 2 minutes and a half
 #                  Beside it 200 random programs, compiled and interpreted: SEED=2 for others
 #   make bench     the ticks and instructions of small programs (bench.fs)
 #   make send      build/forth.img to the boot loader over the serial port, then a terminal: PORT=COM4
+#   make install   the same terminal; type INSTALL: build/forth.img goes onto the card, from where it starts then
+#   make blocks FB=demo.fb FIRST=1024      source blocks for the card; type 1024 RECEIVE
 
 PYTHON ?= python
 PORT   ?= COM4
 # which random programs
 SEED   ?= 1
+# make blocks: the file, its first block on the card
+FB     ?= demo.fb
+FIRST  ?= 1024
 COMP   := ../computer
-SOURCE := forth.s memmap.inc core.fs tasks.fs
+SOURCE := forth.s memmap.inc core.fs tasks.fs blocks.fs
 
-.PHONY: all test bench send
+.PHONY: all test bench send install blocks
 all: build/forth.img
 
 build/forth.img: $(SOURCE) $(COMP)/asm.py $(COMP)/image.py
@@ -43,16 +48,33 @@ build/bench.img: $(TESTS) bench.fs
 	: > build/bench.bin
 	$(PYTHON) $(COMP)/asm.py forth.s build/bench --image -D TEST -D BENCH
 
-# the simulated computer is built and run in ../computer, where its files are; three runs side by side
-test: build/test.img build/tasktest.img build/fuzz.img
+# the card and the blocks: blocks.py puts a small app on the card of the simulation, which also has a bad block
+build/demo.blk: loaddemo.fb blocks.py
+	mkdir -p build
+	$(PYTHON) blocks.py loaddemo.fb -o $@
+
+build/cardtest.img: $(TESTS) cardtest.fs build/demo.blk
+	$(PYTHON) $(COMP)/asm.py forth.s build/cardtest --image -D TEST -D CARDTEST
+
+build/loadtest.img: $(TESTS) loadtest.fs build/demo.blk
+	: > build/loadtest.bin
+	$(PYTHON) $(COMP)/asm.py forth.s build/loadtest --image -D TEST -D LOADTEST
+
+# the simulated computer is built and run in ../computer, where its files are; five runs side by side
+test: build/test.img build/tasktest.img build/fuzz.img build/cardtest.img build/loadtest.img
 	$(PYTHON) test.py type
 	$(MAKE) -C $(COMP) build/vl_forth/run
-	$(MAKE) -C $(COMP) run-forth RUN=fuzz & $(MAKE) -C $(COMP) run-forth RUN=tasktest & $(MAKE) -C $(COMP) run-forth RUN=test; wait
-	$(PYTHON) test.py check build/test.txt build/tasktest.txt build/fuzz.txt
+	$(MAKE) -C $(COMP) run-forth RUN=fuzz & $(MAKE) -C $(COMP) run-forth RUN=tasktest & $(MAKE) -C $(COMP) run-forth RUN=cardtest PLUS="+blocks=../forth/build/demo.blk +bad=7000" & $(MAKE) -C $(COMP) run-forth RUN=loadtest PLUS=+blocks=../forth/build/demo.blk & $(MAKE) -C $(COMP) run-forth RUN=test; wait
+	$(PYTHON) test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt
 
 bench: build/bench.img
 	$(MAKE) -C $(COMP) run-forth RUN=bench
 	grep result build/bench.txt
 
-send: build/forth.img
+send install: build/forth.img
 	$(PYTHON) $(COMP)/send.py --port $(PORT) build/forth.img
+
+blocks:
+	mkdir -p build
+	$(PYTHON) blocks.py --first $(FIRST) $(FB) -o build/blocks.blk
+	$(PYTHON) $(COMP)/send.py --port $(PORT) build/blocks.blk

@@ -1,13 +1,16 @@
 // forth_tb.v: the whole computer starts the FORTH kernel (make test): the boot loader takes it from the card, it runs its
 // tests (test.fs), then this bench types at its prompt.
-//   +card=file   the image     +type=file   what is typed: a byte 1 waits for the next prompt, "> "; the end: a last prompt
+//   +blocks=file goes on the card at block 1024 (4 KB each); +bad=n: the card's block n fails 4 times
+//   +card=file   the image     +type=file   what is typed (test.py makes it), pairs of bytes: 0 and a byte to send;
+//   1 and 0: wait for the next prompt, "> "; 2 and 1, 2 or 3: press or release S2, take the card out or put it in, change between SDHC and
+//   SDSC. The end: a last prompt
 // The board's register says 5 MHz, so FORTH's millisecond has 5000 ticks, a tenth of a real one.
-// What the computer says goes to the output. Simulated time is limited to 0.2 s, 10 million ticks; test.py judges.
+// What the computer says goes to the output. Simulated time is limited to 0.4 s, 20 million ticks; test.py judges.
 `timescale 1ns/1ps
 module forth_tb;
     localparam BAUD = 5_000_000;                   // 10 ticks a bit, for a short simulation
-    localparam SIZE = 262144;
-    reg  clk = 0, reset = 1, line = 1;
+    localparam SIZE = 8388608;                 // 8 MB: the ranges BOOT .. SOURCE
+    reg  clk = 0, reset = 1, line = 1, s2 = 0;
     wire back;                                     // UART1's wires are connected
     wire [8:2] others;
     wire tx, sd_clk, sd_mosi, sd_cs_n, sd_miso;
@@ -15,7 +18,7 @@ module forth_tb;
     computer #(.VERSION(32'h2026_1224), .BAUD(BAUD), .BRD_HZ(5_000_000), .SD_HZ(1_600_000), .INIT0("build/boot0.hex"), .INIT1("build/boot1.hex"),
         .INIT2("build/boot2.hex"), .INIT3("build/boot3.hex"),
         .FONT0("build/font0.hex"), .FONT1("build/font1.hex"), .FONT2("build/font2.hex"), .FONT3("build/font3.hex"), .PALETTE("../display/palette.hex")) dut (
-        .clk(clk), .reset(reset), .buttons(2'b00), .led(), .uart_rx(line), .uart_tx(tx), .uarts_rx({7'h7F, back}), .uarts_tx({others, back}),
+        .clk(clk), .reset(reset), .buttons({s2, 1'b0}), .led(), .uart_rx(line), .uart_tx(tx), .uarts_rx({7'h7F, back}), .uarts_tx({others, back}),
         .sd_clk(sd_clk), .sd_mosi(sd_mosi), .sd_cs_n(sd_cs_n), .sd_miso(sd_miso), .spi0_miso(1'b1), .spi1_miso(1'b1),
         .flash_clk(), .flash_mosi(), .flash_cs_n(), .flash_miso(1'b1), .xint(18'h3FFFF), .i2c0_scl(1'b1), .i2c0_sda(1'b1), .i2c1_scl(1'b1), .i2c1_sda(1'b1), .kbd_rx(1'b1),
         .eth_ref_clk(1'b0), .eth_crs_dv(1'b0), .eth_rxd(2'b00), .eth_mdi(1'b1));
@@ -43,12 +46,16 @@ module forth_tb;
     initial begin
         for (i = 0; i < SIZE; i = i + 1) card.mem[i] = 0;
         if ($value$plusargs("card=%s", name)) begin f = $fopen(name, "rb"); i = $fread(card.mem, f, 4096); $fclose(f); end
+        if ($value$plusargs("blocks=%s", name)) begin f = $fopen(name, "rb"); i = $fread(card.mem, f, 4194304); $fclose(f); end
+        if ($value$plusargs("bad=%d", card.bad_block)) card.bad_times = 4;
         n = 0;
         if ($value$plusargs("type=%s", name)) begin f = $fopen(name, "rb"); n = $fread(typed, f); $fclose(f); end
         repeat (5) @(posedge clk); #1 reset = 0;
-        for (at = 0; at < n; at = at + 1)
+        for (at = 0; at < n; at = at + 2)
             if (typed[at] == 1) begin wait (prompts != 0); prompts = 0; #(20 * bit_ns); end
-            else put(typed[at]);
+            else if (typed[at] == 2)
+                case (typed[at + 1]) 1: s2 = !s2; 2: card.present = !card.present; default: card.sdhc = !card.sdhc; endcase
+            else put(typed[at + 1]);
         wait (prompts != 0);
         done("end");
     end
@@ -62,5 +69,5 @@ module forth_tb;
         if (g2 == 10 && g1 == ">" && g == " ") prompts = 1;
         $fflush;
     end
-    initial begin #200_000_000 done("TIME IS UP"); end
+    initial begin #400_000_000 done("TIME IS UP"); end
 endmodule

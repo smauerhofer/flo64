@@ -40,6 +40,13 @@ def problem(img):
     return None if total(img[64:64 + size]) == s else "bad sum"
 
 
+def wrap(data):
+    """anything as an image for FORTH's RECEIVE: load = 0, so nobody starts it"""
+    data = bytes(data) + bytes(-len(data) % 8)
+    head = [cells(MAGIC)[0], 0, len(data), 0, total(data), 0, 0]
+    return struct.pack("<8Q", *head, -sum(head) & M) + data
+
+
 def make(data, load=LOW, entry=None):
     data = bytes(data) + bytes(-len(data) % 8)
     head = [cells(MAGIC)[0], load, len(data), load if entry is None else entry, total(data), 0, 0]

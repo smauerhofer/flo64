@@ -239,7 +239,7 @@ and `!` are for floats too.
 | `0_2000` | 4 KB | the input queue |
 | `0_3000` | 4 KB | UART0's output queue |
 | `0_4000` | 4 KB | the keyboard's reports, the drivers' state |
-| `0_5000` | 12 KB | LEAVE stack, `S"`'s buffer, the CRC table, the buffers' table |
+| `0_5000` | 12 KB | LEAVE stack, `S"`'s buffer, from `0_5800` the buffers' table, from `0_6000` the CRC-32's table |
 | `0_8000` | 32 KB | free |
 | `1_0000` | 64 KB | the 16 block buffers, 4 KB each |
 | `2_0000` | 32 KB | the interrupts' return stack |
@@ -265,8 +265,9 @@ below). 2 KB are 256 cells; `USER` has 112 of them.
 3. The devices: UART0, the screen, timer 0 (a millisecond; the clock's rate comes from
    `7000_0004`, so it need not be known when the kernel is built), the keyboard; then `SETE`.
 4. The words written in FORTH, in the image as text: `EVALUATE`.
-5. The block SYSTEM (the vocabulary FILE), then the startup block; not with S2 held.
-6. `flo64 FORTH, n bytes free`, and QUIT.
+5. `flo64 FORTH, n bytes free`.
+6. The first block of the range SYSTEM (the vocabulary FILE), then the startup block; not with S2 held. An error there is shown, and the start goes on.
+   Then QUIT.
 
 INTR 0 or an error at a push starts at entry 0: COLD again.
 
@@ -348,7 +349,7 @@ flo32's tools (`blocks.py`) and its cards' sources can be used, and only the ima
 
 - `INSTALL` writes the kernel to BOOT: an image as `../computer/boot.md` has it, from the card's byte 4096.
   It comes over the serial port, as in flo32.
-- **16 buffers** instead of 4, so LOADs may nest 15 deep.
+- **16 buffers** instead of 4, so LOADs may nest 16 deep.
 - While the card writes, `SD-WRITE` does a `PAUSE`: other tasks run.
 - **Apps are guarded against loading twice**, as in flo32, by the first line of their first block:
 
@@ -358,7 +359,7 @@ flo32's tools (`blocks.py`) and its cards' sources can be used, and only the ima
 
       [DEFINED] MATRIX [IF] \\S [THEN]
 
-  `blocks.py` is to refuse a file whose block of type `app` does not begin so.
+  `blocks.py` refuses a file whose block of type `app` does not begin so.
 
 ## The performance counters
 
@@ -379,12 +380,14 @@ graphics, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, 
 | `core.fs` | the core's words written in FORTH: `D.` `>NUMBER` `VALUE` `DEFER` `CASE` and theirs |
 | `wordlists.fs`, `asm.fs`, `editor.fs`, `float.fs` | the words written in FORTH, in the image as text |
 | `tasks.fs` | the FORTH heap, the tasks, `MS` |
-| `tasktest.fs` | their tests, in an image of their own |
+| `blocks.fs` | the card, blocks, source blocks, `[IF]`, the volume, `INSTALL` |
+| `blocks.py` | source blocks from a text file on the PC (`make blocks`) |
+| `tasktest.fs`, `cardtest.fs`, `loadtest.fs`, `cardtyped.txt`, `loaddemo.fb` | the tests of the tasks, the card and `LOAD`, in images of their own; what is typed behind those of the card; an app for them |
 | `test.fs`, `typed.txt` | the tests: in the image, only for the simulation; and what is typed at the prompt, with the answers |
 | `tester.fs` | `T{ .. -> .. }T` |
 | `bench.fs` | small programs whose ticks are counted (`make bench`) |
 | `forth_tb.v`, `test.py` | the test bench; what judges its output, and makes the random programs |
-| `Makefile` | `make`, `make test`, `make send PORT=COM4` |
+| `Makefile` | `make`, `make test`, `make send PORT=COM4`, `make install PORT=COM4`, `make blocks FB=file.fb FIRST=1024 PORT=COM4` |
 | `reference.md` | every word, made from the sources |
 
 **The assembler** is `../computer/asm.py`. It has what the kernel needs (2026-12-27): `.include`, `.incbin`, macros, local labels,
@@ -398,15 +401,15 @@ words after it into another list, `.threads SYSTEM` lays down the 32 cells of a 
 **The test** runs the whole computer with Verilator, as `make test` in `../computer`. The tests are FORTH text in the image,
 not typed over the serial port: a character there takes 4,400 ticks. The kernel answers on UART0 with the number of errors, and the test bench
 reads it. flo32 needed 0.3 s at 42 MHz to compile its own FORTH sources, 13 million ticks; the computer's test program had
-0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are three
-images, which run side by side: 4 to 9 million ticks each, 1 minute together.
+0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are five
+images, which run side by side: 6 to 18 million ticks each, 2 minutes and a half together.
 
 **No bitstream**, until the board is there.
 
 ## The core, as it is built
 
-`forth.s`, `core.fs` and `tasks.fs`: 322 words, 26 KB. `make test` boots the kernel from a card on the simulated computer: 504 tests (`T{ 3 4 + -> 7 }T`) and
-41 typed lines, 0 wrong (2026-12-27). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
+`forth.s`, `core.fs`, `tasks.fs` and `blocks.fs`: 448 words, 50 KB. `make test` boots the kernel from a card on the simulated computer: 576 tests (`T{ 3 4 + -> 7 }T`) and
+65 typed lines, 0 wrong (2026-12-27). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
 Where it differs from flo32, or from the plan above:
 
 - `NUMBER?` ( a n -- 0 | x 1 | lo hi 2 ) gives how many cells the number has; flo32: -1 for one.
@@ -491,6 +494,44 @@ facilities `SCREEN SERIAL KEYS`; in COMPUTER are `MS MILLIS CPU-HZ CYCLES`. flo3
 Tested: 68 tests, and `.TASKS` at the prompt. In the simulation the board's register says 5 MHz, so a millisecond has 5000 ticks. Four mistakes put in on purpose (registers not
 taken back, PAUSE with E = 0, the second waiting task as in flo32, a limit not loaded) were all found. Not tested: two tasks with floats, or with Lisp stacks.
 
+### The card and the blocks, as they are built
+
+`blocks.fs`, all of it in FORTH. In COMPUTER: `SD-INIT SD-READ SD-WRITE SD-BLOCKS SD-CSD SD-CID SD-INFO`, `NOW NOW!`. In FORTH: `BLOCK BUFFER UPDATE SAVE-BUFFERS
+EMPTY-BUFFERS FLUSH BLOCKS DAMAGED? LOAD THRU \S ?\S \\S ?\\S LIST LINE NEW-SOURCE TITLE CHAIN SHADOW DOC INDEX`, `[IF] [ELSE] [THEN] [DEFINED] [UNDEFINED]`,
+`NEW-VOLUME VOLUME RANGE SET-RANGE STARTUP`, `RECEIVE RECEIVED INSTALL`, `BLK SCR CARD .ERROR`. They do what flo32's `memory.md` and `README.md` say. A new card:
+
+    S" MYCARD" NEW-VOLUME               the volume block with the ranges
+    INSTALL                             the kernel into BOOT; on the PC: make install PORT=COM4
+    1024 RECEIVE                        source blocks; on the PC: make blocks FB=demo.fb FIRST=1024 PORT=COM4
+    1024 LOAD   1024 STARTUP            and COLD LOADs block 1024 from now on
+
+- **A read or a write has three tries**; between them the card is started again. So another card, or one that was stopped in the middle of a block, needs no
+  `SD-INIT`; but the buffers still hold the old card's blocks until `EMPTY-BUFFERS`. The CRC that the card sends with each block is not
+  checked, as in flo32: source blocks have their own.
+- `SD-READ` and `SD-WRITE` give 0 or -33, -34, and want an address that is a multiple of 8.
+- **One task at a time** has the card and the buffers: the facility `CARD`. The words take it themselves and let it go, also after an error. While the card looks
+  for a block or writes, the other tasks run. So **`BLOCK` may do a `PAUSE`**; its address is good until the task's next `BLOCK` or `PAUSE`.
+- `BLK`, `SCR` and the buffer that `UPDATE` means belong to each task. A `TERMINAL` can LOAD, too.
+- **A buffer that a LOAD reads is not taken** for another block; each task counts its own LOADs, 4 bits for each buffer (PINS). When all 16 are in use: -275. So LOADs
+  nest 16 deep, and 15 deep in the same block.
+- **An error in a block says where**: `nosuch ? in block 600 line 5`; line 0 is the first, as in `LIST`. New against flo32. (Only if the
+  same line has caught the same error in a block before, it names that place.)
+- `EVALUATE` sets BLK to 0 while it runs, as FORTH 2012 wants, so a `//` in its text goes to the end of the text's line, not of the block's.
+- **The time** in a source block is `NOW`, the seconds since 2020-01-01. Until the real-time clock has its words, it counts from COLD, or from what `NOW!` sets.
+- **Over the serial port** a bad image is -263, also when no byte comes for half a second; the rest of it is read and thrown away, so FORTH does not
+  interpret it. `send.py` puts a header with load = 0 around a file that is no program; `INSTALL` and the boot loader refuse such a one.
+- `NEW-VOLUME` on a card below 256 MB: SOURCE ends where the card ends.
+- An error message shows an address only for the exception it is about; before, one that a CATCH had taken could leave its address to the next message.
+- `DICT-LIMIT!`, `LISP-LIMIT!` and `NO-SCHEME` are not written yet.
+
+Reading a block takes about 93,000 ticks, 1.9 ms at 50 MHz; 66,000 of them are the bits at 25 MHz.
+
+Tested in simulation, with a model of a card (`../spi/sd_model.v`): 72 tests and 24 typed lines, in two images. Among them a block
+that fails four times, no card, a card of the older kind (SDSC), two tasks that use the buffers at once, images with a wrong byte and without
+an end. Seven mistakes put in on purpose (a buffer taken from a LOAD,
+only one try, a changed block not saved, no facility, ..) were all found. Not tested: a real card; a card that says no to a write; `send.py` with
+FORTH at the other end.
+
 ## The steps
 
 Each is tested in simulation before the next one.
@@ -501,7 +542,8 @@ Each is tested in simulation before the next one.
 3. **Done** (2026-12-27): the peephole and short colon words; the same tests, and the counters before and after ("The peephole, as it is built").
 4. **Done** (2026-12-27): the tasks, timer 0, `MS`, exceptions 7 and 14, and the FORTH heap, from which the tasks have their memory ("The tasks, as
    they are built").
-5. The card, blocks, `LOAD`, the volume, `INSTALL`.
+5. **Done** (2026-12-27): the card, blocks, `LOAD`, the volume, `INSTALL` ("The card and the blocks, as they are built"). The vocabulary FILE
+   (the directories) needs `VOCABULARY` and comes with step 7.
 6. The screen, the keyboard.
 7. The word lists, the assembler and the editor in FORTH.
 8. Floats; `PERF`.
