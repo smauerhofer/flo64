@@ -16,6 +16,7 @@ IPSTACK = $F3F8                 ; the interrupts' stacks
 IRSTACK = $FBF8
 IRQC    = $7000_1000            ; the interrupt controller
 TIMER   = $7000_2000            ; the timers
+PERF    = $7000_4000            ; the performance counters
 KEYBD   = $7000_6000            ; the keyboard and the mouse
 SDCARD  = $7000_7000            ; the microSD card
 SPI0    = $7000_8000            ; SPI bus 0
@@ -470,6 +471,10 @@ ethend:
         MOV2    r28, r12
         CALL    result
 end0:
+        LIT     n_perf
+        CALL    puts
+        CALL    perfs
+        CALL    result
 
         LIT     t_good
         CMPI2   r29, 0
@@ -1472,6 +1477,71 @@ sound4: LDRW3   r4, r8, $18
         GOTO    good
 soundx: GOTO    bad
 
+;
+; the performance counters. They have run since the reset: the six kinds of ticks must add up to TICKS. Then a loop whose counts are known, with
+; MAIN = 1: from the store into CTRL on that starts it, up to the one that ends it. r8 = PERF
+perfs:  LIT     PERF
+        MOVR    r8, T
+        LDRW3   r4, r8, 0
+        CMPI2   r4, 1                   ; CTRL after a reset: RUN
+        B       NE, perfx
+        CALL    persum
+        MOVI2   r4, 7                   ; MAIN, CLEAR, RUN
+        MOVI2   r5, 99
+        GOTO    perf0
+        .align  32                      ; all in one line: no SKIP in between, which would count
+perf0:  STRW3   r4, r8, 0               ; the first instruction that counts, and a store
+perf1:  LDR3    r7, r8, 0               ; CTRL has no 64 bits: 0. The second one: 3 instructions, 100 times
+        CMPI2   r7, 0
+        NEXT2   r5, perf1
+        MOVI2   r4, 0
+        STRW3   r4, r8, 0               ; not this one
+        LDR3    r4, r8, $58             ; INSTRS
+        LIT     302
+        CMPR    T, r4
+        B       NE, perfx
+        LDR3    r4, r8, $60             ; JUMPS: 99 times back
+        CMPI2   r4, 99
+        B       NE, perfx
+        LDR3    r4, r8, $70             ; LOADS
+        CMPI2   r4, 100
+        B       NE, perfx
+        LDR3    r4, r8, $78             ; STORES
+        CMPI2   r4, 1
+        B       NE, perfx
+        LDR3    r4, r8, $20             ; LUWAIT: CMPI2 waits for each load
+        LIT     100
+        CMPR    T, r4
+        B       NE, perfx
+        CALL    persum
+        MOVI2   r4, 3                   ; on they go, from 0
+        STRW3   r4, r8, 0
+        CMPI2   r28, 0
+        RET
+perfx:  GOTO    bad
+
+; stops them; the sum of the six must be TICKS. r28 = 0: it is
+persum: MOVI2   r4, 0
+        STRW3   r4, r8, 0
+        MOV2    r5, r8
+        MOVI2   r7, 0
+        MOVI2   r6, 5
+persu1: LDR3    r4, r5, $10
+        ADD2    r7, r4
+        ADDI2   r5, 8
+        NEXT2   r6, persu1
+        LDR3    r4, r8, 8               ; TICKS
+        CMP2    r4, r7
+        B       NE, perfx
+        CMPI2   r4, 0
+        B       EQ, perfx
+        MOVI2   r6, 14                  ; the others, only for the test bench, which has its own counts
+        MOV2    r5, r8
+persu2: LDR3    r4, r5, $40
+        ADDI2   r5, 8
+        NEXT2   r6, persu2
+        GOTO    good
+
 ; the blitter: a copy of what was stored just before, to another place in the line; a large rectangle, and behind it more commands than the
 ; queue holds, so that exception 14 comes; its interrupt; and a frame with a line into the graphics on the screen. r8 = BLIT
 blits:  LIT     BLIT
@@ -2120,6 +2190,7 @@ n_cells:  .ascii "48 KB of the DDR3 ......... ", 0
 n_wt:     .ascii "the write-through region .. ", 0
 n_video:  .ascii "the video unit: a screen .. ", 0
 n_sound:  .ascii "the sound, then a tone .... ", 0
+n_perf:   .ascii "the performance counters ... ", 0
 n_blit:   .ascii "the blitter ............... ", 0
 t_screen: .ascii "flo64: text, graphics, sprites, copper", 0
 n_dcode:  .ascii "code written in the DDR3 .. ", 0

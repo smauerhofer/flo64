@@ -54,6 +54,10 @@ module cpu (
     input  wire         io_ready,
     input  wire         io_full,
 
+    // ---- the performance counters (perf.v)
+    output reg  [17:0]  perf,
+    output wire [1:0]   m_perf,
+
     output wire [12:0]  st
 );
     // ================================================================ stage 1
@@ -65,7 +69,7 @@ module cpu (
     wire [31:0] f_pc, f_instr, f_next_instr;
     wire [38:0] f_p, f_next_p;
     wire [63:0] t, s, r, l;
-    wire        r_free, f_store, f_line_sel;
+    wire        r_free, f_store, f_line_sel, f_lacks;
     wire [31:5] f_next_line;
     wire        x_valid, x_load, x_store;
     wire [63:0] x_addr;
@@ -74,7 +78,7 @@ module cpu (
         .redirect_exc(redirect_exc), .redirect_n(redirect_n), .irq_pending(irq & st[4]), .irq_num(irq_num),
         .snoop(snoop), .snoop_line(x_addr[31:5]), .r(r[31:0]), .r_free(r_free), .f_store(f_store),
         .f_valid(f_valid), .f_pc(f_pc), .f_after(f_after), .f_instr(f_instr), .f_inject(f_inject),
-        .f_pred(f_pred), .f_next_instr(f_next_instr), .f_p(f_p), .f_next_p(f_next_p), .f_load(f_load),
+        .f_pred(f_pred), .f_next_instr(f_next_instr), .f_p(f_p), .f_next_p(f_next_p), .f_load(f_load), .f_lacks(f_lacks),
         .line_sel(f_line_sel), .line_addr(line_addr), .line_data(line_data), .line_ready(line_ready),
         .next_line(f_next_line));
     assign      next_line = f_line_sel ? line_addr : f_next_line;     // what line_addr will be
@@ -126,13 +130,14 @@ module cpu (
     wire [63:0] x_result, x2_data, eaddr;
     wire [31:0] x_addr2;
     wire [5:0]  x_rd;
+    wire [4:0]  e_perf;
     execute ex (
         .clk(clk), .reset(reset), .d_valid(d_valid), .d_pc(d_pc), .d_a_use(d_a_use), .d_a_sel(d_a_sel),
         .d_a_data(d_a_data), .d_b_use(d_b_use), .d_b_sel(d_b_sel), .d_b_data(d_b_data), .d_sr(d_sr),
         .d_sr_bank(d_sr_bank), .d_imm(d_imm), .d_control(d_control), .advance(advance),
         .irq(irq), .irq_num(irq_num), .irq_live(irq_live),
         .mem_stall(mem_stall), .mem_hit(mem_hit), .stall_hit(stall_hit), .stall_miss(stall_miss),
-        .fault(fault), .fault_n(fault_n), .eaddr(eaddr), .e_wr_r(e_wr_r),
+        .fault(fault), .fault_n(fault_n), .eaddr(eaddr), .perf(e_perf), .e_wr_r(e_wr_r),
         .fp_en(fp_en), .fp_sel(fp_sel), .fp_data(fp_data),
         .x_mem(x_mem), .x_valid(x_valid), .x_load(x_load), .x_store(x_store), .x_again(x_again), .x_cons(x_cons), .x_two(x_two),
         .x_stack(x_stack), .x_spop(x_spop), .x_spsel(x_spsel), .x_bank(x_bank), .x_adj(x_adj),
@@ -160,7 +165,7 @@ module cpu (
         .clk(clk), .reset(reset), .x_mem(x_mem), .x_valid(x_valid), .x_load(x_load), .x_store(x_store),
         .x_stack(x_stack), .x_spop(x_spop), .x_spsel(x_spsel), .x_bank(x_bank), .x_adj(x_adj), .x_size(x_size),
         .x_signed(x_signed), .x_addr(x_addr[31:0]), .x_slots(x_slots), .x_wdata(x_wdata), .x_scf(x_scf), .fault(fault),
-        .stall(mem_stall), .hit(mem_hit), .stall_hit(stall_hit), .stall_miss(stall_miss), .x_result(x_result), .m_result(m_result), .io_fault(io_fault), .io_blit(io_blit), .hold_code(hold_code),
+        .stall(mem_stall), .hit(mem_hit), .stall_hit(stall_hit), .stall_miss(stall_miss), .x_result(x_result), .m_result(m_result), .io_fault(io_fault), .io_blit(io_blit), .hold_code(hold_code), .perf(m_perf),
         .b_sel(b_sel), .b_we(b_we), .b_line(b_line), .b_addr(b_addr), .b_be(b_be), .b_wdata(b_wdata),
         .b_rdata(b_rdata), .b_ready(b_ready), .q_hit(q_hit), .q_cell(q_cell), .io_sel(io_sel), .io_we(io_we), .io_size(io_size),
         .io_addr(io_addr), .io_wdata(io_wdata), .io_rdata(io_rdata), .io_ready(io_ready), .io_full(io_full));
@@ -173,5 +178,16 @@ module cpu (
         w2_sel  <= x2_sel;
         w_data  <= m_result;
         w2_data <= x2_data;
+    end
+
+    // ================================================================ for the performance counters (perf.v): this tick, in flip-flops
+    // counts: the last step of an instruction of the program; not what fetch puts in, nor an undefined one. main: LEVEL is 0
+    reg         e_counts, x_counts, x_hw, x_main;
+    wire        main = (st[12:6] == 7'd0);
+    always @(posedge clk) begin
+        if (advance)    e_counts <= last & !f_inject & !f_p[21];
+        if (!mem_stall) begin x_counts <= e_counts; x_hw <= e_perf[0]; x_main <= main & !e_perf[0]; end
+        perf <= {main, x_mem & x_addr[30], mem_hit, stall_hit, stall_miss, e_perf[4:1], fault, jump, f_lacks,
+                 x_mem, x_load, x_stack, x_valid & x_counts, x_valid & x_hw, x_main};
     end
 endmodule

@@ -59,6 +59,7 @@ module memaccess (
     output wire         io_fault,
     output wire         io_blit,
     output wire         hold_code,
+    output wire [1:0]   perf,          // for the performance counters (../perf.v): a stack cache writes a line, one reads a line
 
     // ---- the data port
     output reg          b_sel,
@@ -115,6 +116,7 @@ module memaccess (
     wire [255:0] sp_line;
     reg          filling, spilling, loading;               // what the data port does
     wire         b_done = b_sel & b_ready;
+    assign       perf   = {spilling, filling};
     stackcache sc (
         .clk(clk), .reset(reset), .acc(acc), .idle(!x_mem | io_later), .store(x_store), .stack(x_stack),
         .push(x_stack & x_store & ((x_spop == PUSH) | (x_spop == ENTER))), .later(later), .ok(!fault),

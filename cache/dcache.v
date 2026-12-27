@@ -53,6 +53,7 @@ module dcache (
     input  wire [29:12] wt_mask,            // 0 in the bits inside the region
     input  wire         wt_on,
     input  wire         flush,
+    output wire [2:0]   perf,               // for the performance counters (../cpu/perf.v)
     output reg          old,                // something stored there before flush has not gone to the DDR3 yet (../display/blitter.v)
 
     // ---- the DDR3 (../ddr3/ddr3.v)
@@ -204,6 +205,11 @@ module dcache (
             state <= IDLE; o_sel <= 1'b0; i_busy <= 1'b0; last_v <= 1'b0; wb_v <= 1'b0; wb_go <= 1'b0;
         end
     end
+
+    // it works with the DDR3 for stage 4 (in a second tick of LOOK it waits for the write buffer); it asks for a line; a dirty line waits
+    reg          looked;
+    always @(posedge clk) looked <= look;
+    assign perf = {wb_v & !wb_wc, state == ORDER, (state == ORDER) | (state == FILL) | (look & looked)};
 
     always @(posedge clk) old <= !reset & wb_v & (flush | old) & !(!o_sel & wb_go & d_take);
 

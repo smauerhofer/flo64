@@ -63,7 +63,7 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `cpu/stage3` | execute, `execute.v`, and its parts: `alu.v`, `shifter.v`, `count.v`, `cond.v`, `flags.v`, `mul.v`, forwarding `forward.v`, its registers `sread.v`, `stackregs.v`, `limits.v`, `status.v`, `specials.v`; tested by `stage3_tb.v` with `model.py` (the ALU in Python: `alu_model.py`) and by `regs_tb.v`; `make test`, `make timing` |
 | `cache/cache.md` | the I-cache and the D-cache, the write buffer, the write-through region; `make test`, `make speed` |
 | `ddr3/ddr3.md` | the DDR3: Gowin's controller, its settings and pins, `ddr3.v`; the test of the whole 1 GB on the board; `make test`, `make board`, `make load` |
-| `computer/computer.md` | the computer so far: the processor, the boot RAM, the caches, the DDR3, the interrupt controller, the timers, the SD card, the two SPI buses, the SPI flash, the two I2C buses, the interrupt inputs, the keyboard with the mouse, UART0 to UART8, the video unit, the blitter, the sound, Ethernet; the test program `test.s` and its small assembler `asm.py`; `make test`, `make board`, `make load` |
+| `computer/computer.md` | the computer so far: the processor, the boot RAM, the caches, the DDR3, the interrupt controller, the timers, the SD card, the two SPI buses, the SPI flash, the two I2C buses, the interrupt inputs, the keyboard with the mouse, UART0 to UART8, the video unit, the blitter, the sound, Ethernet, the performance counters; the test program `test.s` and its small assembler `asm.py`; `make test`, `make board`, `make load` |
 | `computer/boot.md` | the boot loader `boot.s`, the image it loads (`image.py`), sending one over the serial port (`send.py`), a first one (`hello.s`); `make test-boot`, `make send`, `make burn-image` |
 | `computer/board.md` | the board's registers: version, clock, buttons, LED (not yet built: the buttons' interrupt) |
 | `spi/spi.md`, `i2c/i2c.md` | the SPI buses, the SD card and the flash: `spi.v`, `make -j4 test` (built for the card, both buses and the flash); the I2C buses: `i2c.v`, `make -j4 test` |
@@ -71,7 +71,7 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `cpu/irqc.md` | the interrupt controller, `irqc.v`; its test `irqc_tb.v` runs in `make test` of `cpu/stage1` |
 | `extint/extint.md` | the interrupt inputs: `extint.v`; `make -j4 test` |
 | `cpu/fpu.md` | floating point: numbers, status, exceptions, special results |
-| `cpu/perf.md` | the performance counters (not built yet) |
+| `cpu/perf.md` | the performance counters: `perf.v`; its test `perf_tb.v` runs in `make test` of `cpu/stage1` |
 | `keyboard/keyboard.md` | the keyboard and the mouse through a CH9350 module: `keyboard.v`; `make -j5 test` |
 | `audio/audio.md` | the sound, for the speaker and HDMI: `sound.v`, `speaker.v`; `make -j9 test` |
 | `net/net.md` | Ethernet with a LAN8720 module: `eth.v`, `rmii_rx.v`, `rmii_tx.v`; wiring; `make -j8 test` |

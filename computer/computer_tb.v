@@ -145,6 +145,42 @@ module computer_tb;
         $write("%c", g); $fflush; got[n] = g; n = n + 1; last = {last[71:0], g};
         if (last[47:0] == "FAILED" | last == "unexpected") wrong = wrong + 1;
     end
+    // the performance counters: the same counts from the processor's own wires; compared at each load while they stand still
+    reg  [63:0] pc_n [0:20];
+    reg  [20:0] pc_e, pc_e1;
+    reg  [5:0]  pc_was = 0;
+    reg  [1:0]  pc_gap = 0;
+    reg         pc_own = 0, pc_l0, pc_d, pc_g, pc_g4;
+    integer     pc_seen = 0, pc_still = 0;
+    initial begin pc_e = 0; pc_e1 = 0; for (i = 0; i < 21; i = i + 1) pc_n[i] = 0; end
+    always @(posedge clk) begin : perf_check
+        integer a;
+        // what CTRL says holds from the tick of the store on; so the events of a tick wait for the next one
+        if (reset | (dut.counters.c.w & dut.io_wdata[1])) for (a = 0; a < 21; a = a + 1) pc_n[a] = 0;
+        else for (a = 0; a < 21; a = a + 1) if (pc_e[a] & dut.counters.c.run & (a == 20 | !dut.counters.c.main | ((a == 10 | (a >= 12 & a <= 14)) ? pc_g4 : pc_g))) pc_n[a] = pc_n[a] + 1;
+        pc_still = dut.counters.c.run | reset ? 0 : pc_still + 1;
+        if (dut.pf_ready & !dut.io_we & dut.io_size == 3 & dut.io_addr[11:0] >= 8 & dut.io_addr[11:0] <= 12'hA8 & pc_still > 4) begin
+            pc_seen = pc_seen + 1;
+            if ($test$plusargs("perf")) $write("<%h: %0d>", dut.io_addr[7:0], dut.pf_rdata);
+            if (dut.pf_rdata !== pc_n[dut.io_addr[7:3] - 1]) begin wrong = wrong + 1; $display("counter %h: %0d, must be %0d   WRONG", dut.io_addr[7:0], dut.pf_rdata, pc_n[dut.io_addr[7:3] - 1]); end
+        end
+        // ---- this tick
+        pc_g = (dut.st[12:6] == 0); pc_g4 = pc_own; pc_d = !dut.cpu.mem_stall & !dut.cpu.fault; pc_e = 0;
+        pc_e[0] = 1; pc_e[1] = dut.cpu.ex.go; pc_e[5] = dut.cpu.mem_stall & !dut.cpu.fault; pc_e[2] = dut.cpu.fault | (!dut.cpu.mem_stall & !dut.cpu.ex.valid);
+        pc_e[3] = pc_d & dut.cpu.ex.valid & (dut.cpu.ex.fwd.a.ld | dut.cpu.ex.fwd.b.ld);
+        pc_e[6] = pc_d & dut.cpu.ex.valid & dut.cpu.ex.c_wait & !dut.irq;
+        pc_e[4] = !(pc_e[1] | pc_e[2] | pc_e[3] | pc_e[5] | pc_e[6]);
+        pc_e[7] = pc_e[2] & pc_gap[1]; pc_gap = {pc_gap[0], !dut.cpu.fe.held & dut.cache.ic.i_sel};
+        pc_l0 = (dut.cache.dc.state == 2) | (dut.cache.dc.state == 3) | (dut.cache.dc.state == 1 & dut.cache.dc.looked);
+        pc_e[8] = pc_e[5] & pc_l0; pc_e[9] = pc_e[5] & dut.cpu.mem.io & !pc_l0;
+        pc_e[10] = pc_d & dut.cpu.x_valid & dut.cpu.x_counts;
+        pc_e[11] = dut.cpu.fe.redirect;
+        pc_e[12] = pc_d & dut.cpu.x_mem & (dut.cpu.mem.hit | dut.cpu.x_stack);
+        pc_e[13] = pc_d & dut.cpu.x_mem & !pc_e[12] & dut.cpu.x_load; pc_e[14] = pc_d & dut.cpu.x_mem & !pc_e[12] & dut.cpu.x_store;
+        pc_e[20:15] = {pc_d & dut.cpu.x_valid & dut.cpu.x_vec & dut.cpu.x_hw, {dut.cpu.mem.spilling, dut.cpu.mem.filling, dut.cache.dc.wb_v & !dut.cache.dc.wb_wc, dut.cache.dc.state == 2, dut.cache.ic.i_sel} & ~pc_was[4:0]};
+        pc_was = {1'b0, dut.cpu.mem.spilling, dut.cpu.mem.filling, dut.cache.dc.wb_v & !dut.cache.dc.wb_wc, dut.cache.dc.state == 2, dut.cache.ic.i_sel};
+        if (!dut.cpu.mem_stall) pc_own = pc_g & !dut.cpu.ex.c_hw;       // for what is in stage 4 from the next tick on
+    end
     task put(input [7:0] b);
         begin
             line = 0; #(bit_ns);
@@ -173,6 +209,7 @@ module computer_tb;
         if (spi0_bits != 24 | spi1_bits != 24 | card.blocks_read != card.present | card.blocks_written != 0) begin wrong = wrong + 1;
             $display("SPI bus 0: %0d bits, bus 1: %0d; the card: %0d blocks read, %0d written   WRONG", spi0_bits, spi1_bits, card.blocks_read, card.blocks_written); end
         if (phy.frames != 2 * phy.present | (phy.present & phy.regs[0] != 16'h3300)) begin wrong = wrong + 1; $display("Ethernet: %0d frames, register 0 %h   WRONG", phy.frames, phy.regs[0]); end
+        if (pc_seen < 40) begin wrong = wrong + 1; $display("the counters: %0d loads   WRONG", pc_seen); end
         wrong = wrong + flash.strange + (flash.bytes_read != 0);
         if (spk_on !== 1 | high < 100 | low < 100 | odd > 40 | on_hdmi < 100) begin wrong = wrong + 1; $display("the tone: %0d, %0d, %0d, %0d   WRONG", high, low, odd, on_hdmi); end
         if (led !== 1) begin wrong = wrong + 1; $display("the LED is off   WRONG"); end

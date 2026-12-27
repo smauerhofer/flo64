@@ -109,6 +109,7 @@ module execute (
     output reg         x2_wen,
     output reg  [1:0]  x2_sel,
     output reg  [63:0] x2_data,
+    output wire [4:0]  perf,           // for the performance counters (../perf.v): an instruction is here; it waits; for a load; it is WAIT; INTR for a device
     output wire        e_wr_r,         // the instruction here writes R, or the FPU will (for a RET in fetch)
 
     // ---- the FPU's results, to the register file
@@ -141,7 +142,7 @@ module execute (
     always @(posedge clk) if (advance) begin control <= d_control; pc <= d_pc; end
 
     // ================================================================ the operands
-    wire        valid, waits, load_use, settle, tz;
+    wire        valid, waits, load_use, by_load, settle, tz;
     wire [63:0] a, b, sv, ys, y_cs, y_sh, y_few, tmpl_y, tmpl, tmph, tmp;
     wire [3:0]  fl;
     wire        skip    = c_loop & !tz;
@@ -153,6 +154,7 @@ module execute (
     wire        refuse  = c_hw & !(irq & irq_live & st[4] & (irq_num == a[8:3]));
     wire        act     = go & !refuse & !raise;
     wire        jumping;
+    assign      perf    = {valid, load_use, by_load, c_wait, c_hw};
 
     // mul.v takes a and b in every tick, and gives their product two ticks later;
     // mtick counts the ticks since the operands are there
@@ -173,7 +175,7 @@ module execute (
         .x_valid(x_valid), .x_wen(x_wen), .x_rd(x_rd), .x_result(x_result),
         .x2_wen(x2_wen), .x2_sel(x2_sel), .x2_data(x2_data), .w_data(w_data), .w2_data(w2_data),
         .e_fgo(c_fgo), .e_frd(f_rd), .e_fs(c_fop[5] & c_fop[3]), .pend(pend), .fp_en(fp_en), .fp_sel(fp_sel), .fp_data(fp_data),
-        .e_valid(valid), .e_a(a), .e_b(b), .waits(waits), .load_use(load_use), .advance(advance));
+        .e_valid(valid), .e_a(a), .e_b(b), .waits(waits), .load_use(load_use), .by_load(by_load), .advance(advance));
 
     wire [31:0] ptr, lim, hlim, vec;
     wire        ptr_late, lim_late;

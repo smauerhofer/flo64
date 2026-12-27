@@ -92,9 +92,11 @@ module forward (
     output wire [63:0] e_b,
     output wire        waits,          // an operand is not there yet (a load in stage 4)
     output wire        load_use,
+    output wire        by_load,        // waits, for a load (perf.v)
     output wire        advance         // execute takes decode's instruction at the edge
 );
-    wire a_ld, b_ld;
+    wire a_ld, b_ld, a_by, b_by;
+    assign by_load  = a_by | b_by;
     assign waits    = a_ld | b_ld;
     assign load_use = e_valid & (waits | hold);
     // mem_hit is the latest signal of the processor: all else is worked out before it, for both cases
@@ -112,7 +114,7 @@ module forward (
         .x_wen(x_valid & x_wen), .x_rd(x_rd), .x_result(x_result),
         .x2_wen(x_valid & x2_wen), .x2_sel(x2_sel), .x2_data(x2_data),
         .w_data(w_data), .w2_data(w2_data),
-        .e_fgo(e_valid & e_fgo), .e_frd(e_frd), .e_fs(e_fs), .pend(pend), .fp_en(fp_en), .fp_sel(fp_sel), .fp_data(fp_data), .value(e_a), .waits(a_ld));
+        .e_fgo(e_valid & e_fgo), .e_frd(e_frd), .e_fs(e_fs), .pend(pend), .fp_en(fp_en), .fp_sel(fp_sel), .fp_data(fp_data), .value(e_a), .by_load(a_by), .waits(a_ld));
 
     operand b (.clk(clk), .advance(advance), .mem_stall(mem_stall),
         .is_reg(d_b_use), .sel(d_b_sel), .data(d_b_data),
@@ -120,7 +122,7 @@ module forward (
         .x_wen(x_valid & x_wen), .x_rd(x_rd), .x_result(x_result),
         .x2_wen(x_valid & x2_wen), .x2_sel(x2_sel), .x2_data(x2_data),
         .w_data(w_data), .w2_data(w2_data),
-        .e_fgo(e_valid & e_fgo), .e_frd(e_frd), .e_fs(e_fs), .pend(pend), .fp_en(fp_en), .fp_sel(fp_sel), .fp_data(fp_data), .value(e_b), .waits(b_ld));
+        .e_fgo(e_valid & e_fgo), .e_frd(e_frd), .e_fs(e_fs), .pend(pend), .fp_en(fp_en), .fp_sel(fp_sel), .fp_data(fp_data), .value(e_b), .by_load(b_by), .waits(b_ld));
 endmodule
 
 // operand: one operand of the instruction in execute.
@@ -152,6 +154,7 @@ module operand (
     input  wire [5:0]  fp_sel,
     input  wire [63:0] fp_data,
     output wire [63:0] value,
+    output wire        by_load,
     output wire        waits           // it comes from a load that is in stage 4, or from the FPU
 );
     localparam [4:0] VAL = 5'b00001, X = 5'b00010, X2 = 5'b00100, W = 5'b01000, W2 = 5'b10000;
@@ -174,6 +177,7 @@ module operand (
                  | ({64{from[3]}} & w_data)
                  | ({64{from[4]}} & w2_data);
     assign waits = ld | late;
+    assign by_load = ld;
     wire comes = fp_en & (fp_sel == own);
     // (a wrong instruction may name a register outside the file: it waits for nothing)
     wire hit_f = is_reg & ((e_fgo & ((sel == e_frd) | (e_fs & (sel == 6'h21))))

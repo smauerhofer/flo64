@@ -540,3 +540,5 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-27 | Ethernet is built (`net/net.md`, "How it is built") and in the computer: 16 receive and 4 send buffers, interrupt 6, exception 7 for full send buffers, MDIO in hardware. The module is on J10, pins 23 to 30 and 32. |
 | 2026-12-27 | Ethernet's pins are taken at the falling edge of REF_CLK (flo32: the rising one): so both kinds of LAN8720 modules fit, with their own 50 MHz oscillator or with the clock from the chip. |
 | 2026-12-27 | With Ethernet the bitstream reaches 51.0 MHz, after the video fetch's place counter got a second copy; 304 of 340 block RAMs are used. |
+| 2026-12-27 | The performance counters are built (`cpu/perf.md`, "How it is built") and in the computer: one adder goes round the 21 counters, instead of 21 adders; about 500 LUTs. |
+| 2026-12-27 | No bitstream is built until the board is there. What is added until then is simulated only; its speed is not known. |

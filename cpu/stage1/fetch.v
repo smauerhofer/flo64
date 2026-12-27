@@ -85,6 +85,7 @@ module fetch (
     output reg  [38:0]  f_p,            // what predecode.v says of f_instr
     output wire [38:0]  f_next_p,
     output wire         f_load,
+    output wire         f_lacks,        // the PC's line is not here (../perf.v)
 
     // ---- the line port
     output reg          line_sel,
@@ -105,6 +106,7 @@ module fetch (
     wire [31:5]  after   = pc[31:5] + 27'd1;
     wire [255:0] line    = lines[pc[8:5]];
     wire         held    = valid[pc[8:5]] & (tags[pc[8:5]] == pc[31:9]);
+    assign       f_lacks = !held;
     wire         hit     = held & !(snoop & (snoop_line == pc[31:5]));
     wire         ahead   = valid[after[8:5]] & (tags[after[8:5]] == after[31:9]);
     assign       next_line = hit ? after : pc[31:5];

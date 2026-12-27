@@ -1,12 +1,13 @@
 // computer.v: the flo64 computer, so far: the processor, the boot RAM, the DDR3 with its caches, the
 // board's and the memory's registers, the interrupt controller, the timers, the microSD card, SPI buses 0 and 1,
 // the SPI flash, I2C buses 0 and 1, the interrupt inputs, the keyboard with the mouse, UART0 and UART1 to 8, and
-// the video unit, the blitter, the sound and Ethernet. Not here yet: the other devices (their pages read as 0).
+// the video unit, the blitter, the sound, Ethernet and the performance counters. Pages with nothing behind them read as 0.
 module computer #(
     parameter [31:0] VERSION = 32'h0,
     parameter        CLK_HZ  = 50_000_000,
     parameter        BAUD    = 115_200,
     parameter        KBD_BAUD = 115_200,
+    parameter        PERF = 1,                      // 0: without the performance counters
     parameter        BRD_HZ = CLK_HZ, parameter SD_HZ = CLK_HZ,     // others only in boot_tb.v, for a short simulation
     parameter INIT0 = "", parameter INIT1 = "", parameter INIT2 = "", parameter INIT3 = "",
     parameter FONT0 = "", parameter FONT1 = "", parameter FONT2 = "", parameter FONT3 = "", parameter PALETTE = ""
@@ -72,6 +73,8 @@ module computer #(
     wire         boot_lock, q_hit, snoop, irq, irq_live, wt_old;
     wire [5:0]   irq_num;
     wire [12:0]  st;
+    wire [17:0]  e_perf;                               // for the performance counters
+    wire [5:0]   m_event;
     cpu cpu (
         .clk(clk), .reset(reset), .line_sel(line_sel), .line_addr(line_addr), .line_data(line_data),
         .line_ready(line_ready), .next_line(next_line), .irq(irq), .irq_num(irq_num), .irq_live(irq_live),
@@ -79,7 +82,7 @@ module computer #(
         .b_wdata(b_wdata), .b_rdata(b_rdata), .b_ready(b_ready), .q_index(q_index), .q_addr(q_addr), .q_hit(q_hit), .q_cell(q_cell),
         .snoop(snoop), .io_sel(io_sel), .io_we(io_we),
         .io_size(io_size), .io_addr(io_addr), .io_wdata(io_wdata), .io_rdata(io_rdata), .io_ready(io_ready),
-        .io_full(io_full), .st(st));
+        .io_full(io_full), .perf(e_perf), .m_perf(m_event[5:4]), .st(st));
     bus bus (
         .line_sel(line_sel), .line_addr(line_addr), .line_data(line_data), .line_ready(line_ready),
         .b_sel(b_sel), .b_addr(b_addr), .b_rdata(b_rdata), .b_ready(b_ready),
@@ -100,7 +103,7 @@ module computer #(
         .clk(clk), .reset(reset), .next_line(next_line[29:5]), .l_sel(l_sel), .l_addr(line_addr[29:5]), .l_rdata(l_rdata), .l_ready(l_ready),
         .snoop(snoop), .snoop_line(q_addr[29:5]), .m_sel(m_sel), .b_we(b_we), .b_line(b_line), .b_addr(b_addr[29:3]), .b_be(b_be),
         .b_wdata(b_wdata), .m_rdata(m_rdata), .m_ready(m_ready), .q_index(q_index), .x_addr(q_addr[29:3]), .q_hit(q_hit),
-        .q_cell(q_cell), .wt_base(wt_base), .wt_mask(wt_mask), .wt_on(wt_on), .flush(io_sel), .old(wt_old), .d_sel(d_sel), .d_we(d_we),
+        .q_cell(q_cell), .wt_base(wt_base), .wt_mask(wt_mask), .wt_on(wt_on), .flush(io_sel), .old(wt_old), .perf(m_event[3:0]), .d_sel(d_sel), .d_we(d_we),
         .d_addr(d_addr), .d_wdata(d_wdata), .d_bytes(d_bytes), .d_take(d_take), .d_rvalid(d_rvalid), .d_rdata(d_rdata));
     wire         v_clk, v_sel, v_take, v_valid;         // the video unit's port
     wire [29:5]  v_addr;
@@ -139,6 +142,9 @@ module computer #(
     wire        is_et  = (page == 9'h00E), is_erx = (page == 9'h020) & !io_addr[11], is_etx = (page == 9'h021) & !io_addr[11];     // Ethernet; its two windows
     wire        et_ready, et_full, et_irq;
     wire [63:0] et_rdata;
+    wire        is_pf  = (page == 9'h004);                      // the performance counters
+    wire        pf_ready;
+    wire [63:0] pf_rdata;
     wire        us_ready, us_full;
     wire [8:1]  us_irq;
     wire [31:0] us_rdata;
@@ -186,6 +192,9 @@ module computer #(
         .io_addr(io_addr[11:0]), .io_wdata(io_wdata), .io_rdata(et_rdata), .io_ready(et_ready), .io_full(et_full), .irq(et_irq),
         .eth_ref_clk(eth_ref_clk), .eth_crs_dv(eth_crs_dv), .eth_rxd(eth_rxd), .eth_tx_en(eth_tx_en), .eth_txd(eth_txd),
         .eth_mdc(eth_mdc), .eth_mdo(eth_mdo), .eth_mdo_on(eth_mdo_on), .eth_mdi(eth_mdi));
+    perf #(.ON(PERF)) counters (
+        .clk(clk), .reset(reset), .e_perf(e_perf), .m_event(m_event), .io_sel(io_sel & is_pf), .io_we(io_we), .io_size(io_size),
+        .io_addr(io_addr[11:0]), .io_wdata(io_wdata[2:0]), .io_rdata(pf_rdata), .io_ready(pf_ready));
     blitter blit (
         .clk(clk), .reset(reset), .io_sel(io_sel & is_bl), .io_we(io_we), .io_size(io_size), .io_addr(io_addr[11:0]),
         .io_wdata(io_wdata[31:0]), .io_rdata(bl_rdata), .io_ready(bl_ready), .io_full(bl_full), .irq(bl_irq),
@@ -236,11 +245,11 @@ module computer #(
         .clk(clk), .reset(reset), .lines(lines), .level(st[12:6]), .irq(irq), .irq_num(irq_num), .irq_live(irq_live),
         .io_busy(io_sel), .io_sel(io_sel & is_irq), .io_we(io_we), .io_size(io_size), .io_addr(io_addr[11:0]), .io_wdata(io_wdata),
         .io_rdata(ic_rdata), .io_ready(ic_ready));
-    always @(posedge clk) other_ready <= !reset & io_sel & !is_brd & !is_u0 & !is_mem & !is_irq & !is_tm & !is_sd & !is_s0 & !is_s1 & !is_fl & !is_kb & !is_i0 & !is_i1 & !is_xi & !is_us & !is_vid & !is_bl & !is_so & !is_bank & !is_et & !is_erx & !is_etx & !other_ready;
-    assign io_ready = et_ready | so_ready | brd_ready | u0_ready | mr_ready | ic_ready | tm_ready | sd_ready | s0_ready | s1_ready | fl_ready | kb_ready | i0_ready | i1_ready | xi_ready | us_ready | vid_ready | bl_ready | other_ready;
+    always @(posedge clk) other_ready <= !reset & io_sel & !is_brd & !is_u0 & !is_mem & !is_irq & !is_tm & !is_sd & !is_s0 & !is_s1 & !is_fl & !is_kb & !is_i0 & !is_i1 & !is_xi & !is_us & !is_vid & !is_bl & !is_so & !is_bank & !is_et & !is_erx & !is_etx & !is_pf & !other_ready;
+    assign io_ready = pf_ready | et_ready | so_ready | brd_ready | u0_ready | mr_ready | ic_ready | tm_ready | sd_ready | s0_ready | s1_ready | fl_ready | kb_ready | i0_ready | i1_ready | xi_ready | us_ready | vid_ready | bl_ready | other_ready;
     // whose data it is: from flip-flops. (io_addr stands still from before io_sel until the end, and an answer comes a tick after io_sel at the earliest.)
-    reg  [17:0] from;
-    always @(posedge clk) from <= {is_et | is_erx, is_so | is_bank, is_bl, is_vid, is_us, is_xi, is_i1, is_i0, is_mem, is_u0, is_brd, is_kb, is_fl, is_s1, is_s0, is_sd, is_tm, is_irq};
+    reg  [18:0] from;
+    always @(posedge clk) from <= {is_pf, is_et | is_erx, is_so | is_bank, is_bl, is_vid, is_us, is_xi, is_i1, is_i0, is_mem, is_u0, is_brd, is_kb, is_fl, is_s1, is_s0, is_sd, is_tm, is_irq};
     assign io_rdata =
           ({64{from[0]}} & ic_rdata)
         | ({64{from[1]}} & tm_rdata)
@@ -250,6 +259,7 @@ module computer #(
         | ({64{from[5]}} & fl_rdata)
         | ({64{from[6]}} & kb_rdata)
         | ({64{from[17]}} & et_rdata)
+        | ({64{from[18]}} & pf_rdata)
         | {32'd0, ({32{from[7]}} & brd_rdata)
               | ({32{from[8]}} & u0_rdata)
               | ({32{from[9]}} & mr_rdata)

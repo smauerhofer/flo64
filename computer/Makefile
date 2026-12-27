@@ -28,7 +28,7 @@ SRC      := computer.v board.v memregs.v $(addprefix ../cache/,cache.v dcache.v 
             ../uart/uart.v ../uart/uarts.v ../uart/uart_rx.v ../uart/uart_tx.v ../uart/fifo.v ../timer/timer.v ../spi/spi.v ../keyboard/keyboard.v ../i2c/i2c.v ../extint/extint.v ../audio/sound.v ../audio/speaker.v \
             $(addprefix ../net/,eth.v rmii_rx.v rmii_tx.v crc32.v) \
             $(addprefix ../display/,video.v text.v gfx.v sprites.v copper.v mix.v videofetch.v vram.v raster.v blitter.v blitwalk.v blitdraw.v blitport.v) \
-            $(CPU)/cpu.v $(CPU)/irqc.v $(CPU)/bus.v $(CPU)/stage1/fetch.v \
+            $(CPU)/cpu.v $(CPU)/perf.v $(CPU)/irqc.v $(CPU)/bus.v $(CPU)/stage1/fetch.v \
             $(addprefix $(CPU)/stage2/,decode.v predecode.v constants.v decoder.v sequencer.v regfile.v) \
             $(addprefix $(CPU)/stage3/,execute.v forward.v sread.v alu.v shifter.v count.v mul.v cond.v \
             flags.v stackregs.v limits.v status.v specials.v) $(CPU)/fpu/fpu.v $(CPU)/fpu/divide.v \

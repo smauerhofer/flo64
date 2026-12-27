@@ -1,7 +1,7 @@
 # flo64: the computer
 
 What is built of it so far (2026-12-27): the processor, the boot RAM, the DDR3 with the I-cache and the D-cache,
-the interrupt controller, the timers, the microSD card, the two SPI buses, the SPI flash, the two I2C buses, the interrupt inputs, the keyboard with the mouse, UART0 to UART8, the video unit, the blitter, the sound, Ethernet and a test program. Not yet on the board.
+the interrupt controller, the timers, the microSD card, the two SPI buses, the SPI flash, the two I2C buses, the interrupt inputs, the keyboard with the mouse, UART0 to UART8, the video unit, the blitter, the sound, Ethernet, the performance counters and a test program. Not yet on the board.
 
 | file | |
 |---|---|
@@ -10,6 +10,7 @@ the interrupt controller, the timers, the microSD card, the two SPI buses, the S
 | `../cache`, `../ddr3` | the caches, the DDR3 (`../cache/cache.md`, `../ddr3/ddr3.md`) |
 | `board.v` | the board's registers: VERSION, CLK_HZ, BUTTONS and LED (`board.md`) |
 | `../cpu/irqc.v` | the interrupt controller (`../cpu/irqc.md`) |
+| `../cpu/perf.v` | the performance counters (`../cpu/perf.md`) |
 | `../timer/timer.v` | the four timers and TICKS (`../timer/timer.md`) |
 | `../spi/spi.v` | the microSD card, the SPI buses 0 and 1 and the SPI flash (`../spi/spi.md`) |
 | `../i2c/i2c.v` | the I2C buses 0 and 1 (`../i2c/i2c.md`) |
@@ -31,7 +32,7 @@ the interrupt controller, the timers, the microSD card, the two SPI buses, the S
 
 **Not here yet:**
 
-- The other devices; their pages read as 0. The test program does not set BOOT_LOCK.
+- The buttons' interrupt. Pages with no device read as 0. The test program does not set BOOT_LOCK.
 - The button S1 is always the reset. `board.md` has the rest of the board's registers.
 
 **The reset** lasts 1.3 ms after the FPGA is loaded, and as long as S1 is pressed and 1.3 ms more.
@@ -77,6 +78,7 @@ It runs at once, and again after every reset. On the serial port (115,200 baud, 
     the blitter ............... ok
     code written in the DDR3 .. ok
     tests run from the DDR3 ... ok
+    the performance counters ... ok
     all good. What you type comes back:
 
 The clock is CLK_HZ in hex digits: 50 MHz. If all is good the state LED turns white (`board.md`). Then it sleeps in WAIT, and UART0's
@@ -123,6 +125,9 @@ into the graphics on the screen: so there is one in each repetition of the x XOR
 
 **Ethernet** without a module says "no module", which is no failure. With one it shows the chip's number, `0007C0F1` or the like; then the chip sends back two
 frames that the computer sends to itself, and interrupt 6, RXSTAT and every byte must be right. No cable is needed. FAILED: `../net/net.md`, "On the board".
+
+**The performance counters** have run since the reset: the six kinds of ticks must add up to TICKS. Then they count a loop of 302 instructions. FAILED: a fault of
+the logic or its timing, no wire is involved (`../cpu/perf.md`).
 
 **The sound** gets, silent, 70 samples at once, more than its queue holds, so that exception 7 must come; then it plays 48 samples from bank 0, and DONE and
 interrupt 5 must come. **Then you hear a tone, 436 Hz, for 3 seconds,** on the speaker and in the monitor. FAILED or no tone: `../audio/audio.md`.
@@ -207,6 +212,9 @@ about two thirds of the time of the slow ways is wire. Six areas side by side (2
 | with the sound | 50.5 (18.5 ns) in the new area; 49.3 failed by the DDR3 controller, one area was too small for the block RAMs; three stopped, as one was fast enough | 1 of 3 |
 | with Ethernet | 43.0; 50.4, 48.5, 44.9 failed by the DDR3 controller, too; two areas were too small for the block RAMs | 0 of 6 |
 | the same, the video fetch's place counter doubled, larger areas | 51.0 (18.5 ns) in the new area; five stopped, as one was fast enough | 1 of 1 |
+
+**With the performance counters** (2026-12-27) no bitstream is built yet, and none will be until the board is there. So the numbers above are those without the
+counters (about 500 LUTs more), and whether 50 MHz are still reached is not known: `make tries` first.
 
 **What Ethernet needed.** Its 20 block RAMs did not fit into the old area beside the others. And the video fetch's place counter (`../display/videofetch.v`) goes to
 block RAMs far apart and was also used for the counting: now there is a second one for that, on the DDR3 controller's 100 MHz.
