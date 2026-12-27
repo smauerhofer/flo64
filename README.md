@@ -63,7 +63,7 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `cpu/stage3` | execute, `execute.v`, and its parts: `alu.v`, `shifter.v`, `count.v`, `cond.v`, `flags.v`, `mul.v`, forwarding `forward.v`, its registers `sread.v`, `stackregs.v`, `limits.v`, `status.v`, `specials.v`; tested by `stage3_tb.v` with `model.py` (the ALU in Python: `alu_model.py`) and by `regs_tb.v`; `make test`, `make timing` |
 | `cache/cache.md` | the I-cache and the D-cache, the write buffer, the write-through region; `make test`, `make speed` |
 | `ddr3/ddr3.md` | the DDR3: Gowin's controller, its settings and pins, `ddr3.v`; the test of the whole 1 GB on the board; `make test`, `make board`, `make load` |
-| `computer/computer.md` | the computer so far: the processor, the boot RAM, the caches, the DDR3, the interrupt controller, the timers, the SD card, the two SPI buses, the SPI flash, the two I2C buses, the interrupt inputs, the keyboard with the mouse, UART0 to UART8; the test program `test.s` and its small assembler `asm.py`; `make test`, `make board`, `make load` |
+| `computer/computer.md` | the computer so far: the processor, the boot RAM, the caches, the DDR3, the interrupt controller, the timers, the SD card, the two SPI buses, the SPI flash, the two I2C buses, the interrupt inputs, the keyboard with the mouse, UART0 to UART8, the video unit, the blitter, the sound, Ethernet; the test program `test.s` and its small assembler `asm.py`; `make test`, `make board`, `make load` |
 | `computer/boot.md` | the boot loader `boot.s`, the image it loads (`image.py`), sending one over the serial port (`send.py`), a first one (`hello.s`); `make test-boot`, `make send`, `make burn-image` |
 | `computer/board.md` | the board's registers: version, clock, buttons, LED (not yet built: the buttons' interrupt) |
 | `spi/spi.md`, `i2c/i2c.md` | the SPI buses, the SD card and the flash: `spi.v`, `make -j4 test` (built for the card, both buses and the flash); the I2C buses: `i2c.v`, `make -j4 test` |
@@ -73,13 +73,13 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `cpu/fpu.md` | floating point: numbers, status, exceptions, special results |
 | `cpu/perf.md` | the performance counters (not built yet) |
 | `keyboard/keyboard.md` | the keyboard and the mouse through a CH9350 module: `keyboard.v`; `make -j5 test` |
-| `audio/audio.md` | the sound (not built yet) |
-| `net/net.md` | Ethernet (not built yet) |
+| `audio/audio.md` | the sound, for the speaker and HDMI: `sound.v`, `speaker.v`; `make -j9 test` |
+| `net/net.md` | Ethernet with a LAN8720 module: `eth.v`, `rmii_rx.v`, `rmii_tx.v`; wiring; `make -j8 test` |
 | `timer/timer.md` | the timers and the 64-bit count of the clock: `timer.v`; `make -j4 test` |
 | `uart/uart.md` | the nine serial ports: registers, FIFOs, interrupt, pins; `uart.v`, `uarts.v`, `make -j2 test` |
 | `computer/address-map.md` | the address map: DDR3, boot RAM, the devices |
-| `display/video.md` | the video unit's design: modes, layers, sprites, copper, registers (not built yet) |
-| `display/blitter.md` | the blitter's design: operations, the command queue, registers (not built yet) |
+| `display/video.md` | the video unit's design: modes, layers, sprites, copper, registers, how it is built; all of it built, with the sound on HDMI, and a test picture (`make board`); `make -j9 test` (with Verilator and WSL) |
+| `display/blitter.md` | the blitter: operations, the command queue, registers, how it is built; `make -j2 blits`, `make speed` in `display` |
 
 ## What is where (planned, as in flo32)
 
@@ -107,7 +107,7 @@ Each folder will have its test benches and a `Makefile`, edited directly, in pla
 ## What you need
 
 - A Sipeed Tang Console 138K, a USB-C cable, an HDMI monitor, a microSD card.
-- A CH9350 module (keyboard and mouse) with two resistors (`keyboard/keyboard.md`). Later, optionally a LAN8720 module and a DS3231.
+- A CH9350 module (keyboard and mouse) with two resistors (`keyboard/keyboard.md`). Optionally a LAN8720 module (`net/net.md`), later a DS3231.
 - Gowin EDA (Education edition, free; `IDE/bin` on the PATH for `gw_sh`), the OSS CAD
   Suite for Icarus Verilog and openFPGALoader, `make`, Python 3, the .NET 10 SDK for the
   toolchain.

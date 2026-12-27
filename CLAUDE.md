@@ -2,11 +2,11 @@
 
 ## Where things are
 
-- The project is on the local machine, in `C:\Users\stef\source\flo64`
-  (`/c/Users/stef/source/flo64` in MINGW64). Write files there.
+- The project is on the local machine, in `C:\devl\hardware\flo64`
+  (`/c/devl/hardware/flo64` in MINGW64). Write files there.
 - Do not present files to download, unless they cannot be written directly on the
   computer.
-- Use `/c/Users/stef/source/flo32` for examples of how to build files.
+- Use `/c/devl/hardware/flo32` for examples of how to build files.
 - The board is a Tang Console 138K.
 - The FORTH kernel is on the SD card.
 
@@ -20,3 +20,7 @@
 ## Answers
 
 - At the end of a chat answer, always add the MINGW64 commands, if applicable.
+
+## Additional instructions
+
+- Keep simulations below 30 minutes

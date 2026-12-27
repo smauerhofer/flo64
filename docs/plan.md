@@ -289,8 +289,8 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 3. **The processor on the board** (its design: `../cpu/cpu.md`): flo32's five stages at 64 bits, the multiplier in DSP
    slices, a smoke test in the boot block RAM; then raise the clock.
 4. **The display, several resolutions**: a mode register and a table of timings
-   (640 x 480, 800 x 600, 1024 x 768, 1280 x 720, 1920 x 1080 at 30 Hz), one PLL a pixel
-   clock and a glitch-free switch, the block grid from the mode, line buffers for the
+   (640 x 480, 800 x 600, 1024 x 768, 1280 x 720, 1920 x 1080 at 30 Hz), one PLL whose
+   dividers the mode sets, the block grid from the mode, line buffers for the
    widest mode, 1 to 8 bits through the palette plus 16- and 32-bit colour, HDMI
    sound's N/CTS for each pixel clock.
 5. **The devices**: keyboard (CH9350), Ethernet (LAN8720); the SD card slot; the serial
@@ -336,7 +336,7 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 
    | what | pins | signals |
    |---|---|---|
-   | **Ethernet**, the LAN8720 module (RMII) | 9 | REF_CLK (50 MHz from the module: a clock pin), CRS_DV, RXD0, RXD1, TX_EN, TXD0, TXD1, MDC, MDIO |
+   | **Ethernet**, the LAN8720 module (RMII) | 9 | REF_CLK (50 MHz from the module: a clock pin), CRS_DV, RXD0, RXD1, TX_EN, TXD0, TXD1, MDC, MDIO: J10 pins 23 to 30 and 32 (`../net/net.md`) |
    | **keyboard and mouse**, the CH9350 module, its own serial port | 2 | KBD_TX, KBD_RX (the module's TX may swing to 5 V: a divider, as in flo32) |
    | free | 27 | |
 
@@ -517,3 +517,26 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-26 | With the interrupt inputs the bitstream reaches 51.1 MHz, 3 of 6 placements. |
 | 2026-12-26 | UART1 to 8 are connected (`uart/uarts.v`), on J9's pins 21 to 36, TXn and RXn across from each other. An access to them takes 4 ticks, as a register on each way keeps them off the processor's slow ways. |
 | 2026-12-26 | With UART1 to 8 the bitstream reaches 51.2 MHz, 2 of 6 placements. |
+| 2026-12-26 | Proposed, how the video unit is built (`display/video.md`, "How it is built"): one PLL set anew for each mode instead of a clock switch, a second port at the DDR3 controller for the fetch, all registers on the pixel clock; six steps, HDMI alone first. |
+| 2026-12-26 | The HDMI output is built with a test picture in all five modes (`display/video.md`, "Step 1"): simulated down to the pins, its bitstream made, not yet on the board. The pixel clocks of 640 x 480, 1280 x 720 and 1920 x 1080 are up to 0.11 % off, so that the PLL's last divider is a whole number. |
+| 2026-12-26 | The DDR3 has a second port for the video unit, on the controller's clock (`ddr3/ddr3.md`): many reads on their way at once; the processor gets one order in after 16 of its lines. |
+| 2026-12-26 | The text layer is built (`display/video.md`, "Step 2") and in the computer: registers, fonts, palette, interrupts 1 and 4. The registers are on the processor's clock, not the pixel clock, which stands for 20 ms after a new MODE. The text is off after reset, as the DDR3 holds anything until it is written. |
+| 2026-12-26 | With the text layer the bitstream reaches 50.4 MHz, 1 of 6 placements. The slowest ways are the processor's. |
+| 2026-12-26 | The graphics layer is built (`display/video.md`, "Step 3") and in the computer: six formats, alpha, scrolling, its viewport, the cells' flags GFX and FRONT. GFX_VW from 64 pixels, GFX_VH from 32 lines on. A line behind plain text is not fetched. |
+| 2026-12-26 | A load from the store buffer takes 2 ticks, not 1 (`cpu/cpu.md`): the comparison of the addresses was in nearly all of the processor's slowest ways. |
+| 2026-12-26 | With the graphics layer the bitstream reaches 50.4 MHz, 1 of 6 placements, after four ways were shortened (`computer/computer.md`, "The speed"). |
+| 2026-12-26 | The sprites are built (`display/video.md`, "Step 4") and in the computer: 128, 32 on a line. They are drawn from the front to the back into a line buffer, 4 pixels a tick; the rounding differs a little from "back to front". OVERFLOW also says that a line had too many pixels for its time. SB_COLL gets only the front sprite of a pixel. |
+| 2026-12-26 | The video unit's tests run with Verilator, compiled in WSL (`display/verilate.sh`), about 200 times as fast as with Icarus Verilog. |
+| 2026-12-26 | With the sprites the bitstream reaches 50.0 MHz, 1 of 6 placements, after two ways at the pixel clock were shortened. The slowest ways are the processor's. 264 of 340 block RAMs are used. |
+| 2026-12-26 | The copper is built (`display/video.md`, "Step 5"): on the processor's clock, 2 ticks a command, up to 80 MOVEs in the shortest blank. It writes BACK, the layers' registers and the palette, nothing else. A line keeps the format and the size it was fetched with, so FMT, bases and scrolling may change from line to line. |
+| 2026-12-26 | With the copper the bitstream reaches 50.8 MHz, after two of the processor's ways were shortened: the predecoder no longer waits for the choice of an interrupt, and the ALU's late signal has copies. 268 of 340 block RAMs are used. |
+| 2026-12-27 | The blitter is built (`display/blitter.md`, "How it is built") and in the computer: ten operations, a queue of 16, interrupt 7, exception 14. It runs on the processor's clock and has a third port at the DDR3 controller. |
+| 2026-12-27 | What the blitter's description left open: a command ends at the first line outside its region (ERROR); BUSY includes the commands that wait; bases are multiples of a pixel's size; rows of the destination that lie over each other are undefined in COPY, BLEND and ROP. |
+| 2026-12-27 | No simulation is to take longer than 30 minutes. The whole computer and the boot loader now run with Verilator (`computer/computer.md`, "The simulation"): 10 seconds and 1 minute, not 20 to 30 and 10 minutes. |
+| 2026-12-27 | With the blitter the bitstream reaches 50.4 MHz, after the shifter, the predecoder and the adder's carry in were kept apart in synthesis (`cpu/cpu.md`). The shifter has half the LUTs now. 51 % of the chip's logic is used. |
+| 2026-12-27 | The sound is built (`audio/audio.md`, "How it is built") and in the computer: queue, two banks, tone, volume, any rate, interrupt 5, exception 7 for a full queue. The amplifier's type is not known; the wires carry the sample in both usual formats at once. |
+| 2026-12-27 | HDMI carries the sound in all five modes (`display/video.md`, "Step 6"). While the sound's HDMI bit is 0 the signal stays DVI, so that every monitor has a picture. |
+| 2026-12-27 | With the sound the bitstream reaches 50.5 MHz; 284 of 340 block RAMs are used. A PLL outside its range (Gowin only warns) no longer gives a bitstream. |
+| 2026-12-27 | Ethernet is built (`net/net.md`, "How it is built") and in the computer: 16 receive and 4 send buffers, interrupt 6, exception 7 for full send buffers, MDIO in hardware. The module is on J10, pins 23 to 30 and 32. |
+| 2026-12-27 | Ethernet's pins are taken at the falling edge of REF_CLK (flo32: the rising one): so both kinds of LAN8720 modules fit, with their own 50 MHz oscillator or with the clock from the chip. |
+| 2026-12-27 | With Ethernet the bitstream reaches 51.0 MHz, after the video fetch's place counter got a second copy; 304 of 340 block RAMs are used. |

@@ -13,15 +13,17 @@ module boot_tb;
     wire flash_clk, flash_mosi, flash_cs_n, flash_miso;
     wire tx, sd_clk, sd_mosi, sd_cs_n, sd_miso;
     always #10 clk = !clk;
-    computer #(.VERSION(32'h2026_1224), .BAUD(BAUD), .INIT0("build/boot0.hex"), .INIT1("build/boot1.hex"),
-        .INIT2("build/boot2.hex"), .INIT3("build/boot3.hex")) dut (
+    // the loader's second lasts 1.2 ms, and the card starts at 12.5 MHz, not 400 kHz
+    computer #(.VERSION(32'h2026_1224), .BAUD(BAUD), .BRD_HZ(60_000), .SD_HZ(1_600_000), .INIT0("build/boot0.hex"), .INIT1("build/boot1.hex"),
+        .INIT2("build/boot2.hex"), .INIT3("build/boot3.hex"),
+        .FONT0("build/font0.hex"), .FONT1("build/font1.hex"), .FONT2("build/font2.hex"), .FONT3("build/font3.hex"), .PALETTE("../display/palette.hex")) dut (
         .clk(clk), .reset(reset), .buttons({s2, 1'b0}), .led(), .uart_rx(line), .uart_tx(tx), .uarts_rx(8'hFF),
         .sd_clk(sd_clk), .sd_mosi(sd_mosi), .sd_cs_n(sd_cs_n), .sd_miso(sd_miso), .spi0_miso(1'b1), .spi1_miso(1'b1),
-        .flash_clk(flash_clk), .flash_mosi(flash_mosi), .flash_cs_n(flash_cs_n), .flash_miso(flash_miso), .xint(18'h3FFFF), .i2c0_scl(1'b1), .i2c0_sda(1'b1), .i2c1_scl(1'b1), .i2c1_sda(1'b1), .kbd_rx(1'b1));
-    defparam dut.brd.CLK_HZ = 60_000;               // the loader's second: 1.2 ms
-    defparam dut.sd.CLK_HZ  = 1_600_000;            // the card starts at 12.5 MHz, not 400 kHz
+        .flash_clk(flash_clk), .flash_mosi(flash_mosi), .flash_cs_n(flash_cs_n), .flash_miso(flash_miso), .xint(18'h3FFFF), .i2c0_scl(1'b1), .i2c0_sda(1'b1), .i2c1_scl(1'b1), .i2c1_sda(1'b1), .kbd_rx(1'b1),
+        .eth_ref_clk(1'b0), .eth_crs_dv(1'b0), .eth_rxd(2'b00), .eth_mdi(1'b1));
     sd_model #(.SIZE(SIZE)) card (.sclk(sd_clk), .cs_n(sd_cs_n), .mosi(sd_mosi), .miso(sd_miso));
 
+    initial dut.video.clocks.still = 1;            // the picture's clock stands: nobody looks
     flash_model flash (.sclk(flash_clk), .cs_n(flash_cs_n), .mosi(flash_mosi), .miso(flash_miso));
 
     reg [8*64-1:0] name;
@@ -112,7 +114,7 @@ module boot_tb;
     end
     // nothing on any wire for 4 ms: it hangs. (The longest pause is the loader's 2 seconds for the DDR3, 2.4 ms)
     time    alive = 0;
-    always @(tx or line or sd_clk or flash_clk or reset) alive = $time;
+    always begin @(tx or line or sd_clk or flash_clk or reset); alive = $time; end       // (so Verilator waits; "always @(..)" it takes for logic)
     always begin #100_000 if ($time - alive > 4_000_000) done("HANGS"); end
     // the longest image here has 70 blocks: a loader that reads on and on is wrong too
     always @(card.blocks_read) if (card.blocks_read > 100) done("READS ON AND ON");

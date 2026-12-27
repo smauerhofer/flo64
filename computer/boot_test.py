@@ -131,11 +131,11 @@ if __name__ == "__main__":
                 file = "%s%s_%s.bin" % (B, name, "card" if k < 0 else k)
                 open(file, "wb").write(data)
                 args.append("+card=" + file if k < 0 else "+ser%d=%s" % (k, file))
-            going[name] = subprocess.Popen(["vvp", "-n", "build/boot_tb.vvp"] + args, stdout=open(B + name + ".txt", "w"))
+            going[name] = subprocess.Popen(["wsl", "--", "timeout", "300", "build/vl_boot/run"] + args, stdout=open(B + name + ".txt", "w"))
         time.sleep(0.2)
         for name in [n for n in going if going[n].poll() is not None]:
             del going[name]
-            text = "".join(l for l in open(B + name + ".txt", errors="replace") if "$finish" not in l and "VCD" not in l)
+            text = "".join(l for l in open(B + name + ".txt", errors="replace") if "$finish" not in l and "VCD" not in l and not l.startswith("- "))
             if text == RUNS[name][3]:
                 print("%-10s ok" % name, flush=True)
             else:

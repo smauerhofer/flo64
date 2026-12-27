@@ -165,3 +165,47 @@ IO_LOC  "kbd_tx" V17;
 IO_PORT "kbd_tx" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
 
 // place.py adds the area of the chip that is free (computer.md, "The speed").
+
+// HDMI (../display/video.md). 0 blue, 1 green, 2 red, 3 the clock
+IO_LOC  "tmds_p[0]" J14,H14;
+IO_PORT "tmds_p[0]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "tmds_p[1]" J15,H15;
+IO_PORT "tmds_p[1]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "tmds_p[2]" K17,J17;
+IO_PORT "tmds_p[2]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "tmds_p[3]" G15,G16;
+IO_PORT "tmds_p[3]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// the switch for the 499 ohms to ground
+IO_LOC  "hdmi_psv" K14;
+IO_PORT "hdmi_psv" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// the speaker's amplifier: I2S_BCLK, I2S_LRCK, I2S_DOUT, PA_EN in the schematic (../audio/audio.md)
+IO_LOC  "spk_bck" Y17;
+IO_PORT "spk_bck" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "spk_ws" AB17;
+IO_PORT "spk_ws" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "spk_din" AA16;
+IO_PORT "spk_din" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "spk_on" Y14;
+IO_PORT "spk_on" IO_TYPE=LVCMOS33 PULL_MODE=DOWN DRIVE=8 BANK_VCCIO=3.3;
+
+// the LAN8720 module on J10, pins 23 to 30, and 32 for the clock (../net/net.md)
+IO_LOC  "eth_ref_clk" Y18;
+IO_PORT "eth_ref_clk" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "eth_crs_dv" AB22;
+IO_PORT "eth_crs_dv" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "eth_rxd[0]" AB21;
+IO_PORT "eth_rxd[0]" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "eth_rxd[1]" AA21;
+IO_PORT "eth_rxd[1]" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "eth_tx_en" AA20;
+IO_PORT "eth_tx_en" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "eth_txd[0]" AB20;
+IO_PORT "eth_txd[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "eth_txd[1]" AA19;
+IO_PORT "eth_txd[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "eth_mdc" AA18;
+IO_PORT "eth_mdc" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "eth_mdio" AB18;
+IO_PORT "eth_mdio" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;

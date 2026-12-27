@@ -18,13 +18,33 @@ module computer_tb;
     i2c_model #(.ADDRESS(7'h57)) eeprom (.scl(scl), .sda(sda));
     defparam dut.i2c0.DIV_INIT = 16;               // faster than any device, for a short simulation
     defparam dut.i2c1.DIV_INIT = 16;
+    // the Ethernet module
+    wire        eth_clk, eth_dv, eth_en, mdc, mdo, mdo_on;
+    wire [1:0]  eth_rxd, eth_txd;
+    tri1        mdio;
+    assign      mdio = mdo_on ? mdo : 1'bz;
+    phy_model #(.ADDRESS(0)) phy (.ref_clk(eth_clk), .crs_dv(eth_dv), .rxd(eth_rxd), .tx_en(eth_en), .txd(eth_txd), .mdc(mdc), .mdio(mdio));
+    // the speaker: the test program's tone, read as an I2S chip does it
+    wire        spk_bck, spk_ws, spk_din, spk_on;
+    reg  [32:0] spk = 0;
+    reg         spk_was = 0;
+    integer     high = 0, low = 0, odd = 0 /* the queue's last samples are in the tone's first */, on_hdmi = 0;
+    always @(posedge spk_bck) begin
+        spk = {spk[31:0], spk_din};
+        if (spk_ws != spk_was & spk_on) begin
+            if (spk[31:17] == 15'h0FA0 >> 1) high = high + 1; else if (spk[31:17] == 15'h7830) low = low + 1; else odd = odd + 1;     // 4000, -4000
+        end
+        spk_was = spk_ws;
+    end
+    always @(dut.snd_new) if (dut.snd_on & (dut.snd_sample == 32'h0FA0_0FA0 | dut.snd_sample == 32'hF060_F060)) on_hdmi = on_hdmi + 1;
     wire [8:1]  us_tx;
     integer     m, spi0_bits = 0, spi1_bits = 0;
     reg         kbd = 1;
     wire        kbd_tx, led;
     always #10 clk = !clk;
     computer #(.VERSION(32'h2026_1226), .BAUD(BAUD), .KBD_BAUD(BAUD), .INIT0("build/test0.hex"), .INIT1("build/test1.hex"),
-        .INIT2("build/test2.hex"), .INIT3("build/test3.hex")) dut (
+        .INIT2("build/test2.hex"), .INIT3("build/test3.hex"),
+        .FONT0("build/font0.hex"), .FONT1("build/font1.hex"), .FONT2("build/font2.hex"), .FONT3("build/font3.hex"), .PALETTE("../display/palette.hex")) dut (
         .clk(clk), .reset(reset), .buttons(2'b00), .led(led), .uart_rx(line), .uart_tx(tx),
         .uarts_rx(us_tx | 8'b0001_0010), .uarts_tx(us_tx),            // a wire from TX to RX, but not at 2 and 5
         .sd_clk(sd_clk), .sd_mosi(sd_mosi), .sd_cs_n(sd_cs_n), .sd_miso(sd_miso), .spi0_clk(spi0_clk), .spi0_mosi(spi0_mosi),
@@ -33,7 +53,8 @@ module computer_tb;
         .flash_clk(flash_clk), .flash_mosi(flash_mosi), .flash_cs_n(flash_cs_n), .flash_miso(flash_miso),
         .i2c0_scl_low(scl_low), .i2c0_sda_low(sda_low), .i2c0_scl(scl), .i2c0_sda(sda),
         .i2c1_scl_low(scl1_low), .i2c1_sda_low(sda1_low), .i2c1_scl(!scl1_low), .i2c1_sda(!sda1_low),
-        .xint(18'h2A5F7), .kbd_rx(kbd), .kbd_tx(kbd_tx));
+        .eth_ref_clk(eth_clk), .eth_crs_dv(eth_dv), .eth_rxd(eth_rxd), .eth_tx_en(eth_en), .eth_txd(eth_txd), .eth_mdc(mdc), .eth_mdo(mdo), .eth_mdo_on(mdo_on), .eth_mdi(mdio),
+        .spk_bck(spk_bck), .spk_ws(spk_ws), .spk_din(spk_din), .spk_on(spk_on), .xint(18'h2A5F7), .kbd_rx(kbd), .kbd_tx(kbd_tx));
     flash_model flash (.sclk(flash_clk), .cs_n(flash_cs_n), .mosi(flash_mosi), .miso(flash_miso));
     initial flash.asleep = 1;
     // the microSD card, and what goes out on SPI bus 0
@@ -59,8 +80,56 @@ module computer_tb;
             kbd = 1; #(bit_ns);
         end
     endtask
-    initial if ($test$plusargs("nocard")) card.present = 0;       // make test-nocard
     integer     j, k, i, c, n = 0, wrong = 0, ticks = 0, full = 0, quick = 0, taken = 0, refused = 0;
+    // the picture: after the test program's frame interrupt the first 6 rows of its screen, of 16 lines each (SCALE x2)
+    integer      X = 0, Y = 0, seen = 0, dots = 0, p, code, h;
+    reg [31:0]   must, under;
+    integer      rest, sp, sx, sy, mixed = 0;
+    reg [23:0]   sum;
+    reg          watch = 0, was = 0;
+    reg [8*38-1:0] title = "flo64: text, graphics, sprites, copper";
+    reg [7:0]    rowbits;
+    // +dump: the whole frame into build/screen.hex, and that is all (make screen)
+    integer      dump = 0, lines = 96;
+    initial if ($test$plusargs("dump")) begin dump = $fopen("build/screen.hex", "w"); lines = 720; end
+    // the pixel clock stands, to save time, until the test program sets the mode, and when enough is seen
+    initial dut.video.clocks.still = 1;
+    always @(posedge dut.video.again) dut.video.clocks.still = 0;
+    always @(seen) if (seen == lines) dut.video.clocks.still = 1;
+    always @(posedge dut.video.loaded) watch = 1;
+    always @(posedge dut.video.pix) if (watch & seen < lines) begin
+        if (dut.video.t_visible) begin
+            // the copper: colour 32 is another one every 8 lines
+            if (X == 0 & dut.video.pal.ram[32] !== 32'hFF00_0010 + Y / 8 * 32'h0001_0002) begin wrong = wrong + 1; $display("the copper, line %0d: %h   WRONG", Y, dut.video.pal.ram[32]); end
+            p = X / 16; code = 32;                                  // the cell of the row
+            if (Y < 16 & p < 38) code = title[8 * (37 - p) +: 8];
+            if (Y >= 32 & p < 64) code = (Y / 16 - 2) * 64 + p;
+            code = code * 4 + (Y / 2 % 8) / 4;
+            case (Y / 2 % 4) 0: rowbits = dut.video.f0.ram[code]; 1: rowbits = dut.video.f1.ram[code]; 2: rowbits = dut.video.f2.ram[code]; default: rowbits = dut.video.f3.ram[code]; endcase
+            if ((Y < 16 & p < 38) | (Y >= 32 & p < 64)) begin
+                code = rowbits[7 - X / 2 % 8] ? 240 : 32; dots = dots + (code == 240); must = dut.video.pal.ram[code];
+            end else begin                                          // the graphics over colour 32
+                must = dut.video.pal.ram[(X / 2 % 256) ^ (Y / 2 % 64)]; code = must[31:24] + must[31]; under = dut.video.pal.ram[32];
+                for (h = 0; h < 3; h = h + 1) must[8*h +: 8] = (must[8*h +: 8] * code + under[8*h +: 8] * (256 - code)) / 256;
+            end
+            // the 8 sprites, from the front one back: 32 x 32 at 520 + 12 n, 2 + 2 n, the graphics' first pixels, colours 32 n on, ALPHA 192
+            rest = 256; sum = 0;
+            for (sp = 0; sp < 8; sp = sp + 1) begin
+                sx = X / 2 - 520 - 12 * sp; sy = Y / 2 - 2 - 2 * sp;
+                if (sx >= 0 & sx < 32 & sy >= 0 & sy < 32 & sx != sy) begin
+                    under = dut.video.pal.ram[((sx ^ sy) + 32 * sp) & 255]; code = under[31:24] * 193 / 256; code = rest * (code + code / 128) / 256;
+                    for (h = 0; h < 3; h = h + 1) sum[8*h +: 8] = sum[8*h +: 8] + code * under[8*h +: 8] / 256;
+                    rest = rest - code; mixed = mixed + 1;
+                end
+            end
+            for (h = 0; h < 3; h = h + 1) must[8*h +: 8] = sum[8*h +: 8] + rest * must[8*h +: 8] / 256;
+            if (dump != 0) $fwrite(dump, "%06x\n", dut.video.rgb);
+            else if (dut.video.rgb !== must[23:0]) begin wrong = wrong + 1; if (wrong < 9) $display("the picture, %0d, %0d   WRONG", X, Y); end
+            X = X + 1;
+        end else if (was) begin X = 0; Y = Y + 1; seen = seen + 1; if (dump != 0 & seen == lines) begin $fclose(dump); $finish; end end
+        was = dut.video.t_visible;
+    end
+    initial if ($test$plusargs("nocard")) begin card.present = 0; phy.present = 0; end       // make test-nocard
     reg [7:0]   g;
     reg [8*10-1:0] last = 0;
     reg [7:0]   got [0:4095];
@@ -103,7 +172,9 @@ module computer_tb;
         for (i = 0; i < 9; i = i + 1) if (got[x0 + i] !== inputs[8*(8 - i) +: 8]) begin wrong = wrong + 1; $display("the interrupt inputs: %c   WRONG", got[x0 + i]); end
         if (spi0_bits != 24 | spi1_bits != 24 | card.blocks_read != card.present | card.blocks_written != 0) begin wrong = wrong + 1;
             $display("SPI bus 0: %0d bits, bus 1: %0d; the card: %0d blocks read, %0d written   WRONG", spi0_bits, spi1_bits, card.blocks_read, card.blocks_written); end
+        if (phy.frames != 2 * phy.present | (phy.present & phy.regs[0] != 16'h3300)) begin wrong = wrong + 1; $display("Ethernet: %0d frames, register 0 %h   WRONG", phy.frames, phy.regs[0]); end
         wrong = wrong + flash.strange + (flash.bytes_read != 0);
+        if (spk_on !== 1 | high < 100 | low < 100 | odd > 40 | on_hdmi < 100) begin wrong = wrong + 1; $display("the tone: %0d, %0d, %0d, %0d   WRONG", high, low, odd, on_hdmi); end
         if (led !== 1) begin wrong = wrong + 1; $display("the LED is off   WRONG"); end
         i = n;
         for (c = 11; c >= 0; c = c - 1) put(text[8*c +: 8]);
@@ -121,6 +192,7 @@ module computer_tb;
         usb({24'h57AB02, 32'h01_05_FE_01}, 7);
         #(400 * bit_ns); if (last !== {"FFFE0005", 16'h0D0A}) begin wrong = wrong + 1; $display("the mouse   WRONG"); end
         wrong = wrong + dut.mem.mc.wrong;
+        wait (seen == lines); if (dots < 5000 | mixed < 10000) begin wrong = wrong + 1; $display("the picture is empty   WRONG"); end
         reset = 1; repeat (5) @(posedge clk); #1 reset = 0; last = 0;
         wait (last[39:0] == "flo64");
         #(20 * bit_ns);

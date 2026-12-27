@@ -29,6 +29,15 @@ COPY    = $0002_0000            ; in the DDR3: this program once more,
 CELLS   = $0010_0000            ; 48 KB, more than the D-cache holds,
 CODE    = $0003_4000            ; code that is written there,
 STACKS  = $0020_0000            ; the stacks
+PIXELS  = $3C10_0000            ; the test's graphics
+VIDEO   = $7010_0000            ; the video unit
+BLIT    = $7000_F000            ; the blitter
+SOUND   = $7000_5000            ; the sound
+BANKS   = $7003_0000            ; its two banks
+ETH     = $7000_E000            ; Ethernet
+ETHRX   = $7002_0000            ; its receive window
+ETHTX   = $7002_1000            ; its send window
+DRAWN   = $3C20_0000            ; where the test of it draws
 WT      = $3C00_0000            ; the write-through region
 HARMONIC = $400CC82BBAB7A28B ; 1/20 + 1/19 + .. + 1, as a float
 
@@ -54,9 +63,17 @@ HARMONIC = $400CC82BBAB7A28B ; 1/20 + 1/19 + .. + 1, as a float
         GOTO    unexpected
         .org    48              ; a division by 0, by an instruction of 4 bytes
         GOTO    exc6
-        .rept   11
+        .rept   6
         .org    8 * (# + 8)
         LIT     # + 8
+        GOTO    unexpected
+        .endr
+        .org    8 * 14          ; the blitter's queue is full: RTI runs the store again
+        INCR    r25
+        RTI
+        .rept   4
+        .org    8 * (# + 15)
+        LIT     # + 15
         GOTO    unexpected
         .endr
         .org    8 * 19          ; a float divided by 0, by one of 4 bytes
@@ -378,6 +395,20 @@ cardend:
         CALL    puts
         CALL    keys
         CALL    result
+        LIT     n_eth
+        CALL    puts
+        CALL    ether
+        LIT     t_nomod                 ; no module: not a failure
+        CMPI2   r28, 2
+        B       EQ, nomod
+        CALL    result
+        GOTO    ethend
+nomod:  CALL    puts
+ethend:
+        LIT     n_sound
+        CALL    puts
+        CALL    sounds
+        CALL    result
 
         LIT     n_ready         ; the DDR3. Not ready: none of its tests, a load would wait for ever
         CALL    puts
@@ -396,6 +427,14 @@ cardend:
         LIT     n_wt
         CALL    puts
         CALL    through
+        CALL    result
+        LIT     n_video
+        CALL    puts
+        CALL    video
+        CALL    result
+        LIT     n_blit
+        CALL    puts
+        CALL    blits
         CALL    result
         LIT     n_dcode
         CALL    puts
@@ -1031,6 +1070,554 @@ wt1:    STRB    r5, r4
         B       NE, bad
         GOTO    good
 
+; a screen of text, 80 x 45 cells at WT: a line of text, the 256 characters, the 256 colours, and cells that flash; and behind it, where the
+; cells have the flag GFX (all that are not written), graphics: x XOR y in 256 colours, 256 x 64, again and again. Then the first
+; vertical blank must hand the registers over. A new mode starts the picture anew, so that comes soon. r8 = VIDEO, r5 = the cell
+video:  LIT     VIDEO
+        MOVR    r8, T
+        LDRW3   r4, r8, 0               ; ID
+        CMPI2   r4, 4
+        B       NE, bad
+        LIT     WT
+        MOVR    r5, T
+        LIT     $F020_2020              ; blanks, white on dark grey, with GFX
+        MOVR    r4, T
+        LIT     80 * 45 - 1
+        MOVR    r6, T
+video1: STRW3   r4, r5, 0
+        ADDI2   r5, 4
+        NEXT2   r6, video1
+        LIT     WT
+        MOVR    r5, T
+        LIT     $F020_0000
+        MOVR    r7, T
+        LIT     t_screen
+        MOVR    r1, T
+video2: LDRB    r2, r1
+        CMPI2   r2, 0
+        B       EQ, video3
+        MOVR    T, r2
+        ORR     T, r7
+        STRW3   T, r5, 0
+        ADDI2   r5, 4
+        INCR    r1
+        GOTO    video2
+video3: LIT     WT + 2 * 320            ; rows 2 .. 5: the characters, 64 a row
+        MOVR    r5, T
+        LIT     WT + 8 * 320            ; rows 8 .. 11: the colours, as the paper of blanks
+        MOVR    r6, T
+        LIT     WT + 14 * 320           ; row 14: half of 64 characters flash, half blink
+        MOVR    r3, T
+        MOVI2   r4, 0
+video4: MOVR    T, r4
+        ORR     T, r7
+        STRW3   T, r5, 0
+        MOVR    T, r4
+        LSLI    16
+        STRW3   T, r6, 0
+        MOVR    T, r4
+        CMPI2   T, 64
+        B       CS, video6
+        MOVI2   r9, 32
+        ANDR    T, r9
+        LSLI    9                       ; FLASH, bit 14
+        CMPI2   T, 0
+        B       NE, video5
+        LIT     $8000                   ; BLINK
+video5: ADDI2   T, 32                   ; from the blank on
+        ADDR    T, r4
+        ORR     T, r7
+        STRW3   T, r3, 0
+        ADDI2   r3, 4
+video6: ADDI2   r5, 4
+        ADDI2   r6, 4
+        INCR    r4
+        MOVR    T, r4
+        MOVI2   r9, 63
+        ANDR    T, r9
+        CMPI2   T, 0
+        B       NE, video7
+        ADDI2   r5, 64                  ; 16 cells to the next row
+        ADDI2   r6, 64
+video7: MOVR    T, r4
+        LSRI    8
+        CMPI2   T, 0
+        B       EQ, video4
+        LIT     PIXELS                  ; 8 pixels a store
+        MOVR    r5, T
+        LIT     $0706_0504_0302_0100    ; x = 0 .. 7
+        MOVR    r3, T
+        MOVI2   r4, 0                   ; r4 = the store's number: y * 32 + x / 8
+video10: MOVR   T, r4
+        MOVI2   r9, 31
+        ANDR    T, r9
+        LSLI    3
+        MOVR    r6, T                   ; x
+        MOVR    T, r4
+        LSRI    5
+        XORR    T, r6                   ; x XOR y, in all 8 bytes
+        MOVR    r6, T
+        LSLI    8
+        ORR     T, r6
+        MOVR    r6, T
+        LSLI    16
+        ORR     T, r6
+        MOVR    r6, T
+        LSLI    32
+        ORR     T, r6
+        XORR    T, r3
+        STR     T, r5
+        INCWR   r5
+        INCR    r4
+        MOVR    T, r4
+        LSRI    11
+        CMPI2   T, 0
+        B       EQ, video10
+        LIT     $FF07                   ; GFX_CTRL: on, 8 bits, ALPHA 255
+        STRW3   T, r8, $80
+        LIT     PIXELS
+        STRW3   T, r8, $84              ; GFX_BASE
+        LIT     256
+        STRW3   T, r8, $88              ; GFX_STRIDE
+        LIT     $0040_0100
+        STRW3   T, r8, $8C              ; GFX_VSIZE: 256 x 64
+        LIT     VIDEO + $800            ; 8 sprites, one half over the other: the graphics' first 32 x 32 pixels in 8 colours
+        MOVR    r5, T
+        LIT     $0002_0208              ; Y = 2, X = 520
+        MOVR    r6, T
+        LIT     $C000_0003              ; on, 32 x 32, 8 bits, PAL_OFS 0, ALPHA 192
+        MOVR    r7, T
+        MOVI2   r4, 7
+video11: STRW3  r6, r5, 0
+        LIT     PIXELS
+        STRW3   T, r5, 4                ; PATTERN
+        STRW3   r7, r5, 8
+        LIT     256
+        STRW3   T, r5, 12               ; PSTRIDE
+        LIT     $0002_000C              ; the next one: 2 lines down, 12 pixels to the right
+        ADDR    T, r6
+        MOVR    r6, T
+        LIT     $0020_0000              ; and 32 colours on
+        ADDR    T, r7
+        MOVR    r7, T
+        ADDI2   r5, 16
+        NEXT2   r4, video11
+        LIT     VIDEO + $870            ; the last one's place can be read
+        MOVR    r5, T
+        LDRW3   r7, r5, 0
+        LIT     $0010_025C
+        XORR    T, r7
+        CMPI2   T, 0
+        B       NE, videox
+        LIT     VIDEO + $2000           ; the copper: every 8 lines another colour 32, the text's paper
+        MOVR    r5, T
+        LIT     $FF00_0010
+        MOVR    r6, T
+        LIT     $4000_0007              ; WAIT for line 7
+        MOVR    r7, T
+        MOVI2   r4, 89
+video12: STRW3  r6, r5, 0               ; MOVE into the palette's entry 32
+        LIT     $480
+        STRW3   T, r5, 4
+        STRW3   r7, r5, 12
+        LIT     $0001_0002
+        ADDR    T, r6
+        MOVR    r6, T
+        MOVR    T, r7
+        ADDI2   T, 8
+        MOVR    r7, T
+        ADDI2   r5, 16
+        NEXT2   r4, video12
+        LIT     $C000_0000              ; END
+        STRW3   T, r5, 4
+        LDRW3   r7, r5, -4              ; the last WAIT can be read
+        LIT     $4000_02CF
+        XORR    T, r7
+        CMPI2   T, 0
+        B       NE, videox
+        LIT     VIDEO + $100            ; COP_CTRL: on
+        MOVR    r5, T
+        MOVI2   r4, 1
+        STRW3   r4, r5, 0
+        MOVI2   r4, 1                   ; SPR_CTRL: on
+        STRW3   r4, r8, $C0
+        MOVI2   r4, 1                   ; TXT_CTRL: on; its place and size are right after the reset
+        STRW3   r4, r8, $40
+        LDRW3   T, r8, 8                ; STATUS: PENDING
+        MOVI2   r9, 2
+        ANDR    T, r9
+        CMPI2   T, 0
+        B       EQ, videox
+        LIT     $110                    ; MODE 0 and at once 3 again
+        STRW3   T, r8, 4
+        LIT     $113
+        STRW3   T, r8, 4
+        MOVI2   r4, 15
+        STRW3   r4, r8, $28             ; IRQ_STATUS
+        LIT     1_000_000               ; the PLL takes 20 ms
+        MOVR    r6, T
+video8: LDRW3   T, r8, $28
+        MOVI2   r9, 2              ; the frame interrupt's bit
+        ANDR    T, r9
+        CMPI2   T, 0
+        B       NE, video9
+        NEXT2   r6, video8
+videox: GOTO    bad
+video9: LDRW3   T, r8, 8                ; not PENDING any more
+        MOVI2   r9, 2
+        ANDR    T, r9
+        CMPI2   T, 0
+        B       NE, videox
+        GOTO    good
+
+; Ethernet, with a LAN8720 module, but without a cable. Its number is shown (registers 2 and 3). Then the chip is told to send back what it
+; gets, and two frames go to our own address, one of 62 bytes and one of 302: interrupt 6, RXSTAT and every byte. At the end it negotiates
+; again. r28 = 2: no module. r8 = ETH, r10 = the chip's address on MDIO, r11 = the frame's length
+ether:  LIT     ETH
+        MOVR    r8, T
+        LDRW3   r4, r8, 4               ; STATUS: CLKOK
+        MOVI2   r5, $10
+        MOVR    T, r4
+        ANDR    T, r5
+        CMPI2   T, 0
+        B       NE, eth1
+        MOVI2   r28, 2
+        RET
+eth1:   MOVI2   r10, 0                  ; at 0 or at 1
+        LIT     $0002_0000              ; read register 2
+        CALL    mdio
+        CMPI2   r4, 7
+        B       EQ, eth2
+        MOVI2   r10, 1
+        LIT     $0002_0000
+        CALL    mdio
+eth2:   MOVR    T, r4
+        LSLI    16
+        MOVR    r7, T
+        LIT     $0003_0000
+        CALL    mdio
+        MOVR    T, r7
+        ORR     T, r4
+        MOVR    r7, T
+        MOV2    r3, r7
+        CALL    hex8
+        MOVI2   r2, ' '
+        CALL    putc
+        MOVR    T, r7
+        LSRI    16
+        CMPI2   T, 7
+        B       NE, ethx
+        LIT     $0400_6100              ; register 0: loopback, 100 Mbit/s, full duplex
+        CALL    mdio
+        MOVI2   r4, 0
+        STRW3   r4, r8, 0               ; CTRL 0, then the address
+        LIT     $0200_1234_5678
+        STR3    T, r8, $10
+        LIT     $105                    ; RXIE, SPEED100, RXEN
+        STRW3   T, r8, 0
+        MOVI2   r11, 62
+        MOVI2   r14, 99                 ; the chip needs a moment for the loopback: 100 tries of 3 ms
+eth3:   CALL    eloop
+        CMPI2   r28, 0
+        B       EQ, eth4
+        NEXT2   r14, eth3
+        GOTO    ethx
+eth4:   LIT     302
+        MOVR    r11, T
+        CALL    eloop
+        CMPI2   r28, 0
+        B       NE, ethx
+        LDRW3   r4, r8, 4               ; STATUS: CLKOK, TXIDLE, TXDONE, TXREADY, nothing waits
+        CMPI2   r4, $1E
+        B       NE, ethx
+        CALL    ethoff
+        GOTO    good
+ethx:   CALL    ethoff
+        GOTO    bad
+
+ethoff: MOVI2   r4, 4
+        STRW3   r4, r8, 0               ; CTRL as after reset
+        STRW3   r4, r8, 4               ; TXDONE away
+        LIT     1 << 6
+        STR3    T, r22, 0               ; the interrupt's flag, too
+        LIT     $0400_3300              ; register 0: negotiate
+        GOTO    mdio
+
+; T = what goes into MDIO, but for the chip's address. r4 = what is in there at the end, 16 bits. Uses r5, r9
+mdio:   MOVR    r5, T
+        MOVR    T, r10
+        LSLI    21
+        ORR     T, r5
+        STRW3   T, r8, $1C
+mdio1:  LDRW3   r4, r8, $1C
+        MOVR    T, r4
+        LSRI    32
+        B       CS, mdio1               ; BUSY
+        LIT     $FFFF
+        ANDR    T, r4
+        MOVR    r4, T
+        RET
+
+; a frame of r11 bytes to ourselves, so many that the last cell is full: the address, then cells that count. It must come back
+eloop:  STRW3   r4, r8, 12              ; RXNEXT: nothing old
+        LIT     ETHTX
+        MOVR    r5, T
+        LIT     $7856_3412_0002_0000    ; from byte 2 on: 02 00 12 34 56 78
+        STR3    T, r5, 0
+        CALL    elon
+elo1:  ADDI2   r5, 8
+        STR3    r12, r5, 0
+        ADD2    r12, r13
+        NEXT2   r6, elo1
+        STRW3   r11, r8, $18            ; TXGO
+        LIT     20_000                  ; 3 ms
+        MOVR    r6, T
+elo2:  LDRW3   T, r8, 4                ; RXAVAIL
+        LSRI    1
+        B       CS, elo3
+        NEXT2   r6, elo2
+        GOTO    bad
+elo3:  CALL    asks4                   ; interrupt 6
+        CMPI2   r4, $40
+        B       NE, elox
+        LDRW3   r4, r8, 8               ; RXSTAT: a frame, to us alone, its length
+        LIT     $8000_0000
+        ORR     T, r11
+        CMPR    T, r4
+        B       NE, elox
+        LIT     ETHRX
+        MOVR    r5, T
+        LDR3    T, r5, 0
+        LSRI    16
+        MOVR    r4, T
+        LIT     $7856_3412_0002
+        CMPR    T, r4
+        B       NE, elox
+        CALL    elon
+elo4:  ADDI2   r5, 8
+        LDR3    r4, r5, 0
+        CMP2    r4, r12
+        B       NE, elox
+        ADD2    r12, r13
+        NEXT2   r6, elo4
+        STRW3   r4, r8, 12              ; RXNEXT
+        GOTO    good
+elox:  GOTO    bad
+
+elon:  MOVR    T, r11                  ; r6 = the cells behind the first one, less 1; r12, r13 what is in them
+        LSRI    3
+        ADDI2   T, -1
+        MOVR    r6, T
+        LIT     $0123_4567_89AB_CDEF
+        MOVR    r12, T
+        MOVR    r13, T
+        RET
+
+; the sound: more samples than the queue holds, so that exception 7 comes; 48 samples from bank 0, and its interrupt. All that with the
+; volume at 0. Then a tone that goes on for 3 seconds, on the speaker and on the HDMI cable. r8 = SOUND
+sounds: LIT     SOUND
+        MOVR    r8, T
+        MOVI2   r4, 0
+        STRW3   r4, r8, $24             ; VOL
+        MOVI2   r26, 0
+        MOVI2   r4, 69                  ; 70 samples: at 48,000 a second far too fast
+sound1: STRW3   r4, r8, 0
+        NEXT2   r4, sound1
+        CMPI2   r26, 0
+        B       EQ, soundx
+        LIT     BANKS
+        MOVR    r5, T
+        MOVI2   r4, 23                  ; 24 cells of two stereo samples
+sound2: STR     r4, r5
+        ADDI2   r5, 8
+        NEXT2   r4, sound2
+        MOVI2   r4, 48
+        STRW3   r4, r8, $1C             ; BLEN
+        MOVI2   r4, 1
+        STRW3   r4, r8, $20             ; READY: bank 0
+        MOVI2   r4, $2C
+        STRW3   r4, r8, 8               ; CTRL: STEREO, BIE, PLAY
+        LIT     100_000                 ; 1 ms, and not for ever
+        MOVR    r6, T
+        MOVI2   r5, $20
+sound3: LDRW3   T, r8, $18              ; BSTATUS: DONE0
+        ANDR    T, r5
+        CMPI2   T, 0
+        B       NE, sound4
+        NEXT2   r6, sound3
+        GOTO    soundx
+sound4: LDRW3   r4, r8, $18
+        CMPI2   r4, $2C                 ; DONE0, BUNDER, bank 1 is waited for
+        B       NE, soundx
+        CALL    asks4                   ; interrupt 5
+        CMPI2   r4, $20
+        B       NE, soundx
+        MOVI2   r4, 0
+        STRW3   r4, r8, 8               ; CTRL
+        MOVI2   r4, $68
+        STRW3   r4, r8, $18             ; DONE and BUNDER away
+        LDRW3   r4, r8, $18
+        CMPI2   r4, 0
+        B       NE, soundx
+        LIT     $20
+        STR3    T, r22, 0               ; the interrupt's flag, too
+        LIT     $8000_8000
+        STRW3   T, r8, $24              ; VOL 1.0
+        LIT     $0FA0_0037
+        STRW3   T, r8, $10              ; TONE: 436 Hz, an eighth of the full height
+        LIT     144_000
+        STRW3   T, r8, $14              ; LEN
+        MOVI2   r4, $11
+        STRW3   r4, r8, 8               ; CTRL: HDMI, the speaker on
+        GOTO    good
+soundx: GOTO    bad
+
+; the blitter: a copy of what was stored just before, to another place in the line; a large rectangle, and behind it more commands than the
+; queue holds, so that exception 14 comes; its interrupt; and a frame with a line into the graphics on the screen. r8 = BLIT
+blits:  LIT     BLIT
+        MOVR    r8, T
+        LDRW3   r4, r8, 0               ; ID
+        CMPI2   r4, 1
+        B       NE, blitx
+        LIT     DRAWN                   ; 40 words, each its address
+        MOVR    r5, T
+        MOVI2   r4, 39
+blit1:  STRW3   r5, r5, 0
+        ADDI2   r5, 4
+        NEXT2   r4, blit1
+        LIT     DRAWN
+        STRW3   T, r8, $30              ; SRC_BASE
+        LIT     DRAWN + $1000
+        STRW3   T, r8, $20              ; DST_BASE
+        LIT     1024
+        STRW3   T, r8, $34
+        STRW3   T, r8, $24              ; the strides
+        MOVI2   r4, 0
+        STRW3   r4, r8, $38             ; SRC_XY
+        MOVI2   r4, 3
+        STRW3   r4, r8, $28             ; DST_XY: 3, 0
+        LIT     $0001_0028
+        STRW3   T, r8, $2C              ; SIZE: 40 x 1
+        LIT     $21
+        STRW3   T, r8, $70              ; COPY, 32 bits
+        CALL    drawn
+        LIT     DRAWN
+        MOVR    r5, T
+        LIT     DRAWN + $100C
+        MOVR    r7, T
+        MOVI2   r4, 39
+blit2:  LDRW3   r6, r7, 0
+        CMP2    r6, r5
+        B       NE, blitx
+        ADDI2   r5, 4
+        ADDI2   r7, 4
+        NEXT2   r4, blit2
+        MOVI2   r25, 0
+        LIT     DRAWN + $1_0000
+        STRW3   T, r8, $20
+        MOVI2   r4, 0
+        STRW3   r4, r8, $28
+        LIT     $1234_5678
+        STRW3   T, r8, $40              ; COLOUR
+        LIT     $0040_0100
+        STRW3   T, r8, $2C              ; 256 x 64
+        LIT     $20
+        STRW3   T, r8, $70              ; FILL
+        LIT     $0001_0001
+        STRW3   T, r8, $2C              ; now 40 single pixels, from the last to the first: pixel n gets the colour n
+        MOVI2   r4, 39
+blit3:  STRW3   r4, r8, $28
+        STRW3   r4, r8, $40
+        LIT     $20
+        STRW3   T, r8, $70
+        NEXT2   r4, blit3
+        MOVI2   r4, 1
+        STRW3   r4, r8, $0C             ; CTRL: IE
+        CALL    drawn
+        CMPI2   r25, 0                  ; exception 14 came
+        B       EQ, blitx
+        LIT     DRAWN + $1_0000
+        MOVR    r5, T
+        MOVI2   r4, 0
+blit4:  LDRW3   r6, r5, 0
+        CMP2    r6, r4
+        B       NE, blitx
+        ADDI2   r5, 4
+        INCR    r4
+        CMPI2   r4, 40
+        B       NE, blit4
+        LDRW3   r6, r5, 0               ; the next one is the rectangle's
+        LIT     $1234_5678
+        CMPR    T, r6
+        B       NE, blitx
+        LDR3    r6, r22, 0              ; IRQ_FLAGS: number 7 asks
+        LIT     $80
+        ANDR    T, r6
+        CMPI2   T, 0
+        B       EQ, blitx
+        LDRW3   T, r8, 4                ; STATUS: 16 free, IE, DONE
+        MOVR    r6, T
+        LIT     $1006
+        CMPR    T, r6
+        B       NE, blitx
+        MOVI2   r4, 2
+        STRW3   r4, r8, 8               ; ACK
+        LDR3    r6, r22, 0
+        LIT     $80
+        ANDR    T, r6
+        CMPI2   T, 0
+        B       NE, blitx
+        MOVI2   r4, 0
+        STRW3   r4, r8, $0C
+        LIT     PIXELS                  ; into the screen's graphics, 8 bits: a frame of 256 x 16 below, 2 pixels thick, and a line in it
+        STRW3   T, r8, $20
+        LIT     256
+        STRW3   T, r8, $24
+        LIT     $0030_0000
+        STRW3   T, r8, $28
+        LIT     $0010_0100
+        STRW3   T, r8, $2C
+        MOVI2   r4, 15
+        STRW3   r4, r8, $40
+        MOVI2   r4, 2
+        STRW3   r4, r8, $54             ; THICK
+        MOVI2   r4, 8
+        STRW3   r4, r8, $70             ; FRAME
+        LIT     $003C_0004
+        STRW3   T, r8, $28
+        LIT     $0033_00FB
+        STRW3   T, r8, $50              ; XY2
+        MOVI2   r4, 7
+        STRW3   r4, r8, $70             ; LINE
+        CALL    drawn
+        LIT     PIXELS + 60 * 256 + 4   ; the line's first pixel, and the one below it, as it was: x XOR y
+        MOVR    r5, T
+        LDRB    r6, r5
+        CMPI2   r6, 15
+        B       NE, blitx
+        LIT     PIXELS + 61 * 256 + 4
+        MOVR    r5, T
+        LDRB    r6, r5
+        CMPI2   r6, 57
+        B       NE, blitx
+        LDRW3   T, r8, 4
+        MOVI2   r9, 16                  ; no ERROR
+        ANDR    T, r9
+        CMPI2   T, 0
+        B       NE, blitx
+        GOTO    good
+blitx:  GOTO    bad
+
+drawn:  LIT     1_000_000               ; until BUSY is 0
+        MOVR    r6, T
+drawn1: LDRW3   T, r8, 4
+        MOVI2   r9, 1
+        ANDR    T, r9
+        CMPI2   T, 0
+        B       EQ, drawn2
+        NEXT2   r6, drawn1
+drawn2: RET
+
 copy:   MOVI2   r4, 0                   ; 0 .. the end of the program to COPY
         LIT     COPY
         MOVR    r5, T
@@ -1522,6 +2109,8 @@ n_i2c1:   .ascii "I2C bus 1: ", 0
 n_uarts:  .ascii "UART1 to UART8 ", 0
 n_xint:   .ascii "the interrupt inputs: ", 0
 n_card:   .ascii "the SD card, one block .... ", 0
+t_nomod:  .ascii "no module\r\n", 0
+n_eth:    .ascii "Ethernet: ", 0
 t_none:   .ascii "no card\r\n", 0
 n_flash:  .ascii "the SPI flash: ", 0
 n_keys:   .ascii "the keyboard: ", 0
@@ -1529,6 +2118,10 @@ n_ready:  .ascii "the DDR3 is ready ......... ", 0
 n_lines:  .ascii "the DDR3's address lines .. ", 0
 n_cells:  .ascii "48 KB of the DDR3 ......... ", 0
 n_wt:     .ascii "the write-through region .. ", 0
+n_video:  .ascii "the video unit: a screen .. ", 0
+n_sound:  .ascii "the sound, then a tone .... ", 0
+n_blit:   .ascii "the blitter ............... ", 0
+t_screen: .ascii "flo64: text, graphics, sprites, copper", 0
 n_dcode:  .ascii "code written in the DDR3 .. ", 0
 n_again:  .ascii "tests run from the DDR3 ... ", 0
 end:

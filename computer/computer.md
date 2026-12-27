@@ -1,7 +1,7 @@
 # flo64: the computer
 
-What is built of it so far (2026-12-26): the processor, the boot RAM, the DDR3 with the I-cache and the D-cache,
-the interrupt controller, the timers, the microSD card, the two SPI buses, the SPI flash, the two I2C buses, the interrupt inputs, the keyboard with the mouse, UART0 to UART8 and a test program. Not yet on the board.
+What is built of it so far (2026-12-27): the processor, the boot RAM, the DDR3 with the I-cache and the D-cache,
+the interrupt controller, the timers, the microSD card, the two SPI buses, the SPI flash, the two I2C buses, the interrupt inputs, the keyboard with the mouse, UART0 to UART8, the video unit, the blitter, the sound, Ethernet and a test program. Not yet on the board.
 
 | file | |
 |---|---|
@@ -16,12 +16,16 @@ the interrupt controller, the timers, the microSD card, the two SPI buses, the S
 | `../extint/extint.v` | the interrupt inputs XINT0 to XINT17 (`../extint/extint.md`) |
 | `../keyboard/keyboard.v` | the USB keyboard and the USB mouse (`../keyboard/keyboard.md`) |
 | `../uart/uart.v`, `../uart/uarts.v` | the serial ports: UART0, and UART1 to 8 (`../uart/uart.md`) |
+| `../display/video.v` | the video unit, with the text, the graphics, the sprites and the copper, on HDMI (`../display/video.md`, "Step 2" to "Step 5") |
+| `../display/blitter.v` | the blitter (`../display/blitter.md`) |
+| `../net/eth.v` | Ethernet, with a LAN8720 module (`../net/net.md`) |
+| `../audio/sound.v`, `../audio/speaker.v` | the sound, on the speaker and on HDMI (`../audio/audio.md`) |
 | `top.v`, `top.cst` | the Tang Console 138K around it: the reset, the pins |
 | `boot.s`, `image.py`, `send.py`, `hello.s` | the boot loader and what it loads (`boot.md`) |
 | `asm.py` | a small assembler for programs in the boot RAM, or for the boot loader to load |
 | `test.s` | the test program |
 | `computer_tb.v` | the test bench |
-| `Makefile` | `make test`, `make test-boot`, `make test-nocard` (no card in the slot), `make board`, `make tries`, `make load`, `make hello`, `make send`, `make burn`, `make burn-image` |
+| `Makefile` | `make test`, `make test-boot`, `make test-nocard` (no card in the slot), `make screen` (the test program's screen as `build/screen.png`), `make board`, `make tries`, `make load`, `make hello`, `make send`, `make burn`, `make burn-image` |
 | `place.py`, `area.txt`, `build.tcl` | the bitstream, in an area of the chip that makes it fast (below) |
 | `version.txt`, `version.py` | VERSION: the day of the hardware |
 
@@ -63,10 +67,14 @@ It runs at once, and again after every reset. On the serial port (115,200 baud, 
     the SD card, one block .... ok
     the SPI flash: 00EF4018 ok
     the keyboard: 0000FF00 ok
+    Ethernet: no module
+    the sound, then a tone .... ok
     the DDR3 is ready ......... ok
     the DDR3's address lines .. ok
     48 KB of the DDR3 ......... ok
     the write-through region .. ok
+    the video unit: a screen .. ok
+    the blitter ............... ok
     code written in the DDR3 .. ok
     tests run from the DDR3 ... ok
     all good. What you type comes back:
@@ -99,9 +107,26 @@ with nothing `-`, one where something else came in `?`. None of that is a failur
 **The interrupt inputs** show PINS: 18 bits, 1 is high; with nothing connected `0003FFFF`. The other tests look only at the interrupts from inside, so whatever
 is connected does not disturb them.
 
+**The video unit** gets a screen of 80 x 45 cells at `3C00_0000`, on HDMI in 1280 x 720: a line of text; the 256 characters of font 0, 64 a row; the
+256 colours as four rows of squares; and 64 characters of which one half swaps its colours twice in a second and the other half comes and goes. Behind it, where nothing is written, graphics: x XOR y in the 256 colours, 256 x 64 pixels again and again. At the right edge, at the top, 8 sprites, one half over the other, each a square of that x XOR y in other colours; one sees through them. The copper gives the text's paper another colour every 8 lines,
+from dark blue at the top to violet at the bottom. FAILED: the pixel
+clock does not run (the PLL), as the vertical blank did not come. A picture that is not there with `ok` on the serial port: `../display/video.md`, "Step 1", has a
+test for the HDMI output alone. The screen stays; what is typed goes only to the serial port.
+
+**The blitter** copies 40 pixels that the processor stored just before, to another place in the line; fills a rectangle, and gets 40 commands behind it, more than
+its queue holds, so that exception 14 must come and nothing be lost; its interrupt 7 must come and go. At the end it draws a frame with a slanted line
+into the graphics on the screen: so there is one in each repetition of the x XOR y picture, at the bottom. FAILED: `../display/blitter.md`.
+
 **The SPI flash** says its number: the maker (`EF` is Winbond), the kind, the size (`17`: 8 MB, `18`: 16 MB). FAILED: only zeros or only ones came. It is never written.
 
 **The keyboard's line** shows its STATUS; without a module it is `0000FF00`, no failure. FAILED: LEDS or CTRL did not keep what was written.
+
+**Ethernet** without a module says "no module", which is no failure. With one it shows the chip's number, `0007C0F1` or the like; then the chip sends back two
+frames that the computer sends to itself, and interrupt 6, RXSTAT and every byte must be right. No cable is needed. FAILED: `../net/net.md`, "On the board".
+
+**The sound** gets, silent, 70 samples at once, more than its queue holds, so that exception 7 must come; then it plays 48 samples from bank 0, and DONE and
+interrupt 5 must come. **Then you hear a tone, 436 Hz, for 3 seconds,** on the speaker and in the monitor. FAILED or no tone: `../audio/audio.md`.
+From here on the picture is HDMI, not DVI; a monitor that only knows DVI may lose it (`../display/video.md`, "Step 6").
 
 The last six lines are the DDR3 and the caches: a cell at each power of two from 64 KB to 512 MB; 48 KB, more than the
 D-cache holds, so that lines go out and come back; bytes one by one into the write-through region; code that is written and
@@ -122,18 +147,26 @@ What each result says:
 | `FAILED` at the interrupt inputs | an input that changes just then: once more with S1 |
 | `FAILED` at an I2C bus | SCL or SDA held low: the wires, the module's 3.3 V (`../i2c/i2c.md`) |
 | `FAILED` at the SPI flash | its pins, or `use_mspi_as_gpio` in `build.tcl` |
+| all good, but no tone on the speaker | the amplifier: `../audio/audio.md`, "The speaker's wires" |
 | all good, but nothing comes back | `uart_rx` (V14, as in Sipeed's example), UART0's interrupt, or the terminal |
+
+## The simulation
+
+`make test` runs the whole computer with **Verilator**, compiled in WSL (`../display/verilate.sh`): a minute to build, 10 seconds to run. With Icarus Verilog it
+took 20 to 30 minutes; `make test-icarus` still does that, as Icarus knows undefined values, and ends it after 29 minutes: **no simulation is to take longer
+than 30 minutes.** `make test-boot`, `make test-nocard` and `make screen` use Verilator too.
+
+A trap: a bench's `always @(a or b)` without an edge is logic for Verilator; what is to wait for a change is written `always begin @(a or b); .. end`.
 
 ## The speed
 
 The board's clock is 50 MHz. `make board` gives a bitstream only if Gowin's timing report says that
-it reaches them at the slow corner, and the DDR3's clocks theirs; `build/flo64.fs` does, with **51.2 MHz**, and 103 MHz for
-the DDR3 controller, which needs 100.
+it reaches them at the slow corner, and the DDR3's clocks theirs; `build/flo64.fs` does, with **51.0 MHz**, 107 MHz for
+the DDR3 controller, which needs 100, 78 MHz for the pixel clock, which goes up to 74.2, and 64 MHz for Ethernet's clock, which needs 50.
 
-**The size:** 43,841 LUTs and 1,124 of LUT RAM (37 % of the chip's logic), 17,026 registers, 20 DSP blocks, and 86 block RAMs:
-32 for the boot RAM, 38 for the caches, 16 for the DDR3 controller. Place and route counts the wide ones twice and says 134
-of 340. The DDR3 controller alone has about 3,000 LUTs and 5,700 registers, the
-FPU with the divider and the second copy of r0 .. r31 about 9,100 LUTs and 1,800 registers, the timers 940 and 400,
+**The size:** 63,300 LUTs and 1,618 of LUT RAM (53 % of the chip's logic), 30,800 registers, 50.5 of 298 DSP blocks, and 304 of 340 block RAMs, as place and route counts
+them (the wide ones twice): 32 for the boot RAM, 38 for the caches, 16 for the DDR3 controller, 16 for the sound's banks, 20 for Ethernet's buffers, and 134 more than before came with the video unit. The DDR3 controller alone has about 3,000 LUTs and 5,700 registers, the
+FPU with the divider and the second copy of r0 .. r31 about 9,100 LUTs and 1,800 registers, the blitter 10,800 and 6,500, the timers 940 and 400,
 the interrupt controller about 200 of each.
 
 **There is very little to spare.** How fast it gets depends on where Gowin's placer puts the parts, and
@@ -160,6 +193,38 @@ about two thirds of the time of the slow ways is wire. Six areas side by side (2
 | with the I2C buses | 49.2, one failed, 49.1, 50.6, 48.5; 51.0 (18.5 ns) in the new area | 2 of 6 |
 | with the interrupt inputs | 45.9, 51.1, 50.6, 46.6, 50.6, 46.1 | 3 of 6 |
 | with UART1 to 8 | two failed; 46.4, 46.8, 50.6, 51.2 | 2 of 6 |
+| with the video unit's text layer | 49.1, 49.4, 47.2, two failed by the DDR3 controller; 50.4 (18.7 ns) in the new area | 1 of 6 |
+| with the graphics layer, in six rounds of six, the ways being shortened (2026-12-26) | 47.9 to 49.6; eleven failed by the DDR3 controller | 0 of 36 |
+| the same, with all of the shorter ways (below) | 47.2, 42.6; 50.7, 49.8 and one more failed by the DDR3 controller; 50.4 (18.5 ns) in the new area | 1 of 6 |
+| with the sprites | 43.7 to 48.0; none had the pixel clock right (60 MHz) | 0 of 6 |
+| the same, with two shorter ways at the pixel clock, larger areas | 46.9; 47.7, 49.6, 43.7, 42.6 failed by the DDR3 controller or the pixel clock; 50.0 (18.5 ns) in the new area | 1 of 6 |
+| with the copper | 49.9, 49.5, 46.1; 49.7, 49.0, 48.5 failed by another clock, too | 0 of 6 |
+| the same, with two shorter ways in the processor | 48.6; 50.7, 50.1, 49.6, 50.7 failed by the DDR3 controller; 50.8 (18.5 ns) | 1 of 6; the processor alone 4 of 6 |
+| with the blitter | 48.0, 49.3; 41.4, 48.6, 47.4, 47.0 failed by another clock, too | 0 of 6 |
+| the same, larger areas | 49.3, 46.1; 47.1, 46.5, 43.4, 38.9 failed by another clock, too | 0 of 6 |
+| the same, the PC's choice and the blitter's port shorter | 48.2, 42.5, 45.9; 36.8, 47.5, 38.4 failed by another clock, too | 0 of 6 |
+| the same, with the shifter, the predecoder and the carry kept apart | 50.4 (18.6 ns) in the new area; 50.2 failed by the DDR3 controller; four stopped while Gowin was still routing | 1 of 2 |
+| with the sound | 50.5 (18.5 ns) in the new area; 49.3 failed by the DDR3 controller, one area was too small for the block RAMs; three stopped, as one was fast enough | 1 of 3 |
+| with Ethernet | 43.0; 50.4, 48.5, 44.9 failed by the DDR3 controller, too; two areas were too small for the block RAMs | 0 of 6 |
+| the same, the video fetch's place counter doubled, larger areas | 51.0 (18.5 ns) in the new area; five stopped, as one was fast enough | 1 of 1 |
+
+**What Ethernet needed.** Its 20 block RAMs did not fit into the old area beside the others. And the video fetch's place counter (`../display/videofetch.v`) goes to
+block RAMs far apart and was also used for the counting: now there is a second one for that, on the DDR3 controller's 100 MHz.
+
+**What the blitter needed.** Two rounds with larger areas and shorter ways did not help. What did was to look at where the parts of a slow
+way lie. Gowin shares logic between units, or mixes the levels of one, and such a way then crosses the chip several times. Three places are
+now kept as they are written (`syn_keep`, `syn_hier = "hard"`; `../cpu/cpu.md`): the shifter's levels, which halved it, the predecoder, and the adder's carry in.
+A region of its own for the blitter is not possible: Gowin's GROUP takes up to 46 GB of memory for that.
+
+**What the copper needed.** Fetch works out what an instruction needs before it knows whether an interrupt takes its place, and chooses at the end (`../cpu/stage1/fetch.v`);
+and the ALU's "a stays" (CSUB, DIVS), late and wanted by 128 places, has four copies. Now it is mostly the DDR3 controller's 100 MHz that a placement misses, by a little.
+
+**What the graphics layer needed.** More rounds alone did not help; these ways were shortened one after the other:
+
+- the video fetch's address counter: Gowin had made a chain of 14 LUTs of it, too slow for the DDR3's 100 MHz (`../display/videofetch.v`);
+- a load from the store buffer, and the FPU's list of registers that wait (`../cpu/cpu.md`);
+- the result of execute: each late source (the sum, CSUB, the shifter) has one LUT of its own and one OR behind it, not 4 to 6 LUTs;
+- the data read from the devices: chosen side by side by flip-flops, not one device after the other (14 LUTs).
 
 **The last lines show how much is luck:** a few LUTs more or less, and every placement is another one. The shorter ways took what stood out off
 the list (the FPU's sum, the divider, the stack limits, the timers), and the DDR3 controller was fast enough in all six of the
@@ -171,7 +236,7 @@ shorter way. The same sources in the same area give the same speed again (tried)
 failed ones had 51 MHz for the processor. `place.py` takes none in which any clock is too slow.
 
 **The area.** The DDR3's pins are at the chip's left edge, so its controller must be there. `area.txt` keeps the columns up to 44 free
-for it in all rows, and beside it 99 rows by 106 columns for the rest. The larger area
+for it in all rows, and beside it 107 rows by 106 columns for the rest. The larger area
 helps: with the FPU the computer is faster than without it in a smaller one.
 
 **The slowest ways now:** the operands through the ALU to the result and the flags; the PC through the line store and the predecoder to the next
@@ -180,7 +245,8 @@ each other, and most of each is wire. Smaller areas than those in `place.py` can
 
 A change of the hardware, even another VERSION, can still bring the area in `area.txt` below 50. Then
 `make board` stops with TOO SLOW, and `make tries` looks further: it tries six areas side by side, and
-writes the best one into `area.txt`. With VERSION in a block RAM all six were at 41 or less (before
+writes the first one that is fast enough into `area.txt`; the others are stopped then, and all of them after 40 minutes. That takes about 30 minutes and
+13 GB of memory; a run that takes more than 4 GB is stopped. With VERSION in a block RAM all six were at 41 or less (before
 the ways were shortened); that was taken back. That is why VERSION is a line in `version.txt` and not the day
 of the build. Another program in the boot RAM does not change the logic, and the speed stays
 the same (tried).

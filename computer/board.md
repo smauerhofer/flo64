@@ -52,7 +52,9 @@ From the same schematic. The two 40-pin headers are drawn as SDRAM modules' sock
 | 37 | A0 | D19 | R16 | | 38 | A1 | E19 | P15 |
 | 39 | A2 | C19 | R14 | | 40 | A3 | C18 | P14 |
 
-- **Given out:** on J9 pins 1 to 8 and 37 to 39 for the interrupt inputs (`../extint/extint.md`), 21 to 36 for UART1 to 8 (`../uart/uart.md`), pins 9 and 10 for I2C bus 1 (`../i2c/i2c.md`) and 13 to 19 for SPI bus 1 (`../spi/spi.md`, "The pins"), on J10 pins 9 and 10 for the keyboard (`../keyboard/keyboard.md`).
+- **HDMI:** its pins are in `../display/video.md`, "The pins".
+- **The speaker's amplifier:** Y17, AB17, AA16, Y14 (`../audio/audio.md`, "The outputs").
+- **Given out:** on J9 pins 1 to 8 and 37 to 39 for the interrupt inputs (`../extint/extint.md`), 21 to 36 for UART1 to 8 (`../uart/uart.md`), pins 9 and 10 for I2C bus 1 (`../i2c/i2c.md`) and 13 to 19 for SPI bus 1 (`../spi/spi.md`, "The pins"), on J10 pins 23 to 30 and 32 for Ethernet (`../net/net.md`), 9 and 10 for the keyboard (`../keyboard/keyboard.md`).
 - **J9** ("SDRAM0", near the PCIe connector) is the plan's first header, the expansion header. **J10** ("SDRAM1", near the PMODs) is the
   second one, for the Ethernet and the keyboard module.
 - Clock inputs of the FPGA on J10: U20, V20, Y18, Y19 (for the Ethernet module's REF_CLK).

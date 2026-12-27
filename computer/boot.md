@@ -105,7 +105,7 @@ second try: a wrong byte shows in the sum. Nothing is ever written.
 
 ## The test
 
-`make test-boot`: the whole computer in simulation, 38 runs, one for each kind of card, flash and serial port, 8 side by side (10 minutes on 8 cores); each must say exactly what
+`make test-boot`: the whole computer in simulation, 38 runs, one for each kind of card, flash and serial port, 8 side by side (with Verilator in WSL, 1 minute); each must say exactly what
 `boot_test.py` has written down. For the simulation a second of the loader is 1.2 ms, and the serial port is faster.
 
 - A card that counts blocks, one that counts bytes, none, an empty one; S2; S1 in the middle of a block.
