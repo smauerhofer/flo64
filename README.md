@@ -97,7 +97,7 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `i2c` | the two I2C buses |
 | `timer`, `extint` | timers, interrupt inputs |
 | `computer` | the whole computer: top, pins (`top.cst`), the address map, the boot loader |
-| `forth` | the FORTH kernel, on the SD card (`forth/forth.md`): the core and its peephole are built and run in simulation; tasks, blocks, the screen, the editor and floats are not written yet |
+| `forth` | the FORTH kernel, on the SD card (`forth/forth.md`): the core, its peephole and the tasks are built and run in simulation; blocks, the screen, the editor and floats are not written yet |
 | `toolchain` | later, if programs need it: assembler, librarian, linker, image maker for flo64 (C#, .NET 10) |
 | `docs` | the plan, and notes on putting images onto the board |
 

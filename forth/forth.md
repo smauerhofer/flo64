@@ -4,8 +4,8 @@ The description. It takes over flo32's FORTH (`../../flo32/forth`)
 and says what changes with 64-bit cells, lines of 32 bytes and flo64's devices. What is not
 named here stays as in flo32: its `README.md`, `dictionary.md`, `memory.md` and `tasks.md`.
 
-What the user decided is at the end ("Decided"). **Built so far:** the assembler, the core and the peephole
-(steps 1 to 3 of "The steps"), tried in simulation only; the rest of this file is the plan.
+What the user decided is at the end ("Decided"). **Built so far:** the assembler, the core, the peephole and the tasks
+(steps 1 to 4 of "The steps"), tried in simulation only; the rest of this file is the plan.
 
 ## In short
 
@@ -256,7 +256,7 @@ matters less than in flo32: the stacks have caches of their own, and the D-cache
 
 flo32's, in cells: STATUS, LINK, the saved pointers, the limits, `S0 R0 BASE STATE H >IN` and so on;
 new are FST and 30 cells for r0 .. r29 (exceptions 7 and 14,
-below). 2 KB are 256 cells; about 170 stay free for `USER`.
+below). 2 KB are 256 cells; `USER` has 112 of them.
 
 ## Start
 
@@ -293,7 +293,8 @@ INTR 0 or an error at a push starts at entry 0: COLD again.
   handler puts these 30 registers into the task's user area before its `PAUSE`, and takes them back
   before RTI. That costs 60 loads and stores, but only when there is no room.
 - INTR and EXC are not checked against the limits, so RSPL leaves 64 cells free below it, as in flo32.
-- In a device's handler (I = 1) nothing may PAUSE: 7 and 14 are errors there.
+- With E = 0 (a part that no other task may break into) there is no PAUSE: the store is made again until the device has room.
+- In a device's handler (I = 1) nothing may PAUSE: 7 and 14 are errors there (-258).
 - **An error in a device's handler** ends all handlers: iRSP and iPSP get their start values, then an RTI
   with E = 1, I = 0, LEVEL = 0 goes to THROW on the task's stacks. There is no EOI to be sent, as in flo32.
 
@@ -377,6 +378,8 @@ graphics, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, 
 | `memmap.inc` | addresses, offsets, numbers |
 | `core.fs` | the core's words written in FORTH: `D.` `>NUMBER` `VALUE` `DEFER` `CASE` and theirs |
 | `wordlists.fs`, `asm.fs`, `editor.fs`, `float.fs` | the words written in FORTH, in the image as text |
+| `tasks.fs` | the FORTH heap, the tasks, `MS` |
+| `tasktest.fs` | their tests, in an image of their own |
 | `test.fs`, `typed.txt` | the tests: in the image, only for the simulation; and what is typed at the prompt, with the answers |
 | `tester.fs` | `T{ .. -> .. }T` |
 | `bench.fs` | small programs whose ticks are counted (`make bench`) |
@@ -395,15 +398,15 @@ words after it into another list, `.threads SYSTEM` lays down the 32 cells of a 
 **The test** runs the whole computer with Verilator, as `make test` in `../computer`. The tests are FORTH text in the image,
 not typed over the serial port: a character there takes 4,400 ticks. The kernel answers on UART0 with the number of errors, and the test bench
 reads it. flo32 needed 0.3 s at 42 MHz to compile its own FORTH sources, 13 million ticks; the computer's test program had
-0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's whole test has
-6.5 million ticks and takes 40 seconds, and 25 to build the simulation once.
+0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are three
+images, which run side by side: 4 to 9 million ticks each, 1 minute together.
 
 **No bitstream**, until the board is there.
 
 ## The core, as it is built
 
-`forth.s` and `core.fs`: 263 words, 18 KB. `make test` boots the kernel from a card on the simulated computer: 436 tests (`T{ 3 4 + -> 7 }T`) and
-36 typed lines, 0 wrong (2026-12-27). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
+`forth.s`, `core.fs` and `tasks.fs`: 322 words, 26 KB. `make test` boots the kernel from a card on the simulated computer: 504 tests (`T{ 3 4 + -> 7 }T`) and
+41 typed lines, 0 wrong (2026-12-27). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
 Where it differs from flo32, or from the plan above:
 
 - `NUMBER?` ( a n -- 0 | x 1 | lo hi 2 ) gives how many cells the number has; flo32: -1 for one.
@@ -418,8 +421,6 @@ Where it differs from flo32, or from the plan above:
 - New: `AHEAD`, `2LITERAL`, `COMPILE-ONLY`, and `\` as a comment too.
 - Errors of the compiler: more LOOPs than DOs, or a branch over more than 512 KB, is -22; loops nested too deep -7; a full dictionary -8 (only `ALLOT`
   looks); `DOES>` for a word that CREATE did not make -31.
-- While the core waits for a key, or for room in the output queue, it does `WAIT` itself; with the tasks (step 4) that becomes `PAUSE`. Until then
-  exceptions 7 and 14 are errors (-258).
 
 ### The peephole, as it is built
 
@@ -463,6 +464,33 @@ both must leave the same stack. `make test SEED=2` takes others. Two sets were r
 Not tested: the errors of the Lisp stack and heap and of the floats, as no word can cause them yet; an input queue that runs over; a branch that
 is too far.
 
+### The tasks, as they are built
+
+`tasks.fs` has flo32's words: `TASK TERMINAL ACTIVATE HALT KILL GET RELEASE HIS USER OPERATOR .TASKS .NAME`; the kernel has `PAUSE STOP WAKE SLEEP UP@` and the
+facilities `SCREEN SERIAL KEYS`; in COMPUTER are `MS MILLIS CPU-HZ CYCLES`. flo32's `tasks.md` describes them. An example:
+
+    TASK CLOCK   VARIABLE SECONDS
+    : TICKS  CLOCK ACTIVATE  BEGIN 1000 MS  1 SECONDS +!  AGAIN ;   TICKS
+    .TASKS
+
+- **PAUSE looks first**: if no other task is awake it comes back at once, 41 ticks with the loop around it. A change to another task takes 113 (`make bench`),
+  2.3 us at 50 MHz.
+- `n MS` ends with the n-th interrupt of timer 0, so the first millisecond is a part of one, and a task that does `1000 MS` in a loop keeps the pace.
+- KEY and EMIT put the task to sleep until UART0's interrupt. **Different from flo32:** a second task that waits for the same looks again at each turn;
+  in flo32 it takes the first one's place, which then sleeps on.
+- **An error that a task does not catch** stops it, as in flo32. New: it lets go what it owns, and `.TASKS` shows the error:
+  `asleep  CLOCK  stopped by error -10`. `ACTIVATE` starts it again. `ACTIVATE` and `HALT` let go what the task owned, too.
+- A THROW makes E = 1.
+- **Exceptions 7 and 14** keep r0 .. r29, the flags, T and S. The test stores 60 bytes into UART1, whose FIFO has 16, while another task writes all
+  registers; and it gives the blitter 41 commands at once.
+- The task's name in the user area is the xt of its word, 0 for OPERATOR.
+- **The FORTH heap**: `ALLOCATE FREE RESIZE` as in flo32, with 32 bytes in front of each block and data at a multiple of 32. An error is -59, -60, -61. A `TASK` needs
+  6.7 KB, a `TERMINAL` 9.2 KB.
+- `HERE` is 0 in a task: only OPERATOR compiles.
+
+Tested: 68 tests, and `.TASKS` at the prompt. In the simulation the board's register says 5 MHz, so a millisecond has 5000 ticks. Four mistakes put in on purpose (registers not
+taken back, PAUSE with E = 0, the second waiting task as in flo32, a limit not loaded) were all found. Not tested: two tasks with floats, or with Lisp stacks.
+
 ## The steps
 
 Each is tested in simulation before the next one.
@@ -471,7 +499,8 @@ Each is tested in simulation before the next one.
 2. **Done** (2026-12-27): the core: COLD, UART0, exceptions, QUIT, numbers, `(FIND)`, the compiler without the peephole, control structures, `CREATE DOES>`,
    CATCH and THROW; with tests of every word ("The core, as it is built").
 3. **Done** (2026-12-27): the peephole and short colon words; the same tests, and the counters before and after ("The peephole, as it is built").
-4. Tasks, timer 0, `MS`, exceptions 7 and 14.
+4. **Done** (2026-12-27): the tasks, timer 0, `MS`, exceptions 7 and 14, and the FORTH heap, from which the tasks have their memory ("The tasks, as
+   they are built").
 5. The card, blocks, `LOAD`, the volume, `INSTALL`.
 6. The screen, the keyboard.
 7. The word lists, the assembler and the editor in FORTH.

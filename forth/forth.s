@@ -41,16 +41,51 @@
         RET
 .endm
 
+.macro GLOBV pxt, pname, poff           ; a global: ( -- a )
+        HEAD    pxt, pname, 0, 7
+        DUP
+        LIT     GP_BASE + poff
+        RET
+.endm
+.macro SAVE preg, poff                  ; PAUSE: from and into the user area
+        MOV2    r0, preg
+        STR3    r0, r31, poff
+.endm
+.macro BACK preg, poff
+        LDR3    r0, r31, poff
+        MOV2    preg, r0
+.endm
+
 ; ================================================================ the vector table
         .org    BASE
         GOTO    cold                    ; 0: the start, INTR 0
-        .rept   63                      ; 1 .. 63: exceptions
+        .rept   6                       ; 1 .. 63: exceptions
         .org    BASE + 8 * (# + 1)
         MOVI2   r0, # + 1
         GOTO    exc
         .endr
-        .rept   14                      ; 64 .. 127: the devices
+        .org    BASE + 8 * 7            ; a device without room
+        GOTO    busy7
+        .rept   6                       
+        .org    BASE + 8 * (# + 8)
+        MOVI2   r0, # + 8
+        GOTO    exc
+        .endr
+        .org    BASE + 8 * 14           ; the blitter's queue is full
+        GOTO    busy14
+        .rept   49                      
+        .org    BASE + 8 * (# + 15)
+        MOVI2   r0, # + 15
+        GOTO    exc
+        .endr
+        .rept   2                       ; 64 .. 127: the devices
         .org    BASE + 8 * (# + 64)
+        GOTO    irq_none
+        .endr
+        .org    BASE + 8 * (IRQ_TIMER0 + 64)
+        GOTO    irq_timer0
+        .rept   11                      
+        .org    BASE + 8 * (# + 67)
         GOTO    irq_none
         .endr
         .org    BASE + 8 * (IRQ_UART0 + 64)
@@ -84,6 +119,86 @@ exc:    STR3    r0, r30, G_EXCN
         GOTO    throw_r0
         .align  2
 exctab: .half   -258, -256, -23, -9, -257, -280, -10, -258, -3, -4, -5, -6, -276, -277, -258, -258, -41, -54, -43, -42, -46
+
+; ---- 7, 14: the store has found no room. The other tasks run, then RTI makes the store again. It may be in the middle of any word, so
+; r0 .. r29 are kept. With E = 0 no other task may come in between: just again, until the device has room. In a device's handler
+; (I = 1) it is an error
+busy7:  STR3    r0, r31, U_REGS
+        MOVI2   r0, 7
+        GOTO    busy
+busy14: STR3    r0, r31, U_REGS
+        MOVI2   r0, 14
+busy:   STR3    r1, r31, U_REGS + 8
+        STR3    r2, r31, U_REGS + 16
+        MOV2    r1, R                   ; ST is in the upper half
+        MOVI2   r2, 36
+        LSR2    r1, r2
+        MOVI2   r2, 2                   ; I
+        AND2    r2, r1
+        B       NE, exc
+        MOVI2   r2, 1                   ; E
+        AND2    r2, r1
+        B       EQ, @back
+        LDR3    r1, r31, U_REGS + 8
+        LDR3    r2, r31, U_REGS + 16
+        LDR3    r0, r31, U_REGS
+        .rept   10
+        STR3    r#, r31, U_REGS + 80 * 0 + 8 * #
+        .endr
+        .rept   10
+        STR3    r1#, r31, U_REGS + 80 * 1 + 8 * #
+        .endr
+        .rept   10
+        STR3    r2#, r31, U_REGS + 80 * 2 + 8 * #
+        .endr
+        CALL    w_pause
+        .rept   10
+        LDR3    r#, r31, U_REGS + 80 * 0 + 8 * #
+        .endr
+        .rept   10
+        LDR3    r1#, r31, U_REGS + 80 * 1 + 8 * #
+        .endr
+        .rept   10
+        LDR3    r2#, r31, U_REGS + 80 * 2 + 8 * #
+        .endr
+        RTI
+@back:  LDR3    r0, r31, U_REGS
+        LDR3    r1, r31, U_REGS + 8
+        LDR3    r2, r31, U_REGS + 16
+        RTI
+
+; ---------------------------------------------------------------- timer 0: every millisecond
+; MILLIS + 1; and round the ring: the tasks in MS, whose U_MS is not 0, count down, and wake at 0
+irq_timer0:
+        PUSHR   r0
+        PUSHR   r1
+        PUSHR   r2
+        DUP
+        LIT     TIMERS
+        MOVR    r0, T
+        MOVI2   r1, 3                   ; F, OVR
+        STRW3   r1, r0, 12
+        LDR3    r0, r30, G_MILLIS
+        INCR    r0
+        STR3    r0, r30, G_MILLIS
+        LIT     OP_UP
+        MOVR    r0, T
+@task:  LDR3    r1, r0, U_MS
+        CMPI2   r1, 0
+        B       EQ, @next
+        ADDI2   r1, -1
+        STR3    r1, r0, U_MS
+        B       NE, @next
+        MOVI2   r2, 1
+        STR3    r2, r0, U_STATUS
+@next:  LDR3    r0, r0, U_LINK
+        CMPR    T, r0
+        B       NE, @task
+        DROP
+        POPR    r2
+        POPR    r1
+        POPR    r0
+        RTI
 
 ; ---------------------------------------------------------------- UART0
 irq_uart0:
@@ -216,6 +331,9 @@ cold:   CLRE
         STR3    r2, r30, G_INLMAX
         LIT     DICT_END
         STR3    T, r30, G_DICTEND
+        STR3    T, r30, G_FHEAP
+        LIT     LHEAP
+        STR3    T, r30, G_LHEAP
         LIT     LEAVES
         STR3    T, r30, G_LSP
         LIT     wl_init                 ; the four word lists: the kernel's words
@@ -310,7 +428,17 @@ cold:   CLRE
         MOVR    r2, T
         MOVI2   r3, 1                   ; RXIE
         STRW3   r3, r2, 12
-        LIT     1 << IRQ_UART0
+        ; ---- timer 0: a millisecond
+        LIT     BOARD
+        LDRW3   T, T, 4                 ; the clock's rate
+        PUSHL   1000
+        UDIV
+        LDA     r2, TIMERS
+        STRW3   T, r2, 4                ; PERIOD
+        MOVI2   r3, 3
+        STRW3   r3, r2, 12              ; FLAGS cleared
+        STRW3   r3, r2, 0               ; EN, IE
+        LIT     (1 << IRQ_UART0) | (1 << IRQ_TIMER0)
         MOVR    r3, T
         LIT     IRQC
         MOVR    r2, T
@@ -320,6 +448,9 @@ cold:   CLRE
         ; ---- the words that are written in FORTH
         PUSHL   fs_text
         PUSHL   fs_end - fs_text
+        CALL    eval_catch
+        PUSHL   tasks_text
+        PUSHL   tasks_end - tasks_text
         CALL    eval_catch
 .ifdef TEST
         LIT     test_done               ; once: not again at COLD
@@ -1158,6 +1289,121 @@ fill:   CMPI2   r1, 0
         EXEC
         RET
 
+; ================================================================ tasks
+; PAUSE: the next task that is awake runs; with none, WAIT for an interrupt, which may wake one. What a task keeps: T, S, R, PSP, RSP with
+; their limits, FP, FST, LSP with its limits; not r0 .. r29 (forth.md, "Tasks")
+        HEAD    w_pause, "PAUSE", 0, 0
+@again: CLRE                            ; from the look to WAIT no wake-up may come in between
+        MOV2    r1, r31
+@scan:  LDR3    r1, r1, U_LINK
+        LDR3    r0, r1, U_STATUS
+        CMPI2   r0, 0
+        B       NE, @found
+        CMP2    r1, r31
+        B       NE, @scan
+        WAIT
+        SETE
+        GOTO    @again
+@same:  SETE
+        RET
+@found: CMP2    r1, r31
+        B       EQ, @same               ; only this one is awake
+        DUP                             ; T and S into memory
+        DUP
+        PUSH                            ; R, where the task goes on
+        SAVE    PSP, U_SPSAVE
+        SAVE    RSP, U_RPSAVE
+        SAVE    FP, U_FPSAVE
+        SAVE    LSP, U_LSP
+        SAVE    LSPL, U_LSPL
+        SAVE    LSPH, U_LSPH
+        SAVE    FST, U_FST
+        MOV2    r31, r1                 ; the other one
+        BACK    PSPL, U_PSPL
+        BACK    PSPH, U_PSPH
+        BACK    RSPL, U_RSPL
+        BACK    RSPH, U_RSPH
+        BACK    LSPL, U_LSPL
+        BACK    LSPH, U_LSPH
+        BACK    LSP, U_LSP
+        BACK    FST, U_FST
+        BACK    FP, U_FPSAVE
+        BACK    RSP, U_RPSAVE
+        BACK    PSP, U_SPSAVE
+        SETE
+        POP                             ; R; T had nothing
+        DROP
+        DROP
+        RET
+        HEAD    w_stop, "STOP", 0, 0
+        MOVI2   r0, 0
+        STR3    r0, r31, U_STATUS
+        GOTO    w_pause
+        HEAD    w_wake, "WAKE", 0, 0
+        MOVI2   r0, 1                   ; ( task -- )
+        STR3    r0, T, U_STATUS
+        DROP
+        RET
+        HEAD    w_sleep, "SLEEP", 0, 0
+        MOVI2   r0, 0                   ; ( task -- ): until WAKE; a wait in MS is over then
+        STR3    r0, T, U_MS
+        STR3    r0, T, U_STATUS
+        DROP
+        RET
+        HEAD    w_upfetch, "UP@", 0, 3
+        DUP                             ; ( -- task ): the running one
+        MOVR    T, r31
+        RET
+        GLOBV   w_screen, "SCREEN", G_SCREEN
+        GLOBV   w_serial, "SERIAL", G_SERIAL
+        GLOBV   w_keys, "KEYS", G_KEYS
+        .chain  COMPUTER
+        GLOBV   w_millis, "MILLIS", G_MILLIS
+        .chain  SYSTEM
+        GLOBV   w_fheap, "FORTH-HEAP", G_FHEAP
+        GLOBV   w_lheap, "LISP-HEAP", G_LHEAP
+        GLOBV   w_inwait, "IN-WAIT", G_INWAIT
+        GLOBV   w_outwait, "OUT-WAIT", G_OUTWAIT
+        .chain  FORTH
+.ifdef TEST
+        HEAD    w_wreck, "WRECK", 0, 0  ; every r0 .. r29 gets another value
+        .rept   10
+        MOVI2   r#, -1
+        MOVI2   r1#, -1
+        MOVI2   r2#, -1
+        .endr
+        RET
+        HEAD    w_regtest, "REGTEST", 0, 0
+        CMPI2   T, 0                    ; ( a n e -- 0 ): stores the 32-bit numbers n - 1 .. 0 to a; with E = 0 if e = 0. Not 0: a
+        B       NE, @on                 ; register has changed
+        CLRE
+@on:    DROP
+        .rept   10
+        MOVI2   r#, #
+        MOVI2   r1#, 1#
+        MOVI2   r2#, 2#
+        .endr
+        MOVR    r1, T
+        DROP
+        MOVR    r0, T
+@l:     ADDI2   r1, -1
+        STRW3   r1, r0, 0
+        B       NE, @l                  ; the flags are kept too
+        SETE
+        SUBR    T, r0                   ; and T
+        MOVI2   r0, 0
+        MOVI2   r1, 1
+        .rept   10
+        ADDI2   r#, -#
+        ADDI2   r1#, -1#
+        ADDI2   r2#, -2#
+        ORR     T, r#
+        ORR     T, r1#
+        ORR     T, r2#
+        .endr
+        RET
+.endif
+
 ; ================================================================ the terminal
         HEAD    w_emit, "EMIT", 0, 0
         DUP                             ; the task's 'EMIT
@@ -1190,8 +1436,16 @@ fill:   CMPI2   r1, 0
         LDR3    r3, r30, G_OUTTAIL
         CMP2    r2, r3
         B       NE, @room
-        WAIT                            ; full: until a device wants something
-        SETE
+        ; full: asleep until the interrupt has made room
+        LDR3    r0, r30, G_OUTWAIT
+        CMPI2   r0, 0
+        B       EQ, @mine
+        CMP2    r0, r31
+        B       NE, @pause              ; another task waits here already: look again at each turn
+@mine:  STR3    r31, r30, G_OUTWAIT
+        MOVI2   r0, 0
+        STR3    r0, r31, U_STATUS
+@pause: CALL    w_pause
         GOTO    @again
 @room:  LDA     r4, OUTQ
         ADD2    r4, r1
@@ -1225,8 +1479,16 @@ fill:   CMPI2   r1, 0
         LDR3    r1, r30, G_INHEAD
         CMP2    r0, r1
         B       NE, @got
-        WAIT
-        SETE
+        ; empty: asleep until the interrupt has put something in
+        LDR3    r0, r30, G_INWAIT
+        CMPI2   r0, 0
+        B       EQ, @mine
+        CMP2    r0, r31
+        B       NE, @pause              ; another task waits here already: look again at each turn
+@mine:  STR3    r31, r30, G_INWAIT
+        MOVI2   r0, 0
+        STR3    r0, r31, U_STATUS
+@pause: CALL    w_pause
         GOTO    @again
 @got:   LDA     r1, INQ
         ADD2    r1, r0
@@ -2160,6 +2422,7 @@ throw_task:
         MOV2    iPSP, r1
         LDA     r1, I_R0
         MOV2    iRSP, r1
+        SETE                            ; it may come out of a part with E = 0
         LDR3    r1, r31, U_HANDLER
         CMPI2   r1, 0
         B       EQ, @none
@@ -2181,8 +2444,28 @@ throw_task:
         MOV2    RSP, r1
         LDR3    r1, r31, U_S0
         MOV2    PSP, r1
-        SETE
-        PUSHR   r0
+        LDA     r1, OP_UP
+        CMP2    r31, r1
+        B       EQ, @say
+        STR3    r0, r31, U_ERROR        ; a task but OPERATOR: it stops, and lets go what it owns; ACTIVATE starts it again
+        MOVI2   r2, 0
+        STR3    r2, r30, G_EXCN
+        LDR3    r3, r30, G_SCREEN
+        CMP2    r3, r31
+        B       NE, @serial
+        STR3    r2, r30, G_SCREEN
+@serial:
+        LDR3    r3, r30, G_SERIAL
+        CMP2    r3, r31
+        B       NE, @keys
+        STR3    r2, r30, G_SERIAL
+@keys:  LDR3    r3, r30, G_KEYS
+        CMP2    r3, r31
+        B       NE, @stop
+        STR3    r2, r30, G_KEYS
+@stop:  CALL    w_stop
+        GOTO    @stop
+@say:   PUSHR   r0
         CALL    error_msg
         GOTO    w_quit
         HEAD    w_abort, "ABORT", 0, 0
@@ -3676,6 +3959,9 @@ wl_init:                                ; the word lists, in the order of WL_FOR
 fs_text:
         .incbin "core.fs"
 fs_end:
+tasks_text:
+        .incbin "tasks.fs"
+tasks_end:
 .ifdef TEST
         .align  8
 test_done:
@@ -3688,7 +3974,11 @@ test_text:
 .ifdef FUZZ
         .incbin "build/fuzz.fs"
 .else
+.ifdef TASKTEST
+        .incbin "tasktest.fs"
+.else
         .incbin "test.fs"
+.endif
 .endif
 .endif
 test_end:

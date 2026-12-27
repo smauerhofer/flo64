@@ -33,7 +33,7 @@ nosuch 1
 IF
 | IF compile only
 : DZ 0 / ; 1 DZ
-| division by zero at 0100????
+| division by zero at 010?????
 $50000000 @
 | no such address at 0001????, address 50000000
 1 2 3 $10001 W@
@@ -54,8 +54,8 @@ VARIABLE X 42 X ! X ?
 | 42  ok
 CREATE Y $11223344 , Y 18 DUMP
 | 
-|   10????? 44 33 22 11  0  0  0  0 *
-|   10????? ?? ??
+|   1?????? 44 33 22 11  0  0  0  0 *
+|   1?????? ?? ??
 |  ok
 KEY? .
 | 0  ok
@@ -65,8 +65,23 @@ KEY . KEY . KEY . KEY? .
 HERE 10 ACCEPT SPACE . HERE 4 TYPE
 +abX\x08cd\x1b[A\x1bOPe
 | *5 abcd ok
+TASK CLOCK : TICKS1 CLOCK ACTIVATE BEGIN 1 MS 1 X +! AGAIN ; TICKS1 0 X !
+|  ok
+20 MS X @ 18 21 WITHIN . CLOCK BASE HIS @ .
+| -1 10  ok
+CLOCK SLEEP .TASKS
+| 
+| * awake   OPERATOR
+|   asleep  CLOCK ok
+: BAD2 CLOCK ACTIVATE 0 @ 1 0 / ; BAD2 PAUSE .TASKS nosuch
+| 
+| * awake   OPERATOR
+|   asleep  CLOCK  stopped by error -10 nosuch ?
+' CLOCK .NAME CLOCK KILL .TASKS
+| CLOCK
+| * awake   OPERATOR ok
 WORDS
-| Y X BAD UR DZ *
+| BAD2 TICKS1 CLOCK Y X BAD UR DZ *
 /* a comment
 +which goes on */ 5 .
 | *5  ok

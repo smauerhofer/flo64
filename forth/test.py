@@ -1,7 +1,7 @@
 # test.py: judges the simulation of the kernel (make test):
 #   python test.py type                typed.txt -> build/typed.bin for forth_tb.v
 #   python test.py fuzz 200 7          build/fuzz.fs: 200 random programs (7: which ones), compiled and interpreted word by word
-#   python test.py check build/test.txt build/fuzz.txt   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
+#   python test.py check build/test.txt build/tasktest.txt build/fuzz.txt   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
 import random, re, sys
 
 
@@ -83,7 +83,7 @@ if sys.argv[1] == "fuzz":
 
 text = open(sys.argv[2], encoding="latin1").read()
 print(text)
-fuzzed = open(sys.argv[3], encoding="latin1").read()
+fuzzed = open(sys.argv[4], encoding="latin1").read()
 f = re.search(r"(\d+) tests, (\d+) wrong", fuzzed)
 wrong = 0
 m = re.search(r"(\d+) tests, (\d+) wrong", text)
@@ -93,6 +93,11 @@ if not m or m[2] != "0" or "<end;" not in text:
 if not f or f[2] != "0" or f[1] != "200" or "<end;" not in fuzzed:
     wrong += 1
     print("WRONG: the random programs\n" + fuzzed[:3000])
+tasks = open(sys.argv[3], encoding="latin1").read()
+t = re.search(r"(\d+) tests, (\d+) wrong", tasks)
+if not t or t[2] != "0" or "<end;" not in tasks:
+    wrong += 1
+    print("WRONG: the tasks\n" + re.sub(r"\.{9,}", "...", tasks)[:3000])
 answers = re.split(r"(?:^|(?<=\n))> ", text)[1:]
 for i, (typed, _, want) in enumerate(script()):
     got = answers[i].partition("\n")[2] if i < len(answers) else "(nothing)"
@@ -102,14 +107,16 @@ for i, (typed, _, want) in enumerate(script()):
         print("WRONG: %s\n  expected %r\n  got      %r" % (typed, pattern, got))
 # every word must be used somewhere
 source = open("forth.s", encoding="utf8").read()
-words = re.findall(r'^\s+(?:HEAD|USERV|COMPARE|LOADW|STOREW|COMMA)\s+w_\w+, "((?:\\.|[^"\\])+)"', source, re.M)
+words = re.findall(r'^\s+(?:HEAD|USERV|GLOBV|COMPARE|LOADW|STOREW|COMMA)\s+w_\w+, "((?:\\.|[^"\\])+)"', source, re.M)
 words = [w.replace('\\"', '"').replace("\\\\", "\\") for w in words]
-words += re.findall(r"^: (\S+)", open("core.fs", encoding="utf8").read(), re.M)
-used = set((open("tester.fs", encoding="utf8").read() + open("test.fs", encoding="utf8").read() + open("typed.txt", encoding="utf8").read()).upper().split())
+for name in ("core.fs", "tasks.fs"):
+    s = open(name, encoding="utf8").read()
+    words += re.findall(r"^: (\S+)", s, re.M) + re.findall(r"^[^:/\s]\S* (?:CONSTANT|\(USER\)) (\S+)", s, re.M) + re.findall(r"^VARIABLE (\S+)", s, re.M)
+used = set((open("tester.fs", encoding="utf8").read() + open("test.fs", encoding="utf8").read() + open("tasktest.fs", encoding="utf8").read() + open("typed.txt", encoding="utf8").read()).upper().split())
 # (these are used through DOES>, S", .", ABORT")
 missing = [w for w in words if w not in used and w not in ('(DOES>)', '(S")', '(.")', '(ABORT")')]
 if missing:
     wrong += 1
     print("WRONG: without a test: " + " ".join(missing))
-print("%d words, %s tests, %s random programs, %d lines typed: %d wrong" % (len(words), m[1] if m else 0, f[1] if f else 0, len(script()), wrong))
+print("%d words, %d tests, %s random programs, %d lines typed: %d wrong" % (len(words), (int(m[1]) if m else 0) + (int(t[1]) if t else 0), f[1] if f else 0, len(script()), wrong))
 sys.exit(wrong != 0)
