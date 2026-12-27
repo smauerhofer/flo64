@@ -1,7 +1,7 @@
 # flo64: the sound
 
 16-bit stereo at 48,000 samples a second, on the HDMI cable and the board's speaker
-(2026-12-23; not built yet). It is flo32's sound (`../../flo32/audio/audio.v`) with longer
+(2026-12-23; built 2026-12-27, not yet on the board). It is flo32's sound (`../../flo32/audio/audio.v`) with longer
 banks, any sample rate, and a clock of its own.
 
     the queue (DATA) ---+
@@ -12,13 +12,21 @@ banks, any sample rate, and a clock of its own.
 
 - **HDMI:** the samples travel in the picture's blanking, in every video mode
   (`../display/video.md`).
-- **The speaker:** Sipeed's page gives the Console one speaker connector, mono, 2 W. **To
-  be found in the schematic:** which amplifier drives it, and its pins. Sipeed's example
-  for the 138K module uses I2S (PA_EN AB16, DIN AA16, WS AB17, BCK Y17), but it may be
-  meant for another carrier board. The I2S sender of flo32 (a MAX98357A) is planned.
+- **The speaker:** Sipeed's page gives the Console one speaker connector, mono, 2 W. Its
+  amplifier is on these pins (3.3 V), from the Console's schematic:
 
-**The clock:** a PLL of its own makes 12.288 MHz (256 * 48,000), for example 50 MHz * 29 /
-118 = 12.28814 MHz, 11 ppm fast. So the rate does not depend on the processor's clock or the
+  | | pin | the schematic's name |
+  |---|---|---|
+  | `spk_bck` | Y17 | I2S_BCLK, 3.072 MHz |
+  | `spk_ws` | AB17 | I2S_LRCK, 48 kHz, 0: left |
+  | `spk_din` | AA16 | I2S_DOUT |
+  | `spk_on` | Y14 | PA_EN; CTRL's ON. (Sipeed's example for another dock has AB16; here that belongs to a USB socket) |
+
+  **Not known: which amplifier it is,** and so what it expects on the wires. "The speaker's
+  wires" below serves the two usual formats at once.
+
+**The clock:** a PLL of its own makes 12.288 MHz (256 * 48,000), 50 MHz / 2 *
+29 / 59 = 12.28814 MHz, 11 ppm fast (725 MHz inside; the chip allows 650 to 1300). So the rate does not depend on the processor's clock or the
 video mode; the HDMI sender measures it against the pixel clock (N and CTS).
 
 ## Registers
@@ -94,3 +102,44 @@ two samples.
 
 (flo32 set the rate with the divider of the speaker's clock, and HDMI had only 48,000.) The
 tone always counts in 1/48,000 s: half a period of 55 is 436 Hz.
+
+## How it is built
+
+| file | |
+|---|---|
+| `sound.v` | the registers, the queue, the banks, the tone, the volume; on the processor's clock |
+| `speaker.v` | the 48,000 a second, and the speaker's three wires; on the sound's clock |
+| `pll.v` | the sound's clock |
+| `../display/packets.v` | the samples in the HDMI signal (`../display/video.md`, "Step 6") |
+| `sound_tb.v`, `pll_tb.v`, `model.v`, `Makefile` | the simulation |
+
+- **A sample takes 13 steps** of the 1,042 ticks there are, one after the other with one multiplier
+  (one DSP block for both sides, the line and the volume).
+- **Everything is held at 16 bits** at two places: after the sum of queue, bank and tone, and after the volume.
+- **A store or a load takes three ticks.** Registers take LDRW and STRW only; other widths do nothing and read 0.
+- **BUNDER** also comes when the last bank ends and nothing more is to be played; the program that knows that clears it.
+- **UNDER** comes at the first sample that is missing, once, not again until the queue has played something.
+- With PLAY = 0 the banks keep FULL. To begin anew after a break: PLAY 0, fill, READY, PLAY 1.
+
+### The speaker's wires
+
+A frame is 64 bits, 32 for each side, and both sides get the same sample. In each half it stands twice: from bit 1 on, as I2S wants it
+(MAX98357A and most others), and in the last 16 bits, for a right-justified chip. The two share one bit, so on I2S the lowest of the 16
+bits is another one: 1/65,536 of the range, not to be heard. Whichever kind the amplifier is, it finds its sample.
+
+**Size:** `sound.v` 820 LUTs, 580 registers, 16 block RAMs, one DSP block; `speaker.v` 50 and 60; `../display/packets.v` 600 and 430.
+
+### Tested
+
+`make -j9 test` (about a minute):
+
+- `sound_tb.v`: against a model in whole numbers, each sample compared. Six runs with accesses at random (the queue full and empty, banks of any
+  length, all rates, tones, volumes, sums too large for 16 bits), two with whole banks filled by DONE's interrupt, and stores into the full queue
+  at the very ticks in which a sample is taken. The speaker's wires are read in both formats.
+- `pll_tb.v`: the clock with Gowin's model of the PLL: 12.288 MHz, and that the PLL is in its range inside. The first version was not (1,450 MHz):
+  the model took it, and Gowin's place and route only warned. `../computer/place.py` now refuses a bitstream with that warning.
+- 14 mistakes put in on purpose are all found.
+- In the computer the test program plays 48 samples from a bank and a tone (`../computer/computer.md`).
+
+**What it cannot say:** whether the amplifier takes one of the two formats, whether PA_EN is 1 for on, and how loud it is. If the test program's tone is
+on the HDMI cable but not on the speaker, look here first.
