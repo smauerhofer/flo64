@@ -1,0 +1,38 @@
+# roomtyped.txt: what the simulation types behind roomtest.fs, as typed.txt
+CD /music 5000 NOW! PWD
+| /music ok
+0 RECEIVE-FILE song.mp3
++{kb}<10>
++<song
+| send the image
+| received 5000 bytes
+|  ok
+1 1 1 -1 0 ADD-FILE a-long-name-for-a-file-of-this.txt MKDIR rock
+| name too long
+1550 1 77 -1 0 ADD-FILE a-long-name-for-a-file.txt MKDIR rock DIR
+| 
+| /music
+| song.mp3              sound  MP3      1500     2      5000 2020-01-01 01:23:2?
+| a-long-name-for-a-fil text   TXT      1550     1        77 2020-01-01 01:23:2?
+| rock                  dir    -        140?
+|  ok
+LS
+| 
+| song.mp3        a-long-name-for-a-file.txt      rock/           
+|  ok
+CD rock PWD LS
+| /music/rock
+|  ok
+LS /
+| 
+| music/          apps/           
+|  ok
+1501 BLOCK 903 + C@ . 1501 BLOCK 904 + @ . 0 RECEIVE-FILE ../song.mp3
+| 135 0 that name is there already
+.FORMATS
+| 
+|    2 app      0 FB
+| *
+|   21 binary   2 BIN ok
+CD /nix
+| no such file or directory

@@ -96,6 +96,22 @@ COMPUTER-WORDLIST CURRENT !
 : NOW ( -- secs )  TIME0 @ MILLIS @ 1000 U/ + ;
 : NOW! ( secs -- )  MILLIS @ 1000 U/ - TIME0 ! ;
 
+// a date is counted in days since 2020-01-01; H. Hinnant's civil_from_days and days_from_civil, whose days begin 18262 earlier
+: DAYS>DATE ( days -- day month year )
+  737730 +  146097 /MOD 400 * SWAP                                          ( y0 doe )
+  DUP DUP 1460 / - OVER 36524 / + OVER 146096 / - 365 /                     ( y0 doe yoe )
+  ROT OVER + -ROT  DUP 365 * OVER 4 / + SWAP 100 / - -                      ( y doy )
+  DUP 5 * 2 + 153 /  DUP 153 * 2 + 5 / ROT SWAP - 1+                        ( y mp day )
+  SWAP DUP 10 < IF 3 + ELSE 9 - THEN  ROT OVER 3 < IF 1+ THEN ;
+: DATE>DAYS ( day month year -- days )
+  OVER 3 < IF 1- THEN  400 /MOD 146097 * >R
+  SWAP DUP 2 > IF 3 - ELSE 9 + THEN 153 * 2 + 5 /  ROT + 1-                 ( yoe doy )
+  SWAP DUP 365 * OVER 4 / + SWAP 100 / - +  R> + 737730 - ;
+: .0R ( u w -- )  BASE @ >R DECIMAL  >R 0 <# R> 0 ?DO # LOOP #> TYPE  R> BASE ! ;   // w digits, with zeros in front
+: .STAMP ( secs -- )   // yyyy-mm-dd hh:mm:ss
+  86400 /MOD DAYS>DATE 4 .0R '-' EMIT 2 .0R '-' EMIT 2 .0R SPACE
+  60 /MOD 60 /MOD 2 .0R ':' EMIT 2 .0R ':' EMIT 2 .0R ;
+
 // ================================================================ the 16 buffers of 4 KB
 // BTAB has 16 bytes for each: the block in it (-1: none), its state (bit 0: changed, bit 1: damaged, its CRC is wrong).
 SYSTEM-WORDLIST CURRENT !
@@ -108,9 +124,7 @@ $900DCA4D CONSTANT VOL-MAGIC
 VARIABLE B-NEXT
 : CRC-INIT ( -- )
   256 0 DO I 8 0 DO DUP 1 RSHIFT SWAP 1 AND IF $EDB88320 XOR THEN LOOP CRC-TAB I 4 * + W! LOOP ;
-CRC-INIT
-: CRC32 ( a n -- u )
-  $FFFFFFFF -ROT OVER + SWAP ?DO DUP I C@ XOR 255 AND 4 * CRC-TAB + W@ SWAP 8 RSHIFT XOR LOOP $FFFFFFFF XOR ;
+CRC-INIT   // for CRC32, in forth.s
 : B-DATA ( i -- a )  12 LSHIFT BUFS + ;
 : B-TAB ( i -- e )  16 * BTAB + ;
 : STAMPED? ( a -- f )  W@ DUP SRC-MAGIC = SWAP DIR-MAGIC = OR ;   // a block with a version, a time and a CRC
@@ -284,8 +298,7 @@ COMPUTER-WORDLIST CURRENT !
 
 // ================================================================ the start
 SYSTEM-WORDLIST CURRENT !
-: ONLY-FORTH ( -- )  FORTH-WORDLIST DUP CURRENT ! CONTEXT ! COMPUTER-WORDLIST CONTEXT CELL+ ! 2 #ORDER ! ;
-: AUTO ( u -- )  DUP U.0 CR ['] LOAD CATCH ?DUP IF .ERROR DROP ONLY-FORTH THEN ;   // an error is shown, and the start goes on
+: AUTO ( u -- )  DUP U.0 CR ['] LOAD CATCH ?DUP IF .ERROR DROP ONLY FORTH DEFINITIONS THEN ;   // an error is shown, and the start goes on
 : AUTOLOAD ( -- )   // the first block of the range SYSTEM, if it is a source block; then the startup block
   $70000008 W@ 2 AND IF ." S2: no startup block" CR EXIT THEN
   SD-BLOCKS 0= IF EXIT THEN  0 BLOCK W@ VOL-MAGIC <> IF EXIT THEN

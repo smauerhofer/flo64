@@ -1494,6 +1494,34 @@ fill:   CMPI2   r1, 0
         DROP
         MOVI2   r2, 0
         GOTO    fill
+; CRC32 ( a n -- u ): as zlib's; blocks.fs makes its table at CRCTAB. A block's 4032 bytes at every read and write, so not in FORTH
+        .chain  SYSTEM
+        HEAD    w_crc32, "CRC32", 0, 0
+        LDA     r6, CRCTAB
+        MOVR    r1, T
+        DROP
+        MOVR    r0, T
+        LIT     $FFFFFFFF
+        MOVR    r2, T
+        CMPI2   r1, 0
+        B       EQ, @end
+        LDA     r5, 255
+        MOVI2   r7, 8
+        MOVI2   r8, 2
+        DECR    r1
+@byte:  LDRB    r3, r0
+        INCR    r0
+        XOR2    r3, r2
+        AND2    r3, r5
+        LSL2    r3, r8
+        ADD2    r3, r6
+        LDRW    r3, r3
+        LSR2    r2, r7
+        XOR2    r2, r3
+        NEXT    r1, @byte
+@end:   XORR    T, r2
+        RET
+        .chain  FORTH
 
 ; ---------------------------------------------------------------- variables
         USERV   w_base, "BASE", U_BASE
@@ -4401,6 +4429,8 @@ errtab: ERROR   -3, msg_3
         ERROR   -42, msg_42
         ERROR   -43, msg_43
         ERROR   -46, msg_46
+        ERROR   -49, msg_49
+        ERROR   -50, msg_50
         ERROR   -54, msg_54
         ERROR   -256, msg_256
         ERROR   -257, msg_257
@@ -4411,7 +4441,14 @@ errtab: ERROR   -3, msg_3
         ERROR   -262, msg_262
         ERROR   -263, msg_263
         ERROR   -264, msg_264
+        ERROR   -265, msg_265
+        ERROR   -266, msg_266
+        ERROR   -267, msg_267
+        ERROR   -268, msg_268
+        ERROR   -269, msg_269
+        ERROR   -270, msg_270
         ERROR   -271, msg_271
+        ERROR   -272, msg_272
         ERROR   -275, msg_275
         ERROR   -276, msg_276
         ERROR   -277, msg_277
@@ -4441,6 +4478,8 @@ msg_41:  .ascii "float: rounded", 0
 msg_42:  .ascii "float: division by zero", 0
 msg_43:  .ascii "float: too big", 0
 msg_46:  .ascii "float: invalid operation", 0
+msg_49:  .ascii "search order: more than 8 word lists", 0
+msg_50:  .ascii "search order: none left", 0
 msg_54:  .ascii "float: too small", 0
 msg_256: .ascii "undefined opcode", 0
 msg_257: .ascii "heap full", 0
@@ -4451,7 +4490,14 @@ msg_261: .ascii "block damaged (its CRC)", 0
 msg_262: .ascii "no volume (NEW-VOLUME makes one)", 0
 msg_263: .ascii "bad image", 0
 msg_264: .ascii "no shadow block", 0
+msg_265: .ascii "a directory block (DIR shows it)", 0
+msg_266: .ascii "no such file or directory", 0
+msg_267: .ascii "no free directory block (the range DIR)", 0
+msg_268: .ascii "that name is there already", 0
+msg_269: .ascii "a directory (RMDIR removes it)", 0
+msg_270: .ascii "directory not empty", 0
 msg_271: .ascii "no room for it in the range", 0
+msg_272: .ascii "not a program", 0
 msg_275: .ascii "LOADs nested too deep", 0
 msg_278: .ascii "a Scheme block", 0
 msg_276: .ascii "Lisp stack overflow", 0
@@ -4472,6 +4518,7 @@ tasks_text:
         .incbin "tasks.fs"
 tasks_end:
 screen_text:
+        .incbin "wordlists.fs"
         .incbin "screen.fs"
         .incbin "keyboard.fs"
 screen_end:
@@ -4502,7 +4549,19 @@ test_text:
 .ifdef SCREENTEST
         .incbin "screentest.fs"
 .else
+.ifdef FILETEST
+        .incbin "filetest.fs"
+.else
+.ifdef ROOMTEST
+        .incbin "roomtest.fs"
+.else
+.ifdef DIRTEST
+        .incbin "dirtest.fs"
+.else
         .incbin "test.fs"
+.endif
+.endif
+.endif
 .endif
 .endif
 .endif

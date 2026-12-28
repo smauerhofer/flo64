@@ -1,0 +1,520 @@
+file.fb: the vocabulary FILE, the directories, from flo32. Source blocks for the
+range SYSTEM: make system PORT=COM4, then 512 RECEIVE on the board. COLD loads
+the first block of SYSTEM at every start (S2 held: not), so the words are there
+after a reset. SHOW and PLAY come with the words for graphics and sound.
+
+@block title="FILE: directories" type=app
+// FILE: the directories. A directory is a catalogue of block ranges
+// with names; the blocks stay as they are, LOAD and BLOCK take them by
+// number. The words for the user go into FORTH, the helpers into FILE
+// (ALSO FILE finds them). The layout: the shadow block.
+[DEFINED] FILE [IF] \\S [THEN]            // loaded already: nothing
+DECIMAL  ALSO SYSTEM
+// -TRAILING ( a n -- a n' ) the string without the spaces (and
+// control characters) at its end
+: -TRAILING ( a n -- a n' )
+    BEGIN DUP IF 2DUP + 1- C@ BL > 0= ELSE FALSE THEN WHILE
+        1-
+    REPEAT ;
+// FILE ( -- ) the vocabulary of the directories' helpers
+VOCABULARY FILE
+ALSO FILE DEFINITIONS
+// DIR-ENTRIES ( -- n ) the entries of a directory block: 63 of 64
+// bytes, from byte 64
+63 CONSTANT DIR-ENTRIES
+// E-FIRST ( e -- a ) an entry's first block
+: E-FIRST ( e -- a )  32 + ;
+// E-COUNT ( e -- a ) an entry's number of blocks
+: E-COUNT ( e -- a )  36 + ;
+// E-LEN ( e -- a ) an entry's length in bytes
+: E-LEN ( e -- a )  40 + ;
+// E-TIME ( e -- a ) when an entry was added: seconds since 2020-01-01
+: E-TIME ( e -- a )  44 + ;
+// E-KIND ( e -- a ) an entry's kind (a byte)
+: E-KIND ( e -- a )  48 + ;
+// E-FORMAT ( e -- a ) an entry's format (a byte)
+: E-FORMAT ( e -- a )  49 + ;
+// E-W ( e -- a ) an entry's first cell for its kind: a picture's
+// width, a sound's samples a second
+: E-W ( e -- a )  52 + ;
+// E-H ( e -- a ) an entry's second cell for its kind: a picture's
+// height, a sound's channels (2 stereo, else mono)
+: E-H ( e -- a )  56 + ;
+// E-BUF ( -- a ) E-COPY's copy of an entry
+CREATE E-BUF  64 ALLOT
+// E-COPY ( e -- e' ) an entry in a place of its own: while something
+// is printed other tasks may run, and take the block's buffer
+: E-COPY ( e -- e' )  E-BUF 64 MOVE  E-BUF ;
+@shadow title="FILE: the layout"
+The first line guards it: when FILE is there already (COLD loaded
+it), a second LOAD does nothing (\\S: no more of the LOAD).
+
+A directory block (the range DIR, at the start of DATA) has the header
+of a source block with the magic $900DF11E: +4 the directory's name (32
+characters), +36 the next block of the same directory (more than 63
+entries), +40 the directory above (0: the root), +44 .. +55 version,
+CRC and time as a source block's, +56 the kind 3. Then 63 entries of 64
+bytes: +0 the name (32 characters, spaces after; first byte 0: free),
++32 the first block, +36 how many blocks, +40 the length in bytes, +44
+when it was added (seconds since 2020-01-01), +48 the kind, +49 the
+format, +50 the flags, +52 and +56 two cells for the kind (a picture's
+width and height, a sound's samples a second and channels), +60 free.
+The volume block's +12 is the root directory's block (0: none yet; the
+first word that needs it makes it).
+
+Paths: names with / between them, from the current directory or,
+starting with /, from the root; .. is the directory above. Names are
+case-insensitive, up to 32 characters.
+
+@block title="FILE: kinds and formats" type=part
+// .L ( a n w -- ) a string in a field of w characters: cut, or spaces
+// after it
+: .L ( a n w -- )  >R R@ MIN DUP R> SWAP - >R TYPE R> SPACES ;
+// The kinds 0 .. 4 are a source block's (+56): 0 an ordinary block, 1
+// a part of a larger program, 2 an application, 3 a directory, 4
+// documentation. From 16 on, data. A format is a number within its
+// kind: 0 not known, 1 flo64's (and flo32's) own, the others the PC's
+// formats. A source block's format is its language: 0 FORTH, 1 Scheme.
+// KIND-NAME ( kind -- a n ) the name of a kind
+: KIND-NAME ( kind -- a n )
+    DUP 0 = IF DROP S" source" EXIT THEN
+    DUP 1 = IF DROP S" part" EXIT THEN
+    DUP 2 = IF DROP S" app" EXIT THEN
+    DUP 3 = IF DROP S" dir" EXIT THEN
+    DUP 4 = IF DROP S" doc" EXIT THEN
+    DUP 16 = IF DROP S" text" EXIT THEN
+    DUP 17 = IF DROP S" image" EXIT THEN
+    DUP 18 = IF DROP S" sound" EXIT THEN
+    DUP 19 = IF DROP S" video" EXIT THEN
+    DUP 20 = IF DROP S" font" EXIT THEN
+    21 = IF S" binary" ELSE S" ?" THEN ;
+// FMT, ( kind format "name" -- ) a record of FORMATS: the kind, the
+// format, the name (a file's extension, up to 5 characters)
+: FMT, ( kind format "name" -- )
+    SWAP C, C,  PARSE-NAME 5 MIN DUP C,
+    HERE 5 BL FILL  HERE SWAP MOVE  5 ALLOT ;
+// FORMATS ( -- a ) the kinds and formats: 8 bytes each (FMT,), up to a
+// kind of 255. The first name of a format is the one DIR shows.
+CREATE FORMATS
+     2 0 FMT, FB     2 0 FMT, BLK    2 1 FMT, SCM    0 1 FMT, SCM
+     1 1 FMT, SCM    4 1 FMT, SCM
+    16 1 FMT, TXT   16 2 FMT, UTF8  16 3 FMT, MD    16 4 FMT, DOC
+    16 5 FMT, DOCX  16 6 FMT, PDF   16 7 FMT, HTML  16 7 FMT, HTM
+    16 8 FMT, CSV   16 9 FMT, RTF
+    17 1 FMT, PIX   17 2 FMT, BMP   17 3 FMT, PNG   17 4 FMT, JPEG
+    17 4 FMT, JPG   17 5 FMT, GIF
+    18 1 FMT, PCM   18 2 FMT, WAV   18 3 FMT, MP3
+    19 1 FMT, VID   19 2 FMT, AVI   19 3 FMT, MP4
+    20 1 FMT, FNT
+    21 1 FMT, IMG   21 2 FMT, BIN
+    255 C,  ALIGN
+@block title="FILE: names" type=part
+// FORMAT-NAME ( kind format -- a n ) the name of a format: - for 0, ?
+// for one that is not in FORMATS
+: FORMAT-NAME ( kind format -- a n )
+    FORMATS BEGIN DUP C@ 255 <> WHILE
+        DUP C@ 3 PICK =  OVER 1+ C@ 3 PICK =  AND IF
+            NIP NIP 2 + COUNT EXIT
+        THEN
+        8 +
+    REPEAT DROP NIP IF S" ?" ELSE S" -" THEN ;
+// EXT ( a n -- a' n' ) a name's extension: what is after its last .
+// (n' 0: none)
+: EXT ( a n -- a' n' )
+    DUP 0 ?DO
+        2DUP + I - 1- C@ [CHAR] . = IF
+            DUP I - /STRING  UNLOOP EXIT
+        THEN
+    LOOP + 0 ;
+// EXT>KIND ( a n -- kind format ) the kind and the format of a file
+// name, by its extension in FORMATS; one that is not there: binary,
+// not known (21 0)
+: EXT>KIND ( a n -- kind format )
+    EXT FORMATS BEGIN DUP C@ 255 <> WHILE
+        >R 2DUP R@ 2 + COUNT SAME-NAME? IF
+            2DROP R> DUP C@ SWAP 1+ C@ EXIT
+        THEN
+        R> 8 +
+    REPEAT DROP 2DROP 21 0 ;
+// S-NAME ( -- a ) ADD-SOURCE: the entry's name, from the title
+CREATE S-NAME  32 ALLOT
+// >S-NAME ( a -- a' n ) a title (32 characters at a) as a name in
+// S-NAME: without the spaces at its end, the others and / as -
+: >S-NAME ( a -- a' n )
+    S-NAME 32 MOVE  S-NAME 32 -TRAILING
+    2DUP 0 ?DO
+        DUP I + C@ DUP BL = SWAP [CHAR] / = OR
+        IF [CHAR] - OVER I + C! THEN
+    LOOP DROP ;
+// DIR-RANGE ( -- u n ) the range DIR: its first block and how many
+// (-260 without)
+: DIR-RANGE ( -- u n )  S" RANGE DIR" EVALUATE ;
+// ENTRY ( u i -- e ) entry i of directory block u, its address in the
+// block's buffer until the next BLOCK; a damaged block: -261
+: ENTRY ( u i -- e )
+    SWAP BLOCK  DAMAGED? IF -261 THROW THEN  SWAP 64 * 64 + + ;
+// DIR-NEXT ( u -- u' ) the next block of a directory (0: none)
+: DIR-NEXT ( u -- u' )  BLOCK 36 + W@ ;
+@block title="FILE: directory blocks" type=part
+// DIR-HINT ( -- a ) FREE-DIR: where to look for a free block first
+VARIABLE DIR-HINT  0 DIR-HINT !
+// (FREE-DIR) ( hi lo -- u | 0 ) the first block of lo .. hi - 1 that
+// is not a directory block (0: none)
+: (FREE-DIR) ( hi lo -- u | 0 )
+    ?DO I BLOCK W@ DIR-MAGIC <> IF I UNLOOP EXIT THEN LOOP 0 ;
+// FREE-DIR ( -- u ) a block of the range DIR that is not a directory
+// block: from DIR-HINT on, then from the start (all taken: -267)
+: FREE-DIR ( -- u )
+    DIR-RANGE OVER + SWAP                     ( hi lo )
+    DIR-HINT @ OVER MAX 2 PICK MIN            ( hi lo h )
+    2 PICK OVER (FREE-DIR) ?DUP IF
+        >R 2DROP DROP R> DUP 1+ DIR-HINT ! EXIT
+    THEN
+    SWAP (FREE-DIR) NIP ?DUP IF DUP 1+ DIR-HINT ! EXIT THEN
+    -267 THROW ;
+// NEW-DIR ( parent a n -- u ) a new directory block, empty, named a n,
+// below the directory parent (0: none, the root); changed, not written
+: NEW-DIR ( parent a n -- u )
+    FREE-DIR >R  R@ BUFFER  DUP 4096 0 FILL
+    DIR-MAGIC OVER W!  3 OVER 56 + C!  DUP 4 + 32 BL FILL
+    >R 32 MIN R@ 4 + SWAP MOVE  R> 40 + W!  UPDATE  R> ;
+// ROOT-DIR ( -- u ) the root directory: the volume's (+12), made when
+// there is none
+: ROOT-DIR ( -- u )
+    VOL 12 + W@ ?DUP IF DUP BLOCK W@ DIR-MAGIC = IF EXIT THEN DROP THEN
+    0 S" /" NEW-DIR  DUP VOL 12 + W! UPDATE  SAVE-BUFFERS ;
+// CWD ( -- a ) the current directory's block (0: the root)
+VARIABLE CWD  0 CWD !
+// HERE-DIR ( -- u ) the current directory (the root when CWD is not a
+// directory)
+: HERE-DIR ( -- u )
+    CWD @ ?DUP IF DUP BLOCK W@ DIR-MAGIC = IF EXIT THEN DROP THEN
+    ROOT-DIR DUP CWD ! ;
+// DIR-UP ( u -- u' ) the directory above directory u (the root: the
+// root)
+: DIR-UP ( u -- u' )  BLOCK 40 + W@ ?DUP 0= IF ROOT-DIR THEN ;
+// D-TITLE ( -- a ) EXTEND-DIR: a directory's name, 32 characters
+CREATE D-TITLE  32 ALLOT
+// EXTEND-DIR ( u -- u' ) a new block for the directory whose last
+// block is u: the same name, the same directory above; u goes on with
+// it
+: EXTEND-DIR ( u -- u' )
+    DUP BLOCK DUP 40 + W@ SWAP 4 + D-TITLE 32 MOVE
+    D-TITLE 32 NEW-DIR  TUCK SWAP BLOCK 36 + W! UPDATE ;
+@block title="FILE: entries" type=part
+// F-A ( -- a ) FIND-ENTRY: the name looked for, its address
+VARIABLE F-A
+// F-N ( -- a ) FIND-ENTRY: the name looked for, its length
+VARIABLE F-N
+// NAME-IS ( e -- f ) entry e has the name F-A F-N
+: NAME-IS ( e -- f )   // no name has a space in it
+    F-N @ 32 < IF DUP F-N @ + C@ BL <> IF DROP FALSE EXIT THEN THEN
+    F-A @ F-N @ ROT OVER 32 MIN SAME-NAME? ;
+// FIND-ENTRY ( a n d -- u i -1 | 0 ) the entry named a n in directory
+// d: entry i of its block u
+: FIND-ENTRY ( a n d -- u i -1 | 0 )
+    >R F-N ! F-A ! R>
+    BEGIN ?DUP WHILE
+        DIR-ENTRIES 0 DO
+            DUP I ENTRY DUP C@ IF NAME-IS ELSE DROP FALSE THEN
+            IF I TRUE UNLOOP EXIT THEN
+        LOOP
+        DIR-NEXT
+    REPEAT FALSE ;
+// FREE-ENTRY ( d -- u i ) a free entry of directory d: entry i of its
+// block u (a new block for the directory when all are taken)
+: FREE-ENTRY ( d -- u i )
+    BEGIN
+        DIR-ENTRIES 0 DO
+            DUP I ENTRY C@ 0= IF I UNLOOP EXIT THEN
+        LOOP
+        DUP DIR-NEXT ?DUP 0= IF DUP EXTEND-DIR THEN NIP
+    AGAIN ;
+// DIR-EMPTY? ( d -- f ) directory d has no entries
+: DIR-EMPTY? ( d -- f )
+    BEGIN ?DUP WHILE
+        DIR-ENTRIES 0 DO
+            DUP I ENTRY C@ IF DROP FALSE UNLOOP EXIT THEN
+        LOOP
+        DIR-NEXT
+    REPEAT TRUE ;
+// FREE-CHAIN ( d -- ) the blocks of directory d free: no longer
+// directory blocks
+: FREE-CHAIN ( d -- )
+    BEGIN ?DUP WHILE  DUP DIR-NEXT SWAP BLOCK 0 SWAP W! UPDATE REPEAT ;
+// (ADD) ( u n len kind format a n d -- ) a new entry named a n in
+// directory d: blocks u .. u + n - 1, len bytes, that kind and format,
+// added now (the name there already: -268); changed, not written
+: (ADD) ( u n len kind format a n d -- )
+    >R 2DUP R@ FIND-ENTRY IF -268 THROW THEN
+    R> FREE-ENTRY ENTRY >R
+    R@ 64 0 FILL  R@ 32 BL FILL  32 MIN R@ SWAP MOVE
+    R@ E-FORMAT C!  R@ E-KIND C!  R@ E-LEN W!  R@ E-COUNT W!
+    R@ E-FIRST W!  NOW R> E-TIME W!  UPDATE ;
+@block title="FILE: paths" type=part
+// P-DIR ( -- a ) PATH: the directory reached so far
+VARIABLE P-DIR
+// SLASH ( a n -- i ) where the first / is in a n (-1: none)
+: SLASH ( a n -- i )
+    0 ?DO
+        DUP I + C@ [CHAR] / = IF DROP I UNLOOP EXIT THEN
+    LOOP DROP -1 ;
+// STEP ( a n d -- d' ) from directory d to the one named a n in it: ..
+// the one above, . or nothing d itself (no such directory: -266)
+: STEP ( a n d -- d' )
+    >R
+    2DUP S" .." SAME-NAME? IF 2DROP R> DIR-UP EXIT THEN
+    DUP 0= IF 2DROP R> EXIT THEN
+    2DUP S" ." SAME-NAME? IF 2DROP R> EXIT THEN
+    R> FIND-ENTRY 0= IF -266 THROW THEN  ENTRY
+    DUP E-KIND C@ 3 <> IF -266 THROW THEN  E-FIRST W@ ;
+// PATH ( a n -- d a' n' ) a path: the directory its last name is in,
+// and that name (no path: -16)
+: PATH ( a n -- d a' n' )
+    DUP 0= IF -16 THROW THEN
+    OVER C@ [CHAR] / = IF 1 /STRING ROOT-DIR ELSE HERE-DIR THEN
+    P-DIR !
+    BEGIN 2DUP SLASH DUP 0>= WHILE
+        >R OVER R@ P-DIR @ STEP P-DIR !
+        R> 1+ /STRING
+    REPEAT DROP  P-DIR @ -ROT ;
+// ?NAME ( a n -- a n ) a name for a new entry: not empty, not . or ..
+// (-16), up to 32 characters, else -19
+: ?NAME ( a n -- a n )
+    DUP 0= IF -16 THROW THEN  DUP 32 > IF -19 THROW THEN
+    2DUP S" ." SAME-NAME? >R 2DUP S" .." SAME-NAME? R> OR
+    IF -16 THROW THEN ;
+// (OPEN) ( a n -- e ) the entry of a path (none: -266); its address
+// until the next BLOCK
+: (OPEN) ( a n -- e ) PATH ROT FIND-ENTRY 0= IF -266 THROW THEN ENTRY ;
+// (EACH) ( xt d -- ) xt ( e -- ) for every entry of directory d and of
+// the directories below it
+: (EACH) ( xt d -- )
+    BEGIN ?DUP WHILE
+        DIR-ENTRIES 0 DO
+            DUP I ENTRY DUP C@ IF
+                2 PICK EXECUTE
+                DUP I ENTRY DUP E-KIND C@ 3 = IF
+                    E-FIRST W@ 2 PICK SWAP RECURSE
+                ELSE DROP THEN
+            ELSE DROP THEN
+        LOOP
+        DIR-NEXT
+    REPEAT DROP ;
+// EACH-ENTRY ( xt -- ) xt ( e -- ) for every entry of every directory,
+// from the root down
+: EACH-ENTRY ( xt -- )  ROOT-DIR (EACH) ;
+@block title="FILE: room for a file" type=part
+// ALLOC-AT ( -- a ) FREE-RANGE, USED-END: the room found so far
+VARIABLE ALLOC-AT
+// ALLOC-N ( -- a ) FREE-RANGE: the blocks wanted
+VARIABLE ALLOC-N
+// ALLOC-LO ( -- a ) USED-END: the range's first block
+VARIABLE ALLOC-LO
+// ALLOC-HI ( -- a ) FREE-RANGE, USED-END: the block after the range
+VARIABLE ALLOC-HI
+// ALLOC-MOVED ( -- a ) FREE-RANGE: ALLOC-AT moved on in this round
+VARIABLE ALLOC-MOVED
+// (USED) ( e -- ) USED-END: ALLOC-AT past the file of entry e, when it
+// begins in ALLOC-LO .. ALLOC-HI - 1
+: (USED) ( e -- )
+    DUP E-KIND C@ 3 = IF DROP EXIT THEN
+    DUP E-FIRST W@ ALLOC-LO @ ALLOC-HI @ WITHIN 0= IF DROP EXIT THEN
+    DUP E-FIRST W@ SWAP E-COUNT W@ +  ALLOC-AT @ MAX ALLOC-AT ! ;
+// USED-END ( lo hi -- u ) the first block after every file that
+// begins in lo .. hi - 1 (lo: none)
+: USED-END ( lo hi -- u )
+    ALLOC-HI !  DUP ALLOC-LO ! ALLOC-AT !
+    ['] (USED) EACH-ENTRY  ALLOC-AT @ ;
+// (CLASH) ( e -- ) FREE-RANGE: ALLOC-AT past the file of entry e when
+// it overlaps ALLOC-AT .. ALLOC-AT + ALLOC-N - 1
+: (CLASH) ( e -- )
+    DUP E-KIND C@ 3 = IF DROP EXIT THEN
+    DUP E-COUNT W@ 0= IF DROP EXIT THEN
+    DUP E-FIRST W@ SWAP E-COUNT W@ OVER + SWAP
+    ALLOC-AT @ ALLOC-N @ + <  OVER ALLOC-AT @ > AND
+    IF ALLOC-AT ! TRUE ALLOC-MOVED ! ELSE DROP THEN ;
+// (FREE) ( n lo hi -- u ) the first n blocks in a row in lo .. hi - 1
+// that no file has; none: -271
+: (FREE) ( n lo hi -- u )
+    ALLOC-HI ! ALLOC-AT ! ALLOC-N !
+    BEGIN
+        FALSE ALLOC-MOVED !  ['] (CLASH) EACH-ENTRY
+    ALLOC-MOVED @ 0= UNTIL
+    ALLOC-AT @ ALLOC-N @ + ALLOC-HI @ U> IF -271 THROW THEN
+    ALLOC-AT @ ;
+// KIND-RANGE ( kind -- lo hi ) where files of a kind go: SOURCE for
+// kinds below 16, DATA for the others
+: KIND-RANGE ( kind -- lo hi )
+    16 < IF S" RANGE SOURCE" ELSE S" RANGE DATA" THEN EVALUATE OVER + ;
+// S-LAST ( u -- u' ) the last block of the program from source block
+// u: the chain of its next blocks (forward only), their shadow blocks
+// counted; one that is not a source block: -259
+: S-LAST ( u -- u' )
+    DUP                                        ( last u )
+    BEGIN
+        DUP BLOCK DUP W@ SRC-MAGIC <> IF -259 THROW THEN
+        DUP 40 + W@ SWAP 36 + W@               ( last u sh nx )
+        >R ROT MAX OVER MAX SWAP R>            ( last' u nx )
+        2DUP < WHILE NIP
+    REPEAT 2DROP ;
+@block title="FILE: showing them" type=part
+// .ENTRY ( e -- ) a line of DIR: name, kind, format, first block,
+// blocks, bytes, when it was added
+: .ENTRY ( e -- )
+    DUP 32 -TRAILING 21 .L SPACE
+    DUP E-KIND C@ KIND-NAME 7 .L
+    DUP E-KIND C@ OVER E-FORMAT C@ FORMAT-NAME 5 .L
+    DUP E-FIRST W@ 8 U.R
+    DUP E-KIND C@ 3 = IF DROP EXIT THEN
+    DUP E-COUNT W@ 6 U.R  DUP E-LEN W@ 10 U.R  SPACE E-TIME W@ .STAMP ;
+// (PWD) ( d -- ) the path of directory d below the root: /name/name
+: (PWD) ( d -- )
+    DUP BLOCK 40 + W@ ?DUP IF
+        RECURSE  BLOCK 4 + E-BUF 32 MOVE
+        [CHAR] / EMIT  E-BUF 32 -TRAILING TYPE
+    ELSE DROP THEN ;
+// F-KIND ( -- a ) RECEIVE-FILE: the file's kind
+VARIABLE F-KIND
+// F-FMT ( -- a ) RECEIVE-FILE: the file's format
+VARIABLE F-FMT
+// LS-COL ( -- a ) LS: the column the next name begins at
+VARIABLE LS-COL
+// (LS) ( e -- ) LS: an entry's name, / after a directory's, in
+// columns of 16; a new line when it would go past column 79
+: (LS) ( e -- )
+    DUP 32 -TRAILING  ROT E-KIND C@ 3 = >R        ( a n )
+    DUP R@ IF 1+ THEN                              ( a n w )
+    DUP LS-COL @ + 79 >  LS-COL @ AND IF CR 0 LS-COL ! THEN
+    >R TYPE R> R> IF [CHAR] / EMIT THEN            ( w )
+    LS-COL @ +  DUP 16 + -16 AND                   ( end next )
+    DUP 80 < IF TUCK SWAP - SPACES ELSE 2DROP CR 0 THEN LS-COL ! ;
+@block title="FILE: the words 1" type=part
+FORTH-WORDLIST SET-CURRENT   // the words for the user into FORTH
+// PWD ( -- ) the current directory's path
+: PWD ( -- )
+    HERE-DIR DUP BLOCK 40 + W@ IF (PWD) ELSE DROP [CHAR] / EMIT THEN ;
+// DIR ( -- ) the current directory: its path, then a line for each
+// entry: name, kind, format, first block, blocks, bytes, when added;
+// a new line at the end
+: DIR ( -- )
+    BASE @ >R DECIMAL
+    CR PWD
+    HERE-DIR BEGIN ?DUP WHILE
+        DIR-ENTRIES 0 DO
+            DUP I ENTRY DUP C@ IF CR E-COPY .ENTRY ELSE DROP THEN
+        LOOP
+        DIR-NEXT
+    REPEAT  CR
+    R> BASE ! ;
+// CD ( "path" -- ) the current directory the one of the path (CD /
+// the root, CD .. the one above)
+: CD ( "path" -- )  PARSE-NAME PATH ROT STEP CWD ! ;
+// CD.. ( -- ) the current directory the one above
+: CD.. ( -- )  HERE-DIR DIR-UP CWD ! ;
+// MKDIR ( "path" -- ) a new directory, empty (there already: -268)
+: MKDIR ( "path" -- )
+    PARSE-NAME PATH ?NAME
+    ROT >R  2DUP R@ FIND-ENTRY IF -268 THROW THEN
+    R@ -ROT 2DUP 2>R NEW-DIR
+    0 0 3 0 2R> R> (ADD)  SAVE-BUFFERS ;
+// RMDIR ( "path" -- ) a directory away: only an empty one (-270); not
+// a directory: -266
+: RMDIR ( "path" -- )
+    PARSE-NAME PATH ROT FIND-ENTRY 0= IF -266 THROW THEN
+    2DUP ENTRY DUP E-KIND C@ 3 <> IF -266 THROW THEN  E-FIRST W@
+    DUP DIR-EMPTY? 0= IF -270 THROW THEN
+    DUP CWD @ = IF DUP BLOCK 40 + W@ CWD ! THEN
+    FREE-CHAIN  ENTRY 64 0 FILL UPDATE  SAVE-BUFFERS ;
+// ADD-FILE ( u n len kind format "path" -- ) a new entry: blocks u ..
+// u + n - 1 that are on the card already, len bytes; kind -1: kind and
+// format by the name's extension, .MP3: sound, MP3
+: ADD-FILE ( u n len kind format "path" -- )
+    PARSE-NAME PATH ?NAME  ROT >R
+    3 PICK -1 = IF 2SWAP 2DROP 2DUP EXT>KIND 2SWAP THEN
+    R> (ADD)  SAVE-BUFFERS ;
+// OPEN ( "path" -- u n len kind format ) a file's entry: its first
+// block, how many blocks, its length in bytes, kind, format (none:
+// -266)
+: OPEN ( "path" -- u n len kind format )
+    PARSE-NAME (OPEN) >R
+    R@ E-FIRST W@  R@ E-COUNT W@  R@ E-LEN W@
+    R@ E-KIND C@  R> E-FORMAT C@ ;
+@block title="FILE: the words 2" type=part
+// ADD-SOURCE ( u -- ) a new entry in the current directory for the
+// program from source block u: its title the name (spaces and / as -),
+// its type the kind, its language the format, blocks u .. S-LAST,
+// shadow blocks counted (not a source block: -259, no title: -16, the
+// name there already: -268)
+// S-FORMAT ( -- a ) ADD-SOURCE: the block's format, its language
+VARIABLE S-FORMAT
+: ADD-SOURCE ( u -- )
+    DUP BLOCK DUP W@ SRC-MAGIC <> IF -259 THROW THEN
+    DUP 57 + C@ S-FORMAT !
+    DUP 56 + C@ >R  4 + >S-NAME ?NAME  R> -ROT     ( u kind a n )
+    2>R >R  DUP S-LAST OVER - 1+                   ( u n )
+    DUP 4096 *  R> S-FORMAT @ 2R> HERE-DIR (ADD)  SAVE-BUFFERS ;
+// SET-SIZE ( w h "path" -- ) a file's two cells for its kind: a
+// picture's width, height (SHOW); a sound's rate, channels (2 stereo)
+: SET-SIZE ( w h "path" -- )
+    PARSE-NAME (OPEN) TUCK E-H W! E-W W! UPDATE  SAVE-BUFFERS ;
+// DELETE ( "path" -- ) a file's entry away (its blocks stay as they
+// are, free for another file); a directory: -269 (RMDIR)
+: DELETE ( "path" -- )
+    PARSE-NAME (OPEN) DUP E-KIND C@ 3 = IF -269 THROW THEN
+    64 0 FILL UPDATE  SAVE-BUFFERS ;
+// RUN ( "path" -- ) LOAD a program's first block (kind 0 .. 2; else
+// -272); a Scheme program (format 1): SCM-LOAD (Scheme loaded first)
+: RUN ( "path" -- )
+    PARSE-NAME (OPEN) DUP E-KIND C@ 3 < 0= IF -272 THROW THEN
+    DUP E-FORMAT C@ 1 = IF E-FIRST W@ S" SCM-LOAD" EVALUATE EXIT THEN
+    E-FIRST W@ LOAD ;
+// FREE-RANGE ( n kind -- u ) the first n blocks in a row that no file
+// has, in SOURCE for kinds below 16, else in DATA (none: -271)
+: FREE-RANGE ( n kind -- u )  KIND-RANGE (FREE) ;
+// RECEIVE-FILE ( u "path" -- ) a file from the PC (an image of it, as
+// RECEIVE) into blocks u, u + 1, ... (u 0: in DATA, after the last
+// file there), and a new entry for it; kind and format by extension
+: RECEIVE-FILE ( u "path" -- )
+    PARSE-NAME PATH ?NAME
+    2DUP 4 PICK FIND-ENTRY IF -268 THROW THEN
+    2DUP EXT>KIND F-FMT ! F-KIND !
+    ROT >R 2>R
+    ?DUP 0= IF 21 KIND-RANGE USED-END THEN
+    DUP RECEIVE
+    RECEIVED @ DUP 4095 + 12 RSHIFT SWAP
+    F-KIND @ F-FMT @ 2R> R> (ADD)  SAVE-BUFFERS ;
+@block title="FILE: the words 3" type=part
+// LS ( "path" -- ) the names in a directory, in columns, a directory's
+// with / after it, then a new line (no path: the current directory;
+// not a directory: -266)
+: LS ( "path" -- )
+    PARSE-NAME DUP IF PATH ROT STEP ELSE 2DROP HERE-DIR THEN
+    0 LS-COL !  CR
+    BEGIN ?DUP WHILE
+        DIR-ENTRIES 0 DO
+            DUP I ENTRY DUP C@ IF E-COPY (LS) ELSE DROP THEN
+        LOOP
+        DIR-NEXT
+    REPEAT  LS-COL @ IF CR THEN ;
+// RM ( "path" -- ) an entry away: a file's (its blocks stay as they
+// are, free for another file) or an empty directory's (not empty:
+// -270); none: -266
+: RM ( "path" -- )
+    PARSE-NAME PATH ROT FIND-ENTRY 0= IF -266 THROW THEN    ( u i )
+    2DUP ENTRY DUP E-KIND C@ 3 = IF
+        E-FIRST W@  DUP DIR-EMPTY? 0= IF -270 THROW THEN
+        DUP CWD @ = IF DUP BLOCK 40 + W@ CWD ! THEN  FREE-CHAIN
+    ELSE DROP THEN
+    ENTRY 64 0 FILL UPDATE  SAVE-BUFFERS ;
+// .FORMATS ( -- ) the kinds and the formats: the kind, its name, the
+// format, its name (the extension EXT>KIND takes)
+: .FORMATS ( -- )
+    BASE @ >R DECIMAL
+    FORMATS BEGIN DUP C@ 255 <> WHILE
+        CR DUP C@ DUP 4 .R SPACE KIND-NAME 7 .L
+        DUP 1+ C@ 3 .R SPACE  DUP 2 + COUNT TYPE
+        8 +
+    REPEAT DROP
+    R> BASE ! ;
+ONLY FORTH DEFINITIONS

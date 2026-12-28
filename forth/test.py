@@ -1,7 +1,7 @@
 # test.py: judges the simulation of the kernel (make test):
-#   python test.py type                typed.txt, cardtyped.txt, screentyped.txt -> build/test.bin, .. for forth_tb.v
+#   python test.py type                typed.txt, cardtyped.txt, screentyped.txt, roomtyped.txt -> build/test.bin, .. for forth_tb.v
 #   python test.py fuzz 200 7          build/fuzz.fs: 200 random programs (7: which ones), compiled and interpreted word by word
-#   python test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
+#   python test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
 import os, random, re, sys
 
 sys.path.insert(0, "../computer")
@@ -83,11 +83,11 @@ Right Left Down Up Num K/ K* K- K+ KEnter K1 K2 K3 K4 K5 K6 K7 K8 K9 K0 K. ISO".
 
 
 def files():
-    """what the PC sends in cardtyped.txt"""
+    """what the PC sends in cardtyped.txt and roomtyped.txt"""
     program = bytes(i * i >> 3 & 255 for i in range(6000))
     good = image.wrap(open("build/demo.blk", "rb").read()[:4096])
     data = image.wrap(bytes(range(256)))
-    return {"blocks": good, "data": data, "bad": data[:200] + bytes([data[200] ^ 1]) + data[201:], "program": image.make(program), "header": good[:20] + b"x" + good[21:64]}
+    return {"song": image.wrap(bytes(i & 255 for i in range(5000))), "blocks": good, "data": data, "bad": data[:200] + bytes([data[200] ^ 1]) + data[201:], "program": image.make(program), "header": good[:20] + b"x" + good[21:64]}
 
 
 def picture(name):
@@ -176,7 +176,7 @@ def like(pattern, text):
 
 
 if sys.argv[1] == "type":
-    for name, out in (("typed.txt", "test"), ("cardtyped.txt", "cardtest"), ("screentyped.txt", "screentest")):
+    for name, out in (("typed.txt", "test"), ("cardtyped.txt", "cardtest"), ("screentyped.txt", "screentest"), ("roomtyped.txt", "roomtest")):
         open("build/%s.bin" % out, "wb").write(b"".join(d for _, d, _ in script(name)))
     sys.exit()
 
@@ -202,7 +202,7 @@ if not t or t[2] != "0" or "<end;" not in tasks:
     wrong += 1
     print("WRONG: the tasks\n" + re.sub(r"\.{9,}", "...", tasks)[:3000])
 blocks = 0
-for name in (sys.argv[6], sys.argv[5]):       # (the prompt is in the second one)
+for name in (sys.argv[6], *sys.argv[9:12], sys.argv[5]):       # (the start is in the last one)
     cards = open(name, encoding="latin1").read()
     c = re.search(r"(\d+) tests, (\d+) wrong", cards)
     blocks += int(c[1]) if c else 0
@@ -226,7 +226,7 @@ if shown != want:
     wrong += 1
     print("WRONG: the picture\n  expected\n%s\n  shown\n%s" % ("\n".join(want), "\n".join(shown)))
 lines = 0
-for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.txt", screen)):
+for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.txt", screen), ("roomtyped.txt", open(sys.argv[10], encoding="latin1").read())):
     answers = re.split(r"(?:^|(?<=\n))> ", said)[1:]
     for i, (typed, _, want) in enumerate(script(name)):
         got = answers[i].partition("\n")[2] if i < len(answers) else "(nothing)"
@@ -239,17 +239,20 @@ for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.
 source = open("forth.s", encoding="utf8").read()
 words = re.findall(r'^\s+(?:HEAD|USERV|GLOBV|COMPARE|LOADW|STOREW|COMMA)\s+w_\w+, "((?:\\.|[^"\\])+)"', source, re.M)
 words = [w.replace('\\"', '"').replace("\\\\", "\\") for w in words]
-for name in ("core.fs", "tasks.fs", "screen.fs", "keyboard.fs", "blocks.fs"):
+for name in ("core.fs", "tasks.fs", "wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "source/file.fb"):
     s = open(name, encoding="utf8").read()
     words += re.findall(r"^: (\S+)", s, re.M) + re.findall(r"^[^:/\s]\S* (?:CONSTANT|\(USER\)) (\S+)", s, re.M) + re.findall(r"^VARIABLE (\S+)", s, re.M)
-used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt")).upper().split())
-# the helpers in screen.fs, keyboard.fs and blocks.fs are tested through the words that use them, and not always by name
+used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "roomtyped.txt")).upper().split())
+# the helpers in wordlists.fs, screen.fs, keyboard.fs and blocks.fs are tested through the words that use them, and not always by name
 source = helpers = ""
-for name in ("screen.fs", "keyboard.fs", "blocks.fs"):
+for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs"):
     s = re.sub(r"// .*", "", open(name, encoding="utf8").read())
     source += s
-    helpers += "".join(re.findall(r"^SYSTEM-WORDLIST CURRENT !$(.*?)^\S+-WORDLIST CURRENT !$", s, re.M | re.S))
-used |= {w for w in re.findall(r"^: (\S+)|(?:VARIABLE|CONSTANT) (\S+)", helpers, re.M) for w in w if source.split().count(w) > 1} | {"'AUTOLOAD", "(EVAL)", ".ERROR"}
+    helpers += "".join(re.findall(r"^SYSTEM-WORDLIST (?:CURRENT !|SET-CURRENT)$(.*?)^\S+-WORDLIST (?:CURRENT !|SET-CURRENT)$", s, re.M | re.S))
+s = re.sub(r"(?m)^// .*|\\s// .*", "", open("source/file.fb", encoding="utf8").read())      # and so FILE's
+source += s
+helpers += s[s.index("VOCABULARY FILE"):s.index("FORTH-WORDLIST SET-CURRENT")] + "VARIABLE S-FORMAT"
+used |= {w for w in re.findall(r"^: (\S+)|(?:VARIABLE|CONSTANT|CREATE) (\S+)", helpers, re.M) for w in w if source.split().count(w) > 1} | {"'AUTOLOAD", "(EVAL)", ".ERROR"}
 # (these are used through DOES>, S", .", ABORT")
 missing = [w for w in words if w not in used and w not in ('(DOES>)', '(S")', '(.")', '(ABORT")')]
 if missing:

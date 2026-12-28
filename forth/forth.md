@@ -4,8 +4,8 @@ The description. It takes over flo32's FORTH (`../../flo32/forth`)
 and says what changes with 64-bit cells, lines of 32 bytes and flo64's devices. What is not
 named here stays as in flo32: its `README.md`, `dictionary.md`, `memory.md` and `tasks.md`.
 
-What the user decided is at the end ("Decided"). **Built so far:** the assembler, the core, the peephole and the tasks
-(steps 1 to 4 of "The steps"), tried in simulation only; the rest of this file is the plan.
+What the user decided is at the end ("Decided"). **Built so far:** steps 1 to 6 of "The steps" and the word lists with
+the directories of step 7, tried in simulation only; the rest of this file is the plan.
 
 ## In short
 
@@ -378,18 +378,21 @@ graphics, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, 
 | `forth.s` | the kernel |
 | `memmap.inc` | addresses, offsets, numbers |
 | `core.fs` | the core's words written in FORTH: `D.` `>NUMBER` `VALUE` `DEFER` `CASE` and theirs |
-| `wordlists.fs`, `asm.fs`, `editor.fs`, `float.fs` | the words written in FORTH, in the image as text |
+| `asm.fs`, `editor.fs`, `float.fs` | not written yet: more words in FORTH, in the image as text |
 | `tasks.fs` | the FORTH heap, the tasks, `MS` |
 | `screen.fs`, `keyboard.fs` | the screen's words that need no speed; characters from the USB keyboard |
+| `wordlists.fs` | word lists, `VOCABULARY`, the search order |
+| `source/file.fb` | the vocabulary FILE, the directories: source blocks for the card's range SYSTEM (`make system`) |
 | `blocks.fs` | the card, blocks, source blocks, `[IF]`, the volume, `INSTALL` |
 | `blocks.py` | source blocks from a text file on the PC (`make blocks`) |
 | `tasktest.fs`, `cardtest.fs`, `loadtest.fs`, `cardtyped.txt`, `loaddemo.fb` | the tests of the tasks, the card and `LOAD`, in images of their own; what is typed behind those of the card; an app for them |
 | `screentest.fs`, `screentyped.txt` | the tests of the screen and the keyboard; what is typed at the serial port and at the USB keyboard |
+| `filetest.fs`, `roomtest.fs`, `dirtest.fs`, `roomtyped.txt` | the tests of the directories, in three images; what is typed behind `roomtest.fs`. The word lists' tests are in `tasktest.fs` and `typed.txt` |
 | `test.fs`, `typed.txt` | the tests: in the image, only for the simulation; and what is typed at the prompt, with the answers |
 | `tester.fs` | `T{ .. -> .. }T` |
 | `bench.fs` | small programs whose ticks are counted (`make bench`) |
 | `forth_tb.v`, `test.py` | the test bench; what judges its output, and makes the random programs |
-| `Makefile` | `make`, `make test`, `make send PORT=COM4`, `make install PORT=COM4`, `make blocks FB=file.fb FIRST=1024 PORT=COM4` |
+| `Makefile` | `make`, `make test`, `make send PORT=COM4`, `make install PORT=COM4`, `make blocks FB=file.fb FIRST=1024 PORT=COM4`, `make system PORT=COM4`, `make file FILE=song.mp3 PORT=COM4` |
 | `reference.md` | every word, made from the sources |
 
 **The assembler** is `../computer/asm.py`. It has what the kernel needs (2026-12-27): `.include`, `.incbin`, macros, local labels,
@@ -403,15 +406,15 @@ words after it into another list, `.threads SYSTEM` lays down the 32 cells of a 
 **The test** runs the whole computer with Verilator, as `make test` in `../computer`. The tests are FORTH text in the image,
 not typed over the serial port: a character there takes 4,400 ticks. The kernel answers on UART0 with the number of errors, and the test bench
 reads it. flo32 needed 0.3 s at 42 MHz to compile its own FORTH sources, 13 million ticks; the computer's test program had
-0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are six
-images, which run side by side: 8 to 17 million ticks each, 3 minutes together.
+0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are nine
+images, which run side by side: 9 to 19 million ticks each, 3 minutes together.
 
 **No bitstream**, until the board is there.
 
 ## The core, as it is built
 
-`forth.s`, `core.fs`, `tasks.fs`, `screen.fs`, `keyboard.fs` and `blocks.fs`: 506 words, 59 KB. `make test` boots the kernel from a card on the simulated computer: 625 tests (`T{ 3 4 + -> 7 }T`) and
-84 typed lines, 0 wrong (2026-12-28). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
+`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `screen.fs`, `keyboard.fs` and `blocks.fs`, 63 KB, and `source/file.fb`: 607 words. `make test` boots the kernel from a card on the simulated computer: 685 tests (`T{ 3 4 + -> 7 }T`) and
+104 typed lines, 0 wrong (2026-12-28). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
 Where it differs from flo32, or from the plan above:
 
 - `NUMBER?` ( a n -- 0 | x 1 | lo hi 2 ) gives how many cells the number has; flo32: -1 for one.
@@ -572,6 +575,42 @@ Not tested: 80 columns as a picture, only its registers and cells; a real keyboa
 
 Not there yet: `u LIST+` (with the editor, step 7); the mouse, the graphics' words such as `LAYER` (step 9).
 
+### The word lists and the directories, as they are built
+
+**The word lists** are in `wordlists.fs`, as flo32's:
+
+| words | in | |
+|---|---|---|
+| `FORTH`, `ONLY`, `ALSO`, `PREVIOUS`, `DEFINITIONS`, `ORDER`, `GET-ORDER`, `SET-ORDER` | ROOT | always found, whatever the search order is; so `ONLY` always gets you back |
+| `VOCABULARY` ( "name" -- ), `WORDLIST` ( -- wid ), `GET-CURRENT`, `SET-CURRENT`, `.VOC` ( wid -- ) | FORTH | |
+| `COMPUTER`, `SYSTEM` | FORTH | the vocabularies of the kernel, each in place of the first of the order |
+| `VOC-LINK`, `(VOC)` | SYSTEM | all vocabularies; what one does |
+
+    VOCABULARY GAME   ALSO GAME DEFINITIONS      new words go into GAME
+    ONLY FORTH DEFINITIONS                       as after COLD: FORTH, then COMPUTER
+
+- More than 8 word lists are -49; taking the last one out is -50. The order and CURRENT belong to each task.
+- Different from flo32: `ORDER` takes a vocabulary's name from its header, so the word list has no copy of it.
+
+**The directories** are the vocabulary FILE, source blocks and not part of the kernel: `make system PORT=COM4`, then `512 RECEIVE`. COLD loads them at
+every start. What they do and the layout on the card are flo32's (its `README.md`, "Directories"), so a card can go from one computer to the other.
+
+    MKDIR music   CD music   0 RECEIVE-FILE song.mp3     on the PC: make file FILE=song.mp3 PORT=COM4
+    DIR   LS   PWD   CD ..   RUN apps/demo
+
+In FORTH: `DIR LS PWD CD CD.. MKDIR RMDIR RM DELETE ADD-FILE ADD-SOURCE OPEN SET-SIZE RUN FREE-RANGE RECEIVE-FILE .FORMATS -TRAILING`. The helpers are in FILE.
+
+- `LS` takes the next word as a path: `LS CD` lists a directory named CD. So a command behind `LS` alone needs a line of its own.
+- `RECEIVED`, and so a received file's length, is a multiple of 8 (flo32: 4).
+- An entry is copied before it is shown, because other tasks run while something is printed, and may take the block's buffer.
+- `SHOW` and `PLAY` wait for the words for graphics and sound (step 9).
+- In `blocks.fs`, for the time of an entry: `DAYS>DATE`, `DATE>DAYS`, `.0R`, `.STAMP`.
+- **`CRC32` is in machine code** now. In FORTH it took 115,000 ticks for a block, more than reading the block from the card.
+
+Tested in simulation: 60 tests and 20 typed lines; the simulated card gets FILE as source blocks, and small ranges, so that they run full. Among them a
+directory of 65 entries in two blocks, no free block, a damaged directory. Eight mistakes put in on purpose (`ALSO` with the wrong word list, a
+removed directory's block not free, a name found by its beginning, ..) were all found. Not tested: a real card; `make file` and `make system` with a board.
+
 ## The steps
 
 Each is tested in simulation before the next one.
@@ -582,10 +621,10 @@ Each is tested in simulation before the next one.
 3. **Done** (2026-12-27): the peephole and short colon words; the same tests, and the counters before and after ("The peephole, as it is built").
 4. **Done** (2026-12-27): the tasks, timer 0, `MS`, exceptions 7 and 14, and the FORTH heap, from which the tasks have their memory ("The tasks, as
    they are built").
-5. **Done** (2026-12-27): the card, blocks, `LOAD`, the volume, `INSTALL` ("The card and the blocks, as they are built"). The vocabulary FILE
-   (the directories) needs `VOCABULARY` and comes with step 7.
+5. **Done** (2026-12-27): the card, blocks, `LOAD`, the volume, `INSTALL` ("The card and the blocks, as they are built").
 6. **Done** (2026-12-28): the screen, the keyboard ("The screen and the keyboard, as they are built").
-7. The word lists, the assembler and the editor in FORTH.
+7. **Begun.** Done (2026-12-28): the word lists, and the directories ("The word lists and the directories, as they are built"). Then the assembler and
+   the editor in FORTH.
 8. Floats; `PERF`.
 9. The devices' words, then the apps, guarded.
 

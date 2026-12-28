@@ -4,6 +4,7 @@ BASE        = $0001_0000        ; the image: the vector table, then the kernel
 DICT_END    = $0800_0000        ; the dictionary's end, the FORTH heap's start
 LHEAP       = $2C00_0000        ; the Lisp heap's start
 SYSTEM      = $3BF0_0000        ; the system area, 1 MB; the Lisp heap's end
+CRCTAB      = $3BF0_6000        ; the table of CRC32: CRC-TAB in blocks.fs, 1 KB
 
 ; ---- the devices
 UART0       = $7001_0000        ; DATA, STATUS, DIV, CTRL: 32 bits each
