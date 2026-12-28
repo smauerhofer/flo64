@@ -4,8 +4,8 @@ The description. It takes over flo32's FORTH (`../../flo32/forth`)
 and says what changes with 64-bit cells, lines of 32 bytes and flo64's devices. What is not
 named here stays as in flo32: its `README.md`, `dictionary.md`, `memory.md` and `tasks.md`.
 
-What the user decided is at the end ("Decided"). **Built so far:** steps 1 to 6 of "The steps" and the word lists with
-the directories of step 7, tried in simulation only; the rest of this file is the plan.
+What the user decided is at the end ("Decided"). **Built so far:** steps 1 to 6 of "The steps", and of step 7 the word lists,
+the directories and the assembler, tried in simulation only; the rest of this file is the plan.
 
 ## In short
 
@@ -378,7 +378,8 @@ graphics, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, 
 | `forth.s` | the kernel |
 | `memmap.inc` | addresses, offsets, numbers |
 | `core.fs` | the core's words written in FORTH: `D.` `>NUMBER` `VALUE` `DEFER` `CASE` and theirs |
-| `asm.fs`, `editor.fs`, `float.fs` | not written yet: more words in FORTH, in the image as text |
+| `asm.fs` | the vocabulary ASSEMBLER, `CODE`: `assembler.md` |
+| `editor.fs`, `float.fs` | not written yet: more words in FORTH, in the image as text |
 | `tasks.fs` | the FORTH heap, the tasks, `MS` |
 | `screen.fs`, `keyboard.fs` | the screen's words that need no speed; characters from the USB keyboard |
 | `wordlists.fs` | word lists, `VOCABULARY`, the search order |
@@ -388,6 +389,7 @@ graphics, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, 
 | `tasktest.fs`, `cardtest.fs`, `loadtest.fs`, `cardtyped.txt`, `loaddemo.fb` | the tests of the tasks, the card and `LOAD`, in images of their own; what is typed behind those of the card; an app for them |
 | `screentest.fs`, `screentyped.txt` | the tests of the screen and the keyboard; what is typed at the serial port and at the USB keyboard |
 | `filetest.fs`, `roomtest.fs`, `dirtest.fs`, `roomtyped.txt` | the tests of the directories, in three images; what is typed behind `roomtest.fs`. The word lists' tests are in `tasktest.fs` and `typed.txt` |
+| `asmtest.fs` | the tests of the assembler; behind them `build/asmcheck.fs`, made by `test.py`: every instruction, and its bytes from `../computer/asm.py` |
 | `test.fs`, `typed.txt` | the tests: in the image, only for the simulation; and what is typed at the prompt, with the answers |
 | `tester.fs` | `T{ .. -> .. }T` |
 | `bench.fs` | small programs whose ticks are counted (`make bench`) |
@@ -406,14 +408,14 @@ words after it into another list, `.threads SYSTEM` lays down the 32 cells of a 
 **The test** runs the whole computer with Verilator, as `make test` in `../computer`. The tests are FORTH text in the image,
 not typed over the serial port: a character there takes 4,400 ticks. The kernel answers on UART0 with the number of errors, and the test bench
 reads it. flo32 needed 0.3 s at 42 MHz to compile its own FORTH sources, 13 million ticks; the computer's test program had
-0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are nine
-images, which run side by side: 9 to 19 million ticks each, 3 minutes together.
+0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are ten
+images, which run side by side: 11 to 20 million ticks each, 3 minutes together.
 
 **No bitstream**, until the board is there.
 
 ## The core, as it is built
 
-`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `screen.fs`, `keyboard.fs` and `blocks.fs`, 63 KB, and `source/file.fb`: 607 words. `make test` boots the kernel from a card on the simulated computer: 685 tests (`T{ 3 4 + -> 7 }T`) and
+`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs` and `blocks.fs`, 76 KB, and `source/file.fb`: 888 words. `make test` boots the kernel from a card on the simulated computer: 1578 tests (`T{ 3 4 + -> 7 }T`) and
 104 typed lines, 0 wrong (2026-12-28). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
 Where it differs from flo32, or from the plan above:
 
@@ -611,6 +613,20 @@ Tested in simulation: 60 tests and 20 typed lines; the simulated card gets FILE 
 directory of 65 entries in two blocks, no free block, a damaged directory. Eight mistakes put in on purpose (`ALSO` with the wrong word list, a
 removed directory's block not free, a name found by its beginning, ..) were all found. Not tested: a real card; `make file` and `make system` with a board.
 
+### The assembler, as it is built
+
+`assembler.md` describes it for its user. The words are flo32's, the instructions flo64's. How it is made:
+
+- Every instruction is a word that holds its opcode bits and adds its operands to them. A definer such as `3REG:` makes all of one kind, and
+  `SERIES` many of them from a list of names, so the 254 instructions need few lines.
+- `ASM]` marks HERE as the target of a jump, so a call right before it stays a call at the `;`.
+- `LIT,` needs one byte less than `asm.py`'s LIT for some large numbers.
+
+Tested in simulation: 893 tests. For each of the 254 instructions up to four sets of operands, all registers and conditions, and the bytes that
+`asm.py` makes of them; 40 random programs that begin anywhere in a line, for the line rule; code words that run; 37 wrong lines that must be refused.
+Eight mistakes put in on purpose (a cut that loses a byte, a jump over a line's end, `ASM]` without its mark, ..) were all found.
+COLD needs 1.8 million ticks more for it, 0.04 s at 50 MHz.
+
 ## The steps
 
 Each is tested in simulation before the next one.
@@ -623,8 +639,8 @@ Each is tested in simulation before the next one.
    they are built").
 5. **Done** (2026-12-27): the card, blocks, `LOAD`, the volume, `INSTALL` ("The card and the blocks, as they are built").
 6. **Done** (2026-12-28): the screen, the keyboard ("The screen and the keyboard, as they are built").
-7. **Begun.** Done (2026-12-28): the word lists, and the directories ("The word lists and the directories, as they are built"). Then the assembler and
-   the editor in FORTH.
+7. **Begun.** Done (2026-12-28): the word lists, and the directories ("The word lists and the directories, as they are built"), the
+   assembler in FORTH (`assembler.md`). Then the editor.
 8. Floats; `PERF`.
 9. The devices' words, then the apps, guarded.
 

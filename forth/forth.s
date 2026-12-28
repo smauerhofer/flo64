@@ -4519,6 +4519,7 @@ tasks_text:
 tasks_end:
 screen_text:
         .incbin "wordlists.fs"
+        .incbin "asm.fs"
         .incbin "screen.fs"
         .incbin "keyboard.fs"
 screen_end:
@@ -4552,6 +4553,10 @@ test_text:
 .ifdef FILETEST
         .incbin "filetest.fs"
 .else
+.ifdef ASMTEST
+        .incbin "asmtest.fs"
+        .incbin "build/asmcheck.fs"
+.else
 .ifdef ROOMTEST
         .incbin "roomtest.fs"
 .else
@@ -4559,6 +4564,7 @@ test_text:
         .incbin "dirtest.fs"
 .else
         .incbin "test.fs"
+.endif
 .endif
 .endif
 .endif
