@@ -389,6 +389,24 @@ VARIABLE LS-COL
     >R TYPE R> R> IF [CHAR] / EMIT THEN            ( w )
     LS-COL @ +  DUP 16 + -16 AND                   ( end next )
     DUP 80 < IF TUCK SWAP - SPACES ELSE 2DROP CR 0 THEN LS-COL ! ;
+// F-BLK ( -- a ) (READ): the file's first block
+VARIABLE F-BLK
+// F-CELL ( -- a ) SHOW: a colour of the palette, read from the file
+VARIABLE F-CELL
+// (READ) ( a off n -- ) n bytes of the file at F-BLK from its byte off
+// on, to a
+: (READ) ( a off n -- )
+    BEGIN DUP 0> WHILE
+        OVER 12 RSHIFT F-BLK @ + BLOCK  2 PICK 4095 AND +
+        4096 3 PICK 4095 AND -  2 PICK MIN
+        >R 3 PICK R@ MOVE
+        R@ -  ROT R@ +  ROT R> +  ROT
+    REPEAT DROP 2DROP ;
+// ?FORMAT ( e kind format -- e ) entry e is of that kind and format
+// (else -273)
+: ?FORMAT ( e kind format -- e )
+    2 PICK E-FORMAT C@ = >R  OVER E-KIND C@ = R> AND
+    0= IF -273 THROW THEN ;
 @block title="FILE: the words 1" type=part
 FORTH-WORDLIST SET-CURRENT   // the words for the user into FORTH
 // PWD ( -- ) the current directory's path
@@ -507,6 +525,27 @@ VARIABLE S-FORMAT
         DUP CWD @ = IF DUP BLOCK 40 + W@ CWD ! THEN  FREE-CHAIN
     ELSE DROP THEN
     ENTRY 64 0 FILL UPDATE  SAVE-BUFFERS ;
+@block title="FILE: the words 4" type=part
+// SHOW ( "path" -- ) a picture of the flo32's own format (image, PIX:
+// 256 colours, 32 bits each, red in the lowest byte; then width x
+// height pixels, a byte each; SET-SIZE) at the top left of the screen,
+// cut there; where the screen shows graphics (GRAPHIC). A screen with
+// 8 bits a pixel, if there is none, is made (8 G-MODE).
+// START-PALETTE gives the old colours back
+: SHOW ( "path" -- )
+    PARSE-NAME (OPEN) 17 1 ?FORMAT
+    DUP E-FIRST W@ F-BLK !  DUP E-W W@ SWAP E-H W@      ( w h )
+    0 CANVAS !
+    G-DRAWN @ DUP IF S-FMT @ 0= THEN 0= IF 8 G-MODE THEN
+    256 0 DO
+        F-CELL I 4 * 4 (READ)  F-CELL W@
+        DUP $FF00 AND OVER 16 RSHIFT 255 AND OR
+        SWAP 255 AND 16 LSHIFT OR I PAL!
+    LOOP
+    BLIT-WAIT  TARGET S-H @ MIN 0 ?DO
+        0 I TARGET P-ADDR  OVER I * 1024 +
+        2 PICK TARGET S-W @ MIN (READ)
+    LOOP DROP ;
 // .FORMATS ( -- ) the kinds and the formats: the kind, its name, the
 // format, its name (the extension EXT>KIND takes)
 : .FORMATS ( -- )

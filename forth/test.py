@@ -3,7 +3,7 @@
 #   python test.py fuzz 200 7          build/fuzz.fs: 200 random programs (7: which ones), compiled and interpreted word by word
 #   python test.py float               build/floatcheck.fs, build/funccheck.fs: numbers and exact results, for float.fs
 #   python test.py asm                 build/asmcheck.fs: every instruction, for asm.fs, and its bytes from ../computer/asm.py
-#   python test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt build/asmtest.txt build/edittest.txt build/pairtest.txt build/floattest.txt build/functest.txt   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
+#   python test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt build/asmtest.txt build/edittest.txt build/pairtest.txt build/floattest.txt build/functest.txt build/gfxtest.txt build/gfxpic.hex   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
 import math, os, random, re, struct, sys, zlib
 
 sys.path.insert(0, "../computer")
@@ -268,6 +268,42 @@ def asmcheck():
     print("%d instructions, %d checks" % (len(kinds), len(out)))
 
 
+def gfxcheck(name):
+    """The picture that gfxtest.fs draws: places of it and their colours; how many are wrong"""
+    dots = open(name).read().split() if os.path.exists(name) else []
+    if len(dots) != 1280 * 720:
+        print("WRONG: the graphics' picture has %d dots" % len(dots))
+        return 1
+    # the paper is colour $20, a grey; the copper makes it blue below line 299, dark red below 499, grey below 700
+    wrong = 0
+    for x, y, want, what in (
+            (10, 299, "222222", "paper"), (10, 300, "0000ff", "the copper, blue"), (10, 499, "0000ff", "blue"), (10, 500, "800000", "dark red"), (1270, 700, "800000", "dark red"), (1270, 701, "404040", "grey"),
+            (99, 100, "222222", "left of the rectangle"), (100, 100, "c04020", "the rectangle"), (299, 119, "c04020", "its right edge"), (300, 119, "222222", "right of it"), (120, 249, "c04020", "its last line"),
+            (200, 200, "df9f8f", "the rectangle through the white one"), (320, 200, "515151", "the paper through the white one"), (349, 269, "515151", "its corner"), (350, 269, "222222", "beside it"),
+            (400, 100, "00ff00", "the frame"), (409, 120, "00ff00", "the frame"), (410, 110, "222222", "in the frame"), (459, 139, "00ff00", "its corner"),
+            (500, 100, "00ffff", "the line"), (550, 150, "00ffff", "the line"), (599, 199, "00ffff", "the line's end"), (551, 150, "222222", "beside the line"),
+            (700, 150, "ffff00", "the disc"), (750, 150, "ffff00", "its right end"), (751, 150, "222222", "beside it"), (736, 186, "222222", "beside it"),
+            (800, 400, "c04020", "the copy"), (900, 500, "df9f8f", "the copy"), (999, 400, "c04020", "the copy's right edge"), (1000, 400, "0000ff", "right of the copy"),
+            (200, 400, "00ff00", "sprite 0"), (208, 400, "ff0000", "sprite 0"), (215, 411, "ff0000", "sprite 0"), (212, 412, "0000ff", "its hole"), (211, 415, "ff0000", "sprite 0"), (216, 405, "0000ff", "beside it"),
+            (260, 400, "ff0000", "sprite 1, turned round"), (323, 431, "00ff00", "sprite 1, 4 times as large"), (291, 431, "ff0000", "sprite 1"), (260, 463, "0000ff", "its hole"),
+            (326, 442, "007f7f", "sprite 2, half through"), (331, 441, "7f007f", "sprite 2"), (331, 451, "7f7f00", "sprite 2 before sprite 3"), (341, 461, "ff0000", "sprite 3"),
+            (900, 520, "00ff00", "sprite 4"), (1270, 645, "800000", "the text window")):
+        got = dots[y * 1280 + x].lower()
+        if max(abs(int(got[i:i + 2], 16) - int(want[i:i + 2], 16)) for i in (0, 2, 4)) > 1:
+            wrong += 1
+            print("WRONG: the picture at %d %d (%s): %s, not %s" % (x, y, what, got, want))
+    # "Graphics" at 100 300, white, in the font 8 of 8 x 16: every row of font 0 twice
+    glyphs = [bytes.fromhex(l) for l in open("../display/fonts.hex") if not l.startswith("//")]
+    for i, c in enumerate(b"Graphics"):
+        for y in range(16):
+            for x in range(8):
+                want = "ffffff" if glyphs[c][y // 2] >> 7 - x & 1 else "0000ff"
+                if dots[(300 + y) * 1280 + 100 + 8 * i + x].lower() != want:
+                    print("WRONG: the picture's letter %c, row %d" % (c, y))
+                    return wrong + 1
+    return wrong
+
+
 def floatcheck():
     """build/floatcheck.fs: numbers and what float.fs must make of them. Arithmetic, reading and printing: exact, as Python has them.
     build/funccheck.fs: the functions, worked out here with 420 decimals; NEAR says how many units in the last place may be missing"""
@@ -410,7 +446,7 @@ def like(pattern, text):
 
 
 if sys.argv[1] == "type":
-    for name, out in (("typed.txt", "test"), ("cardtyped.txt", "cardtest"), ("screentyped.txt", "screentest"), ("roomtyped.txt", "roomtest"), ("edittyped.txt", "pairtest")):
+    for name, out in (("typed.txt", "test"), ("cardtyped.txt", "cardtest"), ("screentyped.txt", "screentest"), ("roomtyped.txt", "roomtest"), ("edittyped.txt", "pairtest"), ("gfxtyped.txt", "gfxtest")):
         open("build/%s.bin" % out, "wb").write(b"".join(d for _, d, _ in script(name)))
     sys.exit()
 
@@ -444,7 +480,7 @@ if not t or t[2] != "0" or "<end;" not in tasks:
     wrong += 1
     print("WRONG: the tasks\n" + re.sub(r"\.{9,}", "...", tasks)[:3000])
 blocks = 0
-for name in (sys.argv[6], *sys.argv[9:17], sys.argv[5]):       # (the start is in the last one)
+for name in (sys.argv[6], *sys.argv[9:18], sys.argv[5]):       # (the start is in the last one)
     cards = open(name, encoding="latin1").read()
     c = re.search(r"(\d+) tests, (\d+) wrong", cards)
     blocks += int(c[1]) if c else 0
@@ -468,7 +504,7 @@ if shown != want:
     wrong += 1
     print("WRONG: the picture\n  expected\n%s\n  shown\n%s" % ("\n".join(want), "\n".join(shown)))
 lines = 0
-for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.txt", screen), ("roomtyped.txt", open(sys.argv[10], encoding="latin1").read()), ("edittyped.txt", open(sys.argv[14], encoding="latin1").read())):
+for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.txt", screen), ("roomtyped.txt", open(sys.argv[10], encoding="latin1").read()), ("edittyped.txt", open(sys.argv[14], encoding="latin1").read()), ("gfxtyped.txt", open(sys.argv[17], encoding="latin1").read())):
     answers = re.split(r"(?:^|(?<=\n))> ", said)[1:]
     for i, (typed, _, want) in enumerate(script(name)):
         got = answers[i].partition("\n")[2] if i < len(answers) else "(nothing)"
@@ -477,6 +513,7 @@ for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.
         if not like(pattern, got):
             wrong += 1
             print("WRONG: %s\n  expected %r\n  got      %r" % (typed, pattern, got))
+wrong += gfxcheck(sys.argv[18])
 # every word must be used somewhere
 source = open("forth.s", encoding="utf8").read()
 words = re.findall(r'^\s+(?:HEAD|USERV|GLOBV|COMPARE|LOADW|STOREW|COMMA)\s+w_\w+, "((?:\\.|[^"\\])+)"', source, re.M)
@@ -484,13 +521,13 @@ words = [w.replace('\\"', '"').replace("\\\\", "\\") for w in words]
 for name in ("core.fs", "tasks.fs", "wordlists.fs", "asm.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "source/file.fb"):
     s = open(name, encoding="utf8").read()
     words += re.findall(r"^: (\S+)", s, re.M) + re.findall(r"^[^:/\s]\S* (?:CONSTANT|\(USER\)) (\S+)", s, re.M) + re.findall(r"^VARIABLE (\S+)", s, re.M)
-for name in ("float.fs", "perf.fs"):               # (several to a line)
-    words += re.findall(r"(?<!\S)(?::|CODE|CONSTANT|VARIABLE|CREATE|WHOLE:) (\S+)", re.sub(r"//.*", "", open(name, encoding="utf8").read()))
+for name in ("float.fs", "perf.fs", "graphics.fs"):               # (several to a line)
+    words += re.findall(r"(?<!\S)(?::|CODE|CONSTANT|VARIABLE|CREATE|USER|WHOLE:) (\S+)", re.sub(r"//.*", "", open(name, encoding="utf8").read()))
 words += [w for w in re.findall(r"(?<= )[A-Z0-9]+,(?= |$)", re.sub(r"(?s)(?<!\S): .*?\s;(?!\S)", "", re.sub(r"//.*", "", open("asm.fs", encoding="utf8").read())))]     # those of SERIES and SPLIT:
-used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "floattest.fs", "build/floatcheck.fs", "build/funccheck.fs", "roomtyped.txt")).upper().split())
+used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "floattest.fs", "build/floatcheck.fs", "build/funccheck.fs", "gfxtest.fs", "gfxtyped.txt", "roomtyped.txt")).upper().split())
 # the helpers in wordlists.fs, screen.fs, keyboard.fs, blocks.fs, float.fs and perf.fs are tested through the words that use them, and not always by name
 source = helpers = ""
-for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "float.fs", "perf.fs"):
+for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "float.fs", "perf.fs", "graphics.fs"):
     s = re.sub(r"// .*", "", open(name, encoding="utf8").read())
     source += s
     helpers += "".join(re.findall(r"^SYSTEM-WORDLIST (?:CURRENT !|SET-CURRENT)$(.*?)^\S+-WORDLIST (?:CURRENT !|SET-CURRENT)$", s, re.M | re.S))
@@ -501,7 +538,7 @@ s = open("editor.fs", encoding="utf8").read()      # and the editor's
 helpers += "\n" + s[s.index("VOCABULARY EDITOR"):s.index("FORTH-WORDLIST SET-CURRENT")]
 s = re.sub(r"//.*", "", open("asm.fs", encoding="utf8").read())      # and the assembler's, but for the instructions
 used |= {w for w in re.findall(r"^: (\S+[^,\s])\s|VARIABLE (\S+)", s, re.M) for w in w if s.split().count(w) > 1} | set("LE, INS, JUMP, JUMPM, SHORTEST, LOCAL, OPEN,".split())
-used |= {w for w in re.findall(r"^: (\S+)|(?:VARIABLE|CONSTANT|CREATE|CODE) (\S+)", helpers, re.M) for w in w if source.split().count(w) > 1} | {"'AUTOLOAD", "(EVAL)", ".ERROR", "'FLOAT", "WHOLE:", ".PERF", "PERF-IO"}
+used |= {w for w in re.findall(r"^: (\S+)|(?:VARIABLE|CONSTANT|CREATE|CODE|USER) (\S+)", helpers, re.M) for w in w if source.split().count(w) > 1} | {"'AUTOLOAD", "(EVAL)", ".ERROR", "'FLOAT", "WHOLE:", ".PERF", "PERF-IO"}
 # (these are used through DOES>, S", .", ABORT")
 missing = [w for w in words if w not in used and w not in ('(DOES>)', '(S")', '(.")', '(ABORT")')]
 if missing:

@@ -64,7 +64,7 @@ T{ BOTH-WAIT ONE TASK-ERROR HIS @ -> -1 0 }T
 // a waiting key: IN-WAIT, and KILL lets go
 : READS  THREE ACTIVATE KEY N1 ! ;   T{ READS PAUSE IN-WAIT @ THREE = THREE HALT IN-WAIT @ -> -1 0 }T
 // USER, the interpreter in a TERMINAL
-USER MINE   T{ 5 MINE ! 6 ONE MINE HIS ! MINE @ ONE MINE HIS @ #USER @ -> 5 6 136 }T
+USER MINE   T{ 5 MINE ! 6 ONE MINE HIS ! MINE @ ONE MINE HIS @ #USER @ 8 - MINE UP@ - = -> 5 6 -1 }T
 : INTERPRETS  THREE ACTIVATE S" 1 2 + 2 BASE ! 101 + N1 !" EVALUATE ;   T{ INTERPRETS PAUSE N1 @ BASE @ -> 8 10 }T
 // exceptions 7 and 14: a store finds no room, the others run, every register is kept
 $70011000 CONSTANT UART1   VARIABLE GOOD

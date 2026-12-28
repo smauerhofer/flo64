@@ -221,7 +221,7 @@ and `!` are for floats too.
 | `0800_0000 - 2BFF_FFFF` | 576 MB | **the FORTH heap**: `ALLOCATE`, the tasks |
 | `2C00_0000 - 3BEF_FFFF` | 255 MB | **the Lisp heap** |
 | `3BF0_0000 - 3BFF_FFFF` | 1 MB | **the system area**: globals, queues, block buffers, OPERATOR |
-| `3C00_0000 - 3FFF_FFFF` | 64 MB | write-through: text, pixels, patterns |
+| `3C00_0000 - 3FFF_FFFF` | 64 MB | write-through: text, the blitter's fonts, two screens, surfaces (`graphics.md`, "How it is made") |
 
 - `DICT-LIMIT!`, `LISP-LIMIT!` and `NO-SCHEME` move the borders in the startup block, as in flo32.
 - A literal below `0080_0000` has 5 bytes, above it 7. So the first 8 MB of the dictionary have the
@@ -367,8 +367,8 @@ show ticks for each instruction, the misses of the caches, and what the program 
 
 ## The words
 
-flo32's (`reference.md` there), plus those named above. Not in the first kernel: sound, sprites, the blitter,
-graphics, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, when the core stands.
+flo32's (`reference.md` there), plus those named above. Not there yet: sound,
+the mouse, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, when the core stands.
 
 ## Building
 
@@ -379,6 +379,7 @@ graphics, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, 
 | `core.fs` | the core's words written in FORTH: `D.` `>NUMBER` `VALUE` `DEFER` `CASE` and theirs |
 | `asm.fs` | the vocabulary ASSEMBLER, `CODE`: `assembler.md` |
 | `editor.fs` | `EKEY`, `LIST+`, the block editor `EDIT`: `editor.md` |
+| `graphics.fs` | pictures, layers, sprites, the copper: `graphics.md` |
 | `float.fs`, `perf.fs` | the floats, `PERF`: `float.md` |
 | `tasks.fs` | the FORTH heap, the tasks, `MS` |
 | `screen.fs`, `keyboard.fs` | the screen's words that need no speed; characters from the USB keyboard |
@@ -391,6 +392,7 @@ graphics, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, 
 | `filetest.fs`, `roomtest.fs`, `dirtest.fs`, `roomtyped.txt` | the tests of the directories, in three images; what is typed behind `roomtest.fs`. The word lists' tests are in `tasktest.fs` and `typed.txt` |
 | `asmtest.fs` | the tests of the assembler; behind them `build/asmcheck.fs`, made by `test.py`: every instruction, and its bytes from `../computer/asm.py` |
 | `edittest.fs`, `pairtest.fs`, `edittyped.txt` | the tests of the editor, two images; `edittester.fs` is what they share |
+| `gfxtest.fs`, `gfxtyped.txt` | the tests of the graphics; what is typed behind them. `test.py` looks at the picture |
 | `floattest.fs` | the tests of the floats and of `PERF`; behind them `build/floatcheck.fs`, and in another image `build/funccheck.fs`, both made by `test.py`: numbers and the exact results |
 | `test.fs`, `typed.txt` | the tests: in the image, only for the simulation; and what is typed at the prompt, with the answers |
 | `tester.fs` | `T{ .. -> .. }T`, and `CHECKED` for the checks that `test.py` makes |
@@ -410,15 +412,15 @@ words after it into another list, `.threads SYSTEM` lays down the 32 cells of a 
 **The test** runs the whole computer with Verilator, as `make test` in `../computer`. The tests are FORTH text in the image,
 not typed over the serial port: a character there takes 4,400 ticks. The kernel answers on UART0 with the number of errors, and the test bench
 reads it. flo32 needed 0.3 s at 42 MHz to compile its own FORTH sources, 13 million ticks; the computer's test program had
-0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are fourteen
-images, which run side by side: 17 to 34 million ticks each, 6 to 8 minutes together.
+0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are fifteen
+images, which run side by side: 19 to 37 million ticks each, 6 to 9 minutes together.
 
 **No bitstream**, until the board is there.
 
 ## The core, as it is built
 
-`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs`, `blocks.fs`, `editor.fs`, `float.fs` and `perf.fs`, 113 KB, and `source/file.fb`: 1118 words. `make test` boots the kernel from a card on the simulated computer: 2433 tests (`T{ 3 4 + -> 7 }T`) and
-110 typed lines, 0 wrong (2026-12-28). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
+`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs`, `blocks.fs`, `editor.fs`, `float.fs`, `perf.fs` and `graphics.fs`, 130 KB, and `source/file.fb`: 1264 words. `make test` boots the kernel from a card on the simulated computer: 2498 tests (`T{ 3 4 + -> 7 }T`) and
+114 typed lines, 0 wrong (2026-12-28). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
 Where it differs from flo32, or from the plan above:
 
 - `NUMBER?` ( a n -- 0 | x 1 | lo hi 2 ) gives how many cells the number has; flo32: -1 for one.
@@ -577,7 +579,7 @@ Eight mistakes put in on purpose: six were found at once (scrolling without the 
 other two (a flashing cell left behind, "too many keys" taken as keys) after two tests had been made sharper.
 Not tested: 80 columns as a picture, only its registers and cells; a real keyboard and a real monitor.
 
-Not there yet: the mouse, the graphics' words such as `LAYER` (step 9).
+Not there yet: the mouse (step 9). The graphics: `graphics.md`.
 
 ### The word lists and the directories, as they are built
 
@@ -607,7 +609,7 @@ In FORTH: `DIR LS PWD CD CD.. MKDIR RMDIR RM DELETE ADD-FILE ADD-SOURCE OPEN SET
 - `LS` takes the next word as a path: `LS CD` lists a directory named CD. So a command behind `LS` alone needs a line of its own.
 - `RECEIVED`, and so a received file's length, is a multiple of 8 (flo32: 4).
 - An entry is copied before it is shown, because other tasks run while something is printed, and may take the block's buffer.
-- `SHOW` and `PLAY` wait for the words for graphics and sound (step 9).
+- `SHOW` shows a picture (`graphics.md`); `PLAY` waits for the words for sound (step 9).
 - In `blocks.fs`, for the time of an entry: `DAYS>DATE`, `DATE>DAYS`, `.0R`, `.STAMP`.
 - **`CRC32` is in machine code** now. In FORTH it took 115,000 ticks for a block, more than reading the block from the card.
 
@@ -654,7 +656,7 @@ Each is tested in simulation before the next one.
 7. **Done** (2026-12-28): the word lists and the directories ("The word lists and the directories, as they are built"), the
    assembler in FORTH (`assembler.md`), and the block editor with `LIST+` (`editor.md`).
 8. **Done** (2026-12-28): floats, `PERF` ("The floats, as they are built").
-9. The devices' words, then the apps, guarded.
+9. The devices' words, then the apps, guarded. **Done** (2026-12-28): the graphics (`graphics.md`). To come: sound, the mouse, the serial devices, Ethernet.
 
 ## The floats, as they are built
 

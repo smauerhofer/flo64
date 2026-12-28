@@ -4535,6 +4535,7 @@ screen_text:
         .incbin "float.fs"
         .incbin "perf.fs"
         .incbin "screen.fs"
+        .incbin "graphics.fs"
         .incbin "keyboard.fs"
 screen_end:
 blocks_text:
@@ -4580,6 +4581,9 @@ test_text:
         .incbin "edittester.fs"
         .incbin "pairtest.fs"
 .else
+.ifdef GFXTEST
+        .incbin "gfxtest.fs"
+.else
 .ifdef FUNCTEST
         .incbin "build/funccheck.fs"
 .else
@@ -4594,6 +4598,7 @@ test_text:
         .incbin "dirtest.fs"
 .else
         .incbin "test.fs"
+.endif
 .endif
 .endif
 .endif

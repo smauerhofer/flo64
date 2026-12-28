@@ -14,4 +14,11 @@ T{ DELETE music/a.mp3 S" OPEN music/a.mp3" TRY 3 18 FREE-RANGE CD music/rock RM 
 T{ RMDIR /music/rock HERE-DIR 1403 BLOCK W@ S" CD /music/rock" TRY CD / -> 1401 0 -266 }T
 T{ MKDIR music/x CD music/x RM ../x HERE-DIR CD / S" CD music/x" TRY -> 1401 -266 }T
 
+// a picture: 5 x 2 pixels
+: PIXELS ( -- )  1520 BLOCK 4096 ERASE $00332211 1520 BLOCK 28 + W! UPDATE SAVE-BUFFERS ;
+PIXELS  1520 1 1034 -1 0 ADD-FILE p.pix  5 2 SET-SIZE p.pix
+: FILLED ( -- )  10 0 DO I 1+ 1520 BLOCK 1024 + I + C! LOOP UPDATE SAVE-BUFFERS ;   FILLED
+T{ SHOW p.pix 0 0 P@ 4 0 P@ 5 0 P@ 0 1 P@ 4 1 P@ 0 2 P@ 7 PAL@ TARGET S-FMT @ -> 1 5 0 6 10 0 $FF112233 0 }T
+T{ S" SHOW nix" TRY 1600 1 100 21 0 ADD-FILE x S" SHOW x" TRY RM x RM p.pix START-PALETTE 0 G-MODE -> -266 -273 }T
+
 CR TESTS @ . .( tests, ) WRONG @ . .( wrong) CR

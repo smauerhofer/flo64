@@ -1,0 +1,13 @@
+# gfxtyped.txt: typed behind gfxtest.fs, as screentyped.txt. {pic}: the picture's clock starts, and the bench keeps the next picture
+FRAMES @ VSYNC VSYNC FRAMES @ SWAP - .
++{pic}
+| 2  ok
+# what met in the first pictures: sprites 1, 2 and 3 with each other, sprite 4 with the graphics
+: MET 5 0 DO I HIT? . I HIT-BACK? . LOOP ; COLLISIONS VSYNC 1 MS COLLISIONS MET SPRITES-OVER? .
+| 0 0 -1 0 -1 0 -1 0 0 -1 0  ok
+# FLIP: the first shows the screen that is there already, then they change places; the text's layers stay
+ALSO SYSTEM FLIP $84 VIDEO@ $3C100000 = . TARGET @ $3C500000 = . CLG FLIP $84 VIDEO@ $3C500000 = . TARGET @ $3C100000 = . PREVIOUS
+| -1 -1 -1 -1  ok
+# a second list waits until the first one runs
+FRAMES @ COPPER COP-END COPPER COP-END FRAMES @ SWAP - . COP-OFF
+| 1  ok
