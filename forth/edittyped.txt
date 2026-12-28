@@ -1,0 +1,8 @@
+# edittyped.txt: what the simulation types behind edittest.fs, as screentyped.txt; the keys go to the editor
+1110 EDIT
++{kb}SQ<F1>Two<Enter><F10><Home>a *<F8><F2><F12>
+|  ok
+1111 LIST+
+| [   1110] Two * | [   1111] *
+|  0 SQ  * | a ? *
+| *

@@ -2,7 +2,7 @@
 #   python test.py type                typed.txt, cardtyped.txt, screentyped.txt, roomtyped.txt -> build/test.bin, .. for forth_tb.v
 #   python test.py fuzz 200 7          build/fuzz.fs: 200 random programs (7: which ones), compiled and interpreted word by word
 #   python test.py asm                 build/asmcheck.fs: every instruction, for asm.fs, and its bytes from ../computer/asm.py
-#   python test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt build/asmtest.txt   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
+#   python test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt build/asmtest.txt build/edittest.txt build/pairtest.txt   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
 import os, random, re, sys, zlib
 
 sys.path.insert(0, "../computer")
@@ -272,7 +272,7 @@ def like(pattern, text):
 
 
 if sys.argv[1] == "type":
-    for name, out in (("typed.txt", "test"), ("cardtyped.txt", "cardtest"), ("screentyped.txt", "screentest"), ("roomtyped.txt", "roomtest")):
+    for name, out in (("typed.txt", "test"), ("cardtyped.txt", "cardtest"), ("screentyped.txt", "screentest"), ("roomtyped.txt", "roomtest"), ("edittyped.txt", "pairtest")):
         open("build/%s.bin" % out, "wb").write(b"".join(d for _, d, _ in script(name)))
     sys.exit()
 
@@ -302,7 +302,7 @@ if not t or t[2] != "0" or "<end;" not in tasks:
     wrong += 1
     print("WRONG: the tasks\n" + re.sub(r"\.{9,}", "...", tasks)[:3000])
 blocks = 0
-for name in (sys.argv[6], *sys.argv[9:13], sys.argv[5]):       # (the start is in the last one)
+for name in (sys.argv[6], *sys.argv[9:15], sys.argv[5]):       # (the start is in the last one)
     cards = open(name, encoding="latin1").read()
     c = re.search(r"(\d+) tests, (\d+) wrong", cards)
     blocks += int(c[1]) if c else 0
@@ -326,7 +326,7 @@ if shown != want:
     wrong += 1
     print("WRONG: the picture\n  expected\n%s\n  shown\n%s" % ("\n".join(want), "\n".join(shown)))
 lines = 0
-for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.txt", screen), ("roomtyped.txt", open(sys.argv[10], encoding="latin1").read())):
+for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.txt", screen), ("roomtyped.txt", open(sys.argv[10], encoding="latin1").read()), ("edittyped.txt", open(sys.argv[14], encoding="latin1").read())):
     answers = re.split(r"(?:^|(?<=\n))> ", said)[1:]
     for i, (typed, _, want) in enumerate(script(name)):
         got = answers[i].partition("\n")[2] if i < len(answers) else "(nothing)"
@@ -339,20 +339,22 @@ for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.
 source = open("forth.s", encoding="utf8").read()
 words = re.findall(r'^\s+(?:HEAD|USERV|GLOBV|COMPARE|LOADW|STOREW|COMMA)\s+w_\w+, "((?:\\.|[^"\\])+)"', source, re.M)
 words = [w.replace('\\"', '"').replace("\\\\", "\\") for w in words]
-for name in ("core.fs", "tasks.fs", "wordlists.fs", "asm.fs", "screen.fs", "keyboard.fs", "blocks.fs", "source/file.fb"):
+for name in ("core.fs", "tasks.fs", "wordlists.fs", "asm.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "source/file.fb"):
     s = open(name, encoding="utf8").read()
     words += re.findall(r"^: (\S+)", s, re.M) + re.findall(r"^[^:/\s]\S* (?:CONSTANT|\(USER\)) (\S+)", s, re.M) + re.findall(r"^VARIABLE (\S+)", s, re.M)
 words += [w for w in re.findall(r"(?<= )[A-Z0-9]+,(?= |$)", re.sub(r"(?s)(?<!\S): .*?\s;(?!\S)", "", re.sub(r"//.*", "", open("asm.fs", encoding="utf8").read())))]     # those of SERIES and SPLIT:
-used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "build/asmcheck.fs", "roomtyped.txt")).upper().split())
+used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "roomtyped.txt")).upper().split())
 # the helpers in wordlists.fs, screen.fs, keyboard.fs and blocks.fs are tested through the words that use them, and not always by name
 source = helpers = ""
-for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs"):
+for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs"):
     s = re.sub(r"// .*", "", open(name, encoding="utf8").read())
     source += s
     helpers += "".join(re.findall(r"^SYSTEM-WORDLIST (?:CURRENT !|SET-CURRENT)$(.*?)^\S+-WORDLIST (?:CURRENT !|SET-CURRENT)$", s, re.M | re.S))
 s = re.sub(r"(?m)^// .*|\\s// .*", "", open("source/file.fb", encoding="utf8").read())      # and so FILE's
 source += s
 helpers += s[s.index("VOCABULARY FILE"):s.index("FORTH-WORDLIST SET-CURRENT")] + "VARIABLE S-FORMAT"
+s = open("editor.fs", encoding="utf8").read()      # and the editor's
+helpers += "\n" + s[s.index("VOCABULARY EDITOR"):s.index("FORTH-WORDLIST SET-CURRENT")]
 s = re.sub(r"//.*", "", open("asm.fs", encoding="utf8").read())      # and the assembler's, but for the instructions
 used |= {w for w in re.findall(r"^: (\S+[^,\s])\s|VARIABLE (\S+)", s, re.M) for w in w if s.split().count(w) > 1} | set("LE, INS, JUMP, JUMPM, SHORTEST, LOCAL, OPEN,".split())
 used |= {w for w in re.findall(r"^: (\S+)|(?:VARIABLE|CONSTANT|CREATE) (\S+)", helpers, re.M) for w in w if source.split().count(w) > 1} | {"'AUTOLOAD", "(EVAL)", ".ERROR"}

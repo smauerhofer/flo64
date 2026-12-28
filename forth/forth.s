@@ -4525,6 +4525,7 @@ screen_text:
 screen_end:
 blocks_text:
         .incbin "blocks.fs"
+        .incbin "editor.fs"
 blocks_end:
 .ifdef TEST
         .align  8
@@ -4557,6 +4558,14 @@ test_text:
         .incbin "asmtest.fs"
         .incbin "build/asmcheck.fs"
 .else
+.ifdef EDITTEST
+        .incbin "edittester.fs"
+        .incbin "edittest.fs"
+.else
+.ifdef PAIRTEST
+        .incbin "edittester.fs"
+        .incbin "pairtest.fs"
+.else
 .ifdef ROOMTEST
         .incbin "roomtest.fs"
 .else
@@ -4564,6 +4573,8 @@ test_text:
         .incbin "dirtest.fs"
 .else
         .incbin "test.fs"
+.endif
+.endif
 .endif
 .endif
 .endif

@@ -4,8 +4,7 @@ The description. It takes over flo32's FORTH (`../../flo32/forth`)
 and says what changes with 64-bit cells, lines of 32 bytes and flo64's devices. What is not
 named here stays as in flo32: its `README.md`, `dictionary.md`, `memory.md` and `tasks.md`.
 
-What the user decided is at the end ("Decided"). **Built so far:** steps 1 to 6 of "The steps", and of step 7 the word lists,
-the directories and the assembler, tried in simulation only; the rest of this file is the plan.
+What the user decided is at the end ("Decided"). **Built so far:** steps 1 to 7 of "The steps", tried in simulation only; the rest of this file is the plan.
 
 ## In short
 
@@ -335,10 +334,10 @@ As in flo32 one input queue for UART0 and the keyboard, and `EMIT` to both the s
   `160-COLUMNS` switch.
 - The text window scrolls by the video unit's OFFSET, as in flo32: one row is blanked, nothing is copied.
 - A block has 56 lines of 72 characters. The editor has two views, F8 changes between them:
-  - **the block alone**, in two halves side by side: 28 rows, 2 x 75 columns, all 56 lines at once;
+  - **the block alone**, in two halves side by side: 28 rows, 2 x 80 columns, all 56 lines at once;
   - **the block and its shadow block together**: the source on the left, the shadow on the right, line beside line, as a
     shadow line documents the same source line. 41 of the 56 lines show, and both sides scroll together. F10 moves the
-    cursor from one side to the other. `u LIST+` shows the same without the editor.
+    cursor from one side to the other. `u LIST+` prints all 56 lines of both without the editor (`editor.md`).
 - UART0 has 115,200 baud after the start.
 
 ## The card and the blocks
@@ -379,7 +378,8 @@ graphics, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, 
 | `memmap.inc` | addresses, offsets, numbers |
 | `core.fs` | the core's words written in FORTH: `D.` `>NUMBER` `VALUE` `DEFER` `CASE` and theirs |
 | `asm.fs` | the vocabulary ASSEMBLER, `CODE`: `assembler.md` |
-| `editor.fs`, `float.fs` | not written yet: more words in FORTH, in the image as text |
+| `editor.fs` | `EKEY`, `LIST+`, the block editor `EDIT`: `editor.md` |
+| `float.fs` | not written yet: more words in FORTH, in the image as text |
 | `tasks.fs` | the FORTH heap, the tasks, `MS` |
 | `screen.fs`, `keyboard.fs` | the screen's words that need no speed; characters from the USB keyboard |
 | `wordlists.fs` | word lists, `VOCABULARY`, the search order |
@@ -390,6 +390,7 @@ graphics, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, 
 | `screentest.fs`, `screentyped.txt` | the tests of the screen and the keyboard; what is typed at the serial port and at the USB keyboard |
 | `filetest.fs`, `roomtest.fs`, `dirtest.fs`, `roomtyped.txt` | the tests of the directories, in three images; what is typed behind `roomtest.fs`. The word lists' tests are in `tasktest.fs` and `typed.txt` |
 | `asmtest.fs` | the tests of the assembler; behind them `build/asmcheck.fs`, made by `test.py`: every instruction, and its bytes from `../computer/asm.py` |
+| `edittest.fs`, `pairtest.fs`, `edittyped.txt` | the tests of the editor, two images; `edittester.fs` is what they share |
 | `test.fs`, `typed.txt` | the tests: in the image, only for the simulation; and what is typed at the prompt, with the answers |
 | `tester.fs` | `T{ .. -> .. }T` |
 | `bench.fs` | small programs whose ticks are counted (`make bench`) |
@@ -408,15 +409,15 @@ words after it into another list, `.threads SYSTEM` lays down the 32 cells of a 
 **The test** runs the whole computer with Verilator, as `make test` in `../computer`. The tests are FORTH text in the image,
 not typed over the serial port: a character there takes 4,400 ticks. The kernel answers on UART0 with the number of errors, and the test bench
 reads it. flo32 needed 0.3 s at 42 MHz to compile its own FORTH sources, 13 million ticks; the computer's test program had
-0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are ten
-images, which run side by side: 11 to 20 million ticks each, 3 minutes together.
+0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are twelve
+images, which run side by side: 14 to 31 million ticks each, 4 minutes together.
 
 **No bitstream**, until the board is there.
 
 ## The core, as it is built
 
-`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs` and `blocks.fs`, 76 KB, and `source/file.fb`: 888 words. `make test` boots the kernel from a card on the simulated computer: 1578 tests (`T{ 3 4 + -> 7 }T`) and
-104 typed lines, 0 wrong (2026-12-28). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
+`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs`, `blocks.fs` and `editor.fs`, 95 KB, and `source/file.fb`: 997 words. `make test` boots the kernel from a card on the simulated computer: 1621 tests (`T{ 3 4 + -> 7 }T`) and
+106 typed lines, 0 wrong (2026-12-28). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
 Where it differs from flo32, or from the plan above:
 
 - `NUMBER?` ( a n -- 0 | x 1 | lo hi 2 ) gives how many cells the number has; flo32: -1 for one.
@@ -575,7 +576,7 @@ Eight mistakes put in on purpose: six were found at once (scrolling without the 
 other two (a flashing cell left behind, "too many keys" taken as keys) after two tests had been made sharper.
 Not tested: 80 columns as a picture, only its registers and cells; a real keyboard and a real monitor.
 
-Not there yet: `u LIST+` (with the editor, step 7); the mouse, the graphics' words such as `LAYER` (step 9).
+Not there yet: the mouse, the graphics' words such as `LAYER` (step 9).
 
 ### The word lists and the directories, as they are built
 
@@ -627,6 +628,16 @@ Tested in simulation: 893 tests. For each of the 254 instructions up to four set
 Eight mistakes put in on purpose (a cut that loses a byte, a jump over a line's end, `ASM]` without its mark, ..) were all found.
 COLD needs 1.8 million ticks more for it, 0.04 s at 50 MHz.
 
+### The editor, as it is built
+
+`editor.md` describes it. It is flo32's in its keys and colours, written anew for two blocks at a time and 160 columns; its mouse waits for step 9.
+It is the first part of the kernel that uses `CODE`.
+
+Tested in simulation: 43 tests, most of them of several keys: what is then on the screen, in the copies and on the card; and EDIT from the USB keyboard. Among
+them a damaged block, a missing shadow block, blocks that must not be edited, and the screen as it was before, also with 80 columns and a text window. Eight mistakes put in
+on purpose were all found; one of them only by a test added for it (F3 on the source block threw away the changes on the other one).
+Not tested: a real card, monitor and keyboard.
+
 ## The steps
 
 Each is tested in simulation before the next one.
@@ -639,8 +650,8 @@ Each is tested in simulation before the next one.
    they are built").
 5. **Done** (2026-12-27): the card, blocks, `LOAD`, the volume, `INSTALL` ("The card and the blocks, as they are built").
 6. **Done** (2026-12-28): the screen, the keyboard ("The screen and the keyboard, as they are built").
-7. **Begun.** Done (2026-12-28): the word lists, and the directories ("The word lists and the directories, as they are built"), the
-   assembler in FORTH (`assembler.md`). Then the editor.
+7. **Done** (2026-12-28): the word lists and the directories ("The word lists and the directories, as they are built"), the
+   assembler in FORTH (`assembler.md`), and the block editor with `LIST+` (`editor.md`).
 8. Floats; `PERF`.
 9. The devices' words, then the apps, guarded.
 
