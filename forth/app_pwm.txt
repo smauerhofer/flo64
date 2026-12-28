@@ -1,0 +1,25 @@
+# app_pwm.txt: what apptest.py types for the PWM module, and the answers. The bench's device $50 on bus 1 keeps 256 bytes, as the module does
+1900 LOAD
+|
+| no PCA9685: wired? PCA-ADDR? then PCA-INIT ok
+.PCA
+| *no PCA9685 at $40 on bus 0 * ok
+$50 I2C1 PCA-ADDR ! PCA-INIT .
+| -1  ok
+ALSO PCA MODE1 PC@ . MODE2 PC@ . PRESCALE PC@ . ALL-LED PW@ . .
+| 160 4 121 4096 0  ok
+2048 8 DUTY! 8 PWM@ . . 4096 9 DUTY! 9 PWM@ . . 0 10 DUTY! 10 PWM@ . .
+| 2048 0 0 4096 4096 0  ok
+90 0 SERVO 0 PWM@ . . 1500 3 SERVO-US 3 PWM@ . . PCA-HZ@ .
+| 307 0 307 0 50  ok
+.PCA
+| *PCA9685 at $50 on bus 1 *50 Hz* 0 on    0 off  307   1498 us* 8 on    0 off 2048   9994 us* 9 on full off    0  on*10 on    0 off full  off*
+1000 PCA-HZ PCA-PRE @ . PCA-HZ@ .
+| 5 1017  ok
+0 SERVO-FREE 0 PWM@ . .
+| 4096 0  ok
+PCA-SLEEP MODE1 PC@ . PCA-WAKE MODE1 PC@ .
+| 48 160  ok
+PCA-RESET 1900 LOAD .S ORDER
+| [0] search: PCA FORTH COMPUTER (ROOT)
+| definitions: FORTH  ok

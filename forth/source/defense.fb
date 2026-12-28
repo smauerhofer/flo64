@@ -1,0 +1,843 @@
+defense.fb: City Defense on the flo64, in FORTH: missiles over six cities.
+
+  make blocks FB=source/defense.fb FIRST=1700 PORT=COM4
+  on the board:  1700 RECEIVE   then  1700 LOAD   (loads it and starts it)
+
+Missiles rain down on six cities and three bases. Aim with the mouse
+(its pointer is a cross hair) and fire: a missile leaves the nearest base
+that has some left, flies to the cross hair and bursts into a ball of
+fire. Every enemy missile in a ball is gone, and bursts itself: a chain.
+Some missiles split on the way down, from wave 3 on a bomber crosses the
+sky and drops more. A base holds 10 missiles a wave. A wave ends when
+its last missile is gone: the missiles left and the cities standing pay
+a bonus; every 10000 points a city is built again. The game ends after
+a wave that left no city.
+
+The screen mixes text and graphics block by block (each text cell says):
+  - row 0 is text: the score, the wave, its multiplier, the high score
+  - the rows 1 .. 58 are graphics: the sky, the trails (pixels: a
+    missile draws its trail as it flies, gone with it), the ground, the
+    cities, the bases
+  - the missiles left in each base are text cells in the ground under
+    it, their paper the ground's colour
+  - "WAVE", "GAME OVER" and the bonus are text cells over the sky (big
+    letters: font 0's, doubled into font 5)
+  - row 59 is text: the keys
+The balls of fire are sprites: each is 4 sprites (a quarter of a disc,
+flipped for the other three), up to 64 pixels across, 7 at once; their
+colour is a palette entry that flashes. The bomber is a sprite, the
+cross hair is the mouse's pointer (sprite 0).
+
+Keys and mouse: the mouse or the arrows aim; the left button or Space
+fire from the nearest base, the right button from the middle one, A S D
+from the left, middle, right one; P pauses, M sound on / off, ESC ends.
+DEFENSE starts it again; its words are in the vocabulary DEFEND (ALSO
+DEFEND finds them), DEFENSE itself in FORTH.
+
+These lines, before the first @block, are a comment: they stay on the PC.
+
+@block title="City Defense" type=app
+// City Defense: the vocabulary, the constants, the variables
+[DEFINED] DEFENSE [IF] DEFENSE \\S [THEN]   // loaded: only started
+DECIMAL
+VOCABULARY DEFEND
+[UNDEFINED] FLO32 [IF] 1080 LOAD [THEN]
+ALSO FLO32 ALSO DEFEND DEFINITIONS
+
+5 CONSTANT DF                  // font 5: the big letters
+$58 CONSTANT EXPL-C             // a palette entry borrowed: the fire
+$73 CONSTANT GROUND-C  $53 CONSTANT DEAD-C   $AA CONSTANT CITY-C
+$A1 CONSTANT TRAIL-E   $DA CONSTANT TRAIL-P  $F0 CONSTANT HEAD-C
+$4C CONSTANT HUD-P      $41 CONSTANT HELP-P
+16 CONSTANT BOMBER-P   17 CONSTANT CROSS-P  // patterns (0 .. 15 fire)
+
+VARIABLE SEED   VARIABLE QUIT?   VARIABLE PAUSED  VARIABLE MUTE
+VARIABLE SCORE  VARIABLE HI      VARIABLE WAVE    VARIABLE STAGE
+VARIABLE WAIT-T  VARIABLE GAME-OVER  VARIABLE M-SPEED
+VARIABLE P-WAS  VARIABLE M-WAS   VARIABLE GO-WAS
+VARIABLE SP-WAS  VARIABLE A-WAS  VARIABLE S-WAS  VARIABLE D-WAS
+0 HI !  FALSE MUTE !
+
+: RND ( n -- u )   // a random number 0 .. n-1
+    SEED @ 1103515245 * 12345 + DUP SEED !
+    16 RSHIFT 32767 AND SWAP MOD ;
+: HELD? ( code -- f )   // the key (its USB code) is down now
+    8 2 DO
+      DUP KEYS-HELD I + C@ = IF DROP TRUE UNLOOP EXIT THEN
+    LOOP DROP FALSE ;
+: EDGE? ( f a -- f )   // f now, not at the last look (a: was)
+    OVER SWAP DUP @ >R ! R> 0= AND ;
+: PRESSED? ( code a -- f )  SWAP HELD? SWAP EDGE? ;
+: GO-KEY? ( -- f )  $2C HELD? $28 HELD? OR ;   // Space, Enter
+: DRAIN ( -- )  BEGIN KEY? WHILE KEY DROP REPEAT ;
+: SND ( hz ms -- )  MUTE @ IF 2DROP ELSE TONE THEN ;
+: ]P ( a i -- a' )  CELLS + ;
+: DIST ( dx dy -- d )   // about the length: max + 3/8 min
+    ABS SWAP ABS  2DUP MAX -ROT MIN 3 8 */ +  1 MAX ;
+@shadow
+The first line guards the app: when DEFENSE is there already (the app
+is loaded), a second LOAD only starts it (\\S: no more of the LOAD).
+
+City Defense: block 1700 starts it, LOAD goes on with 1702, 1704, ...
+
+KEYS-HELD  the keyboard's last report: bytes 2 .. 7 the USB codes held
+           now: Right $4F, Left $50, Down $51, Up $52, A $04, S $16,
+           D $07, Space $2C, Enter $28, P $13, M $10, ESC $29
+DF         font 5 of the font RAM (5 .. 7 are free for programs)
+EXPL-C     the palette entry of the balls of fire: it flashes through
+           eight colours, and is as at the start again at the end
+GROUND-C DEAD-C  the ground (yellow-brown), a base that was hit
+CITY-C     the cities' blue;  TRAIL-E TRAIL-P the trails: the enemy's
+           red, ours cyan;  HEAD-C a missile's head (white)
+HUD-P HELP-P  the paper of row 0 and row 59
+BOMBER-P CROSS-P  the bomber's and the cross hair's patterns; 0 .. 15
+           are the quarter discs of the fire
+
+SCORE HI WAVE; STAGE what the game does (STEP), WAIT-T the frames of the
+stage; GAME-OVER ends GAME; M-SPEED the enemy's speed (1/256 pixel a
+frame). The *-WAS variables: the keys at the last look (EDGE?).
+
+RND HELD? EDGE? PRESSED? GO-KEY? DRAIN SND  as in Lunar Lander: a random
+number, a key held, a key pressed since the last look, Space / Enter,
+the typed characters dropped, a TONE unless the sound is off (M)
+]P         ( a i -- a' ) cell i of a table
+DIST       ( dx dy -- d ) a distance close enough (8% at most off, no
+           square root): the longer side and 3/8 of the shorter one
+
+@block title="City Defense: text" type=part
+// text cells: 60 rows of 80, a cell = character, font, paper, ink
+VARIABLE PEN    // a text cell's upper three bytes, as PUT writes them
+: PEN! ( ink paper font -- )
+    8 LSHIFT SWAP 16 LSHIFT OR SWAP 24 LSHIFT OR PEN ! ;
+: PUT ( c col row -- )   // character c into the cell, in PEN
+    TEXT-CELL  SWAP 255 AND PEN @ OR  SWAP W! ;
+: PUT-T ( c col row -- )  2DUP T-XY PUT ;    // and the block is text
+VARIABLE TCX  VARIABLE TCY
+: AT ( col row -- )  TCY ! TCX ! ;
+: CH ( c -- )  TCX @ TCY @ PUT-T  1 TCX +! ;
+: TXT ( a n -- )  0 ?DO DUP I + C@ CH LOOP DROP ;
+: BLANKS ( n -- )  0 ?DO BL CH LOOP ;
+: RJ ( a n w -- )  OVER - 0 MAX BLANKS TXT ;   // right-justified
+: NUM ( n -- a n )  S>D <# #S #> ;
+: N6 ( n -- a n )  S>D <# # # # # # # #> ;
+: SAY ( a n row ink -- )   // centred over the sky, the cells text
+    0 0 PEN!  >R DUP 2/ 40 SWAP - R> AT TXT ;
+: UNSAY ( -- )  33 12 DO I G-ROW LOOP ;
+CREATE MBUF 80 ALLOT   VARIABLE MLEN    // a message put together
+: M0 ( -- )  0 MLEN ! ;
+: M+ ( a n -- )  TUCK MBUF MLEN @ + SWAP MOVE  MLEN +! ;
+: M# ( n -- )  NUM M+ ;
+: M$ ( -- a n )  MBUF MLEN @ ;
+@shadow
+A text cell (TEXT-RAM, 60 rows of 80; the text window all 60 rows, not
+scrolled: SETUP) is a cell: byte 0 the character, byte 1 the font, byte
+2 the paper, byte 3 the ink.
+PEN!     ( ink paper font -- ) set PEN, the bytes 1 .. 3 PUT writes
+PUT      ( c col row -- ) a character into the cell col row
+PUT-T    ( c col row -- ) the same, and that 8 x 8 block shows text
+AT CH TXT  the place, a character there (the block made text, then one
+         to the right), a string;  BLANKS ( n -- ) n spaces
+RJ       ( a n w -- ) a string right-justified in w cells
+NUM N6   ( n -- a n ) n as digits; as 6 digits (the scores)
+SAY      ( a n row ink -- ) a string in the middle of a sky row, on
+         black: it looks written on the sky
+UNSAY    the rows 12 .. 32 graphics again: the sky, the trails under
+         the words show again (their pixels were never changed)
+MBUF MLEN M0 M+ M# M$  a message put together from pieces
+
+@block title="City Defense: font 5" type=part
+// big letters: font 0's, each pixel 2 x 2, in font 5
+CREATE GLY 2048 ALLOT      // 256 characters of 8 bytes
+: GLY-ROW ( c r -- a )  SWAP 8 * + GLY + ;
+: GPIX ( c x y -- )   // pixel x y (0 .. 7) of character c on
+    ROT SWAP GLY-ROW  128 ROT RSHIFT  OVER C@ OR SWAP C! ;
+: BIG-PIX ( b x y -- )   // pixel x y (0 .. 15) of the 4 chars from b
+    >R  DUP 8 / R@ 8 / 2* +  ROT +  SWAP 7 AND  R> 7 AND  GPIX ;
+: BIGSET ( -- a n )  S" CITYDEFNSWAVGMOR" ;   // the big letters
+: BIG-CODE ( ch -- c )   // its first character (32 ..); 0: none
+    BIGSET 0 DO
+      2DUP I + C@ = IF 2DROP I 4 * 32 + UNLOOP EXIT THEN
+    LOOP 2DROP 0 ;
+VARIABLE BX  VARIABLE BY
+: B4 ( b -- b )   // the 2 x 2 pixels at BX BY of the big letter b
+    DUP BX @ BY @ BIG-PIX     DUP BX @ 1+ BY @ BIG-PIX
+    DUP BX @ BY @ 1+ BIG-PIX  DUP BX @ 1+ BY @ 1+ BIG-PIX ;
+: BIG-LETTER ( ch -- )   // font 0's letter, each pixel 2 x 2
+    DUP BIG-CODE  SWAP 8 * FONT0 +            ( b a )
+    8 0 DO
+      DUP I + C@
+      8 0 DO
+        DUP 128 I RSHIFT AND IF
+          I 2* BX !  J 2* BY !  ROT B4 -ROT
+        THEN
+      LOOP DROP
+    LOOP 2DROP ;
+: BIG-TXT ( a n col row -- )   // big letters in PEN, cells made text
+    AT
+    0 ?DO
+      DUP I + C@ BIG-CODE
+      4 0 DO
+        DUP IF DUP I + ELSE 0 THEN
+        TCX @ I 1 AND +  TCY @ I 2/ +  PUT-T
+      LOOP DROP  2 TCX +!
+    LOOP DROP ;
+: BIG-MSG ( a n row ink -- )   // big letters in the sky's middle
+    0 DF PEN!  >R  DUP 40 SWAP -  R> BIG-TXT ;
+: GLYPHS ( -- )
+    GLY 2048 0 FILL
+    BIGSET 0 DO DUP I + C@ BIG-LETTER LOOP DROP
+    GLY DF FONT! ;
+@shadow
+Font 5 holds the big letters only: those of BIGSET, 4 characters each
+from 32 (as in Lunar Lander). A 16 x 16 picture is 4 characters: b top
+left, b + 1 top right, b + 2 bottom left, b + 3 bottom right.
+
+GLY-ROW  ( c r -- a ) the byte of row r of character c
+GPIX     ( c x y -- ) set pixel x y of character c (bit 7: left)
+BIG-PIX  ( b x y -- ) set pixel x y of the picture from b
+BIGSET   the letters "CITY DEFENSE", "WAVE" and "GAME OVER" need
+BIG-CODE ( ch -- c ) the first character of a big letter, 0: none
+B4       ( b -- b ) 2 x 2 pixels of the big letter b at BX BY
+BIG-LETTER ( ch -- ) a letter of font 0 doubled into its 4 characters
+BIG-TXT  ( a n col row -- ) a string in big letters, each 2 cells wide
+         and 2 high, in PEN's colours (font DF); the cells made text
+BIG-MSG  ( a n row ink -- ) big letters in the middle, on black
+GLYPHS   ( -- ) font 5 made, then copied into the font RAM
+
+@block title="City Defense: patterns" type=part
+// the fire's quarter discs, the bomber, the cross hair
+VARIABLE ER  VARIABLE EPP
+: QUARTER ( p -- )   // a quarter disc of radius p + 1, its middle
+    DUP EPP !  0 SWAP PATTERN-FILL       // at the bottom right corner
+    EPP @ 1+ 2* DUP * ER !
+    16 0 DO 16 0 DO
+      31 I 2* - DUP *  31 J 2* - DUP * +
+      DUP ER @ < IF
+        4 * ER @ < IF $F0 ELSE EXPL-C THEN  I J EPP @ PATTERN-PIXEL!
+      ELSE DROP THEN
+    LOOP LOOP ;
+CREATE SRC 256 ALLOT
+VARIABLE 'PLOT    // ( ch x y -- ) what a pixel does
+: ART ( a n y -- )
+    -ROT 0 ?DO
+      DUP I + C@ DUP [CHAR] . = IF DROP
+      ELSE I 3 PICK 'PLOT @ EXECUTE THEN
+    LOOP 2DROP ;
+: COLOUR ( ch -- n )
+    CASE [CHAR] X OF $80 ENDOF  [CHAR] W OF $F0 ENDOF
+      [CHAR] R OF $A1 ENDOF  [CHAR] D OF $50 ENDOF  $B0 SWAP
+    ENDCASE ;
+: SPLOT ( ch x y -- )  16 * + SRC +  SWAP COLOUR SWAP C! ;
+: BOMBER-ART ( -- )
+    S" ......RRR......." 3 ART   S" ......XXXX......" 4 ART
+    S" XX.....XXXX....." 5 ART   S" XXX..XXXXXXXXX.." 6 ART
+    S" XXXXXXXXXXXXXXWW" 7 ART   S" DXXXXXXXXXXXXXW." 8 ART
+    S" .DD..XXXXXXXXX.." 9 ART   S" .......XXXX....." 10 ART
+    S" ......XXXX......" 11 ART  S" ......RRR......." 12 ART ;
+: CROSS ( -- )   // the cross hair, its middle at 7 7
+    0 CROSS-P PATTERN-FILL
+    6 0 DO
+      $F0 7 I CROSS-P PATTERN-PIXEL!
+      $F0 7 I 9 + CROSS-P PATTERN-PIXEL!
+      $F0 I 7 CROSS-P PATTERN-PIXEL!
+      $F0 I 9 + 7 CROSS-P PATTERN-PIXEL!
+    LOOP  $A1 7 7 CROSS-P PATTERN-PIXEL! ;
+: PATTERNS ( -- )
+    16 0 DO I QUARTER LOOP
+    SRC 256 0 FILL  ['] SPLOT 'PLOT !  BOMBER-ART  SRC BOMBER-P PATTERN!
+    CROSS ;
+@shadow
+QUARTER  ( p -- ) pattern p (0 .. 15): a quarter of a disc of radius
+         p + 1 pattern pixels whose middle is the pattern's bottom right
+         corner (the pixel c r is in when (31 - 2c)^2 + (31 - 2r)^2 <
+         (2 (p + 1))^2: pixel middles, doubled). The inner half of the
+         radius is white (231), the rest EXPL-C: a flashing rim. The
+         other three quarters are the same pattern flipped
+SRC      a picture of 16 x 16 colour numbers (0 transparent)
+ART      ( a n y -- ) row y of a picture: a character not . is a pixel,
+         given to 'PLOT ( ch x y -- )
+COLOUR   ( ch -- n ) X grey, W white, R red, D dark grey
+SPLOT    ( ch x y -- ) a pixel of the picture in SRC
+BOMBER-ART  the bomber, flying to the right (S-HFLIP: to the left)
+CROSS    the cross hair: four white arms, a red middle at 7 7 (its hot
+         spot: MOUSE-POINTER)
+PATTERNS ( -- ) them all (another program may have used the patterns:
+         SETUP makes them again at each start)
+
+@block title="City Defense: the scene" type=part
+// the ground, six cities, three bases with their missiles
+CREATE CITY-X  104 , 168 , 232 , 408 , 472 , 536 ,
+CREATE BASE-X  40 , 320 , 600 ,
+CREATE CITY-OK 6 CELLS ALLOT   CREATE BASE-OK 3 CELLS ALLOT
+CREATE AMMO 3 CELLS ALLOT      VARIABLE BANK    VARIABLE NEXT-CITY
+VARIABLE MCOL
+: MOUND ( b colour -- )   // a base's hill, its top at y 424
+    MCOL !  BASE-X SWAP ]P @
+    24 0 DO  DUP 40 - I +  OVER 40 + I -  447 I -  MCOL @ P-HLINE  LOOP
+    DROP ;
+: BASE-DRAW ( b -- )
+    DUP BASE-OK SWAP ]P @ IF GROUND-C ELSE DEAD-C THEN MOUND ;
+VARIABLE CX
+: WINDOWS ( -- )   // lit windows on the buildings
+    14 0 DO
+      CX @ 17 - 34 RND +  430 16 RND +
+      2DUP P@ IF $F4 P! ELSE 2DROP THEN
+    LOOP ;
+: CITY ( i -- )
+    CITY-X SWAP ]P @ CX !
+    CX @ 18 - 436 6 12 CITY-C G-RECT  CX @ 12 - 430 8 18 CITY-C G-RECT
+    CX @ 4 - 433 8 15 $7A G-RECT       CX @ 4 + 428 7 20 CITY-C G-RECT
+    CX @ 11 + 434 7 14 $7A G-RECT      WINDOWS ;
+: RUBBLE ( i -- )
+    CITY-X SWAP ]P @ CX !
+    CX @ 20 - 426 41 22 0 G-RECT
+    CX @ 18 - 442 37 6 $50 G-RECT  CX @ 10 - 438 20 4 $60 G-RECT
+    16 0 DO  CX @ 18 - 37 RND +  436 6 RND +  $80 P!  LOOP ;
+: SHOW-AMMO ( -- )   // the missiles left, in the ground under a base
+    3 0 DO
+      $0F GROUND-C 0 PEN!
+      BASE-X I ]P @ 8 / 1- 57 AT  AMMO I ]P @ NUM 2 RJ
+    LOOP ;
+: HELP ( -- )
+    $B0 HELP-P 0 PEN!  0 59 AT 80 BLANKS
+    1 59 AT S" MOUSE ARROWS aim   LEFT SPACE fire   RIGHT middle" TXT
+    S"    A S D a base   P M ESC" TXT ;
+: SCENE ( -- )   // the whole picture again
+    0 8 640 440 0 G-RECT  0 448 640 24 GROUND-C G-RECT
+    0 639 448 $93 P-HLINE
+    3 0 DO I BASE-DRAW LOOP
+    6 0 DO CITY-OK I ]P @ IF I CITY ELSE I RUBBLE THEN LOOP
+    SHOW-AMMO HELP ;
+@shadow
+The ground is y 448 .. 471 (the rows 56 .. 58), its top line lighter;
+the sky y 8 .. 447 (row 0 is the panel). The cities stand on the ground
+between the bases: three on each side of the middle one.
+CITY-X BASE-X  their middles;  CITY-OK BASE-OK  still standing
+AMMO     the missiles left in each base;  BANK  cities to build again
+         (one every 10000 points: NEXT-CITY the next score for one)
+MOUND    ( b colour -- ) the base's hill: 24 lines, 80 pixels wide at
+         the bottom, 34 at the top (y 424)
+BASE-DRAW ( b -- ) the hill, brown when the base was hit
+WINDOWS  lit windows where the buildings are (P@ not 0)
+CITY     ( i -- ) five buildings, two shades of blue, the windows
+RUBBLE   ( i -- ) the city's place black, heaps of grey on it
+SHOW-AMMO  the missiles left: 2 text cells in row 57 under each base
+         (in the ground: their paper the ground's colour)
+HELP     row 59: the keys
+SCENE    the sky black (the trails gone), the ground, the bases, the
+         cities, the numbers, the keys
+
+@block title="City Defense: the panel" type=part
+// row 0: the score, the wave, its multiplier, the high score
+: MULT ( -- n )  WAVE @ 1+ 2/ 1 MAX 6 MIN ;
+: INK ( ink -- )  HUD-P 0 PEN! ;
+: SHOW-SCORE ( -- )  23 0 AT  $F0 INK  SCORE @ N6 TXT ;
+: SHOW-HI ( -- )     72 0 AT  $F0 INK  HI @ N6 TXT ;
+: SHOW-WAVE ( -- )
+    38 0 AT  $F0 INK  WAVE @ NUM 3 RJ
+    46 0 AT  $F4 INK  [CHAR] x CH  MULT NUM TXT  BL CH ;
+: ADD-SCORE ( n -- )
+    MULT * SCORE +!  SHOW-SCORE
+    SCORE @ HI @ > IF SCORE @ HI ! SHOW-HI THEN ;
+: HUD ( -- )
+    $F0 INK  0 0 AT 80 BLANKS
+    1 0 AT  $F4 INK S" CITY DEFENSE" TXT
+    17 0 AT  $B0 INK S" SCORE" TXT  33 0 AT S" WAVE" TXT
+    50 0 AT S" POINTS" TXT  61 0 AT S" HIGH SCORE" TXT
+    SHOW-SCORE SHOW-HI SHOW-WAVE ;
+CREATE FLASH-CS  $FFFFFF , $00FFFF , $0000FF , $FF00FF ,
+                 $FFFF00 , $00FF00 , $0080FF , $FF8000 ,
+: FLASH ( -- )  FLASH-CS FRAMES @ 2/ 7 AND ]P @  EXPL-C PAL! ;
+CREATE START-TUNE  880 , 10 , 660 , 10 , 880 , 10 , 660 , 10 ,
+    880 , 10 , 660 , 20 ,  0 , 0 ,
+CREATE OVER-TUNE   392 , 15 , 370 , 15 , 349 , 15 , 330 , 40 ,  0 , 0 ,
+VARIABLE TUNE  VARIABLE TUNE-T
+: PLAY-TUNE ( a -- )  TUNE !  0 TUNE-T ! ;
+: TUNE-STEP ( -- )   // once a frame: the tune's next note when due
+    TUNE @ 0= IF EXIT THEN
+    TUNE-T @ IF -1 TUNE-T +! EXIT THEN
+    TUNE @ CELL+ @ 0= IF 0 TUNE ! EXIT THEN
+    TUNE @ @ ?DUP IF TUNE @ CELL+ @ 16 * SND THEN
+    TUNE @ CELL+ @ 1- TUNE-T !  2 CELLS TUNE +! ;
+@shadow
+MULT     ( -- n ) the wave's multiplier: waves 1 2 x1, 3 4 x2, ... 11
+         and on x6; every point is multiplied (ADD-SCORE)
+INK      ( ink -- ) row 0's colours (font 0)
+SHOW-SCORE SHOW-HI SHOW-WAVE  the numbers (the wave, its multiplier)
+ADD-SCORE ( n -- ) n times the multiplier, and the high score
+HUD      the whole row 0
+FLASH-CS the eight colours of the fire ($00BBGGRR): white, yellow,
+         red, magenta, cyan, green, orange, blue
+FLASH    EXPL-C a new colour every 2 frames: the rims of all the balls
+         of fire flash (no sprite changes for it)
+START-TUNE  a siren at the start of a wave;  OVER-TUNE the end
+PLAY-TUNE TUNE-STEP  a tune note by note with TONE, as in Lunar Lander
+
+@block title="City Defense: fire" type=part
+// 7 balls of fire, each 4 sprites: slot s has the sprites 4s+1 ..
+CREATE EX-X 7 CELLS ALLOT   CREATE EX-Y 7 CELLS ALLOT
+CREATE EX-T 7 CELLS ALLOT   // its age in frames 0 .. 63, -1 free
+: EX-R ( s -- r )   // its radius in pattern pixels, 1 .. 16
+    EX-T SWAP ]P @  DUP 32 < IF 2/ ELSE 63 SWAP - 2/ THEN 1+ ;
+: FREE-EX ( -- s | -1 )
+    7 0 DO EX-T I ]P @ 0< IF I UNLOOP EXIT THEN LOOP -1 ;
+: OLDEST-EX ( -- s )
+    0  7 1 DO EX-T I ]P @  EX-T 2 PICK ]P @ > IF DROP I THEN LOOP ;
+: BOOM-AT ( x y s -- )
+    >R  EX-Y R@ ]P !  EX-X R@ ]P !  0 EX-T R> ]P !
+    90 RND 60 + 180 SND ;
+: EXPLODE ( x y -- )   // a ball of fire; all busy: the oldest
+    FREE-EX DUP 0< IF DROP OLDEST-EX THEN BOOM-AT ;
+: CHAIN ( x y -- )     // one more, if there is room
+    FREE-EX DUP 0< IF DROP 2DROP ELSE BOOM-AT THEN ;
+: EX-STEP ( -- )
+    7 0 DO
+      EX-T I ]P @ 0< 0= IF
+        1 EX-T I ]P +!  EX-T I ]P @ 63 > IF -1 EX-T I ]P ! THEN
+      THEN
+    LOOP ;
+VARIABLE EXX  VARIABLE EXY  VARIABLE EN  VARIABLE EP
+: QUART ( flags dx dy -- )   // the next sprite: a quarter
+    EXY @ +  SWAP EXX @ +  SWAP  EN @ SPRITE-XY
+    EP @ OR S-ON OR S-X2 OR S-Y2 OR  EN @ SPRITE-LOOK!  1 EN +! ;
+: EX-SHOW ( s -- )
+    DUP 4 * 1+ EN !  DUP EX-R 1- EP !
+    DUP EX-X SWAP ]P @ EXX !  EX-Y SWAP ]P @ EXY !
+    0 -32 -32 QUART   S-HFLIP 0 -32 QUART   S-VFLIP -32 0 QUART
+    S-HFLIP S-VFLIP OR 0 0 QUART ;
+: EX-LOOK ( -- )
+    7 0 DO
+      EX-T I ]P @ 0< IF
+        4 0 DO J 4 * I + 1+ SPRITE-OFF LOOP
+      ELSE I EX-SHOW THEN
+    LOOP ;
+: EX-NONE ( -- )  7 0 DO -1 EX-T I ]P ! LOOP ;
+: BUSY? ( -- f )  FALSE  7 0 DO EX-T I ]P @ 0< 0= OR LOOP ;
+@shadow
+A ball of fire grows for 32 frames (radius 1 .. 16 pattern pixels: 2 ..
+32 screen pixels, the sprites are twice as big) and shrinks for 32.
+It is four sprites: the quarter disc (pattern r - 1) at the top left,
+flipped left-right for the top right, top-bottom for the bottom left,
+both ways for the bottom right; their corners meet at its middle.
+EX-X EX-Y EX-T  its middle, its age (-1: the slot is free)
+EX-R     ( s -- r ) its radius now
+FREE-EX OLDEST-EX  ( -- s ) a free slot (-1 none), the oldest ball
+BOOM-AT  ( x y s -- ) a new ball in slot s, its noise
+EXPLODE  ( x y -- ) a ball: ours, where it hits the ground; with all 7
+         busy it takes the oldest one's place
+CHAIN    ( x y -- ) an enemy missile burst in a ball: one more ball, if
+         a slot is free (no endless chains)
+EX-STEP  every ball a frame older, the old ones gone
+QUART EX-SHOW  a ball's four sprites (EN the next sprite, EP its
+         pattern, EXX EXY the middle)
+EX-LOOK  the sprites of all the balls (free slots: their sprites off)
+EX-NONE  no balls;  BUSY? ( -- f ) a ball still burns
+
+@block title="City Defense: hits" type=part
+// is a point in a ball of fire? A target hit
+VARIABLE HX  VARIABLE HY  VARIABLE HP
+: COVERS? ( s -- f )   // HX HY within the ball's radius + HP
+    >R  R@ EX-R 2* HP @ +  DUP *
+    HY @ EX-Y R@ ]P @ - DUP *  HX @ EX-X R> ]P @ - DUP * +  > ;
+: HIT-EX? ( x y pad -- f )   // in any ball (pad: pixels more)
+    HP !  HY !  HX !
+    7 0 DO
+      EX-T I ]P @ 0< 0= IF
+        I COVERS? IF TRUE UNLOOP EXIT THEN
+      THEN
+    LOOP FALSE ;
+: TARGET-XY ( t -- x y )   // 0 .. 5 a city, 6 .. 8 a base
+    DUP 6 < IF CITY-X SWAP ]P @ 440
+    ELSE 6 - BASE-X SWAP ]P @ 426 THEN ;
+: DAMAGE ( t -- )   // the target was hit
+    DUP 6 < IF
+      FALSE CITY-OK 2 PICK ]P !  RUBBLE  70 400 SND
+    ELSE
+      6 -  FALSE BASE-OK 2 PICK ]P !  0 AMMO 2 PICK ]P !
+      BASE-DRAW SHOW-AMMO  90 300 SND
+    THEN ;
+: CITIES ( -- n )  0  6 0 DO CITY-OK I ]P @ IF 1+ THEN LOOP ;
+@shadow
+COVERS?  ( s -- f ) the point HX HY is in ball s, or within HP pixels
+         of its edge: (dx^2 + dy^2) < (2 r + HP)^2 (r in pattern pixels,
+         2 r screen pixels)
+HIT-EX?  ( x y pad -- f ) in one of the balls: a missile's head (pad
+         0), the bomber (pad 12: its wings)
+TARGET-XY ( t -- x y ) where a missile aims: the cities at y 440
+         (their buildings), the bases at y 426 (the hill's top)
+DAMAGE   ( t -- ) a city: in ruins; a base: its missiles lost, its hill
+         brown, the number 0 (the base is built again for the next
+         wave); a deep sound
+CITIES   ( -- n ) the cities standing
+
+@block title="City Defense: the enemy" type=part
+// 16 missiles: each slot a start, a place, a speed, a target
+CREATE M-X 16 CELLS ALLOT   CREATE M-Y 16 CELLS ALLOT    // 1/256 px
+CREATE M-VX 16 CELLS ALLOT  CREATE M-VY 16 CELLS ALLOT
+CREATE M-SX 16 CELLS ALLOT  CREATE M-SY 16 CELLS ALLOT   // its start
+CREATE M-HX 16 CELLS ALLOT  CREATE M-HY 16 CELLS ALLOT   // its head
+CREATE M-T 16 CELLS ALLOT   CREATE M-SPL 16 CELLS ALLOT
+VARIABLE MI   : ]M ( a -- a' )  MI @ CELLS + ;
+: FREE-M ( -- i | -1 )
+    16 0 DO M-T I ]P @ 0< IF I UNLOOP EXIT THEN LOOP -1 ;
+: ACTIVE ( -- n )  0  16 0 DO M-T I ]P @ 0< 0= IF 1+ THEN LOOP ;
+VARIABLE LTX  VARIABLE LTY
+: LAUNCH ( sx sy t split -- )   // a missile from sx sy at target t
+    FREE-M DUP 0< IF DROP 2DROP 2DROP EXIT THEN  MI !
+    M-SPL ]M !  DUP M-T ]M !  TARGET-XY LTY ! LTX !
+    DUP M-SY ]M !  DUP M-HY ]M !  8 LSHIFT M-Y ]M !
+    DUP M-SX ]M !  DUP M-HX ]M !  8 LSHIFT M-X ]M !
+    LTX @ M-SX ]M @ -  LTY @ M-SY ]M @ -  2DUP DIST >R
+    M-SPEED @ R@ */ M-VY ]M !  M-SPEED @ R> */ M-VX ]M ! ;
+: KILL-M ( -- )   // its trail gone, the slot free
+    M-SX ]M @ M-SY ]M @ M-HX ]M @ M-HY ]M @ 0 P-LINE
+    -1 M-T ]M ! ;
+: SPLIT ( -- )   // two more from its head; it flies on
+    0 M-SPL ]M !  MI @
+    2 0 DO  M-HX ]M @ M-HY ]M @ 9 RND 0 LAUNCH  DUP MI !  LOOP DROP ;
+: IMPACT ( -- )   // it reached its target
+    M-T ]M @ DUP >R TARGET-XY  KILL-M  EXPLODE  R> DAMAGE ;
+: M-STEP ( -- )   // a frame of missile MI: its trail longer
+    M-VX ]M @ M-X ]M +!  M-VY ]M @ M-Y ]M +!
+    M-X ]M @ 8 ARSHIFT  M-Y ]M @ 8 ARSHIFT          ( nx ny )
+    2DUP M-HX ]M @ M-HY ]M @ 2SWAP TRAIL-E P-LINE
+    2DUP HEAD-C P!  M-HY ]M !  M-HX ]M !
+    M-HY ]M @  M-T ]M @ TARGET-XY NIP  < 0= IF IMPACT EXIT THEN
+    M-SPL ]M @ ?DUP IF M-HY ]M @ > 0= IF SPLIT THEN THEN ;
+: SHOT-DOWN ( -- )   // in a ball of fire: it bursts too
+    M-HX ]M @ M-HY ]M @  KILL-M  CHAIN  25 ADD-SCORE ;
+: ENEMIES ( -- )
+    16 0 DO I MI !
+      M-T ]M @ 0< 0= IF
+        M-STEP
+        M-T ]M @ 0< 0= IF
+          M-HX ]M @ M-HY ]M @ 0 HIT-EX? IF SHOT-DOWN THEN
+        THEN
+      THEN
+    LOOP ;
+: M-NONE ( -- )  16 0 DO -1 M-T I ]P ! LOOP ;
+@shadow
+A missile flies in a straight line from its start (M-SX M-SY) to its
+target (M-T: TARGET-XY); its place M-X M-Y and its speed M-VX M-VY are
+in 1/256 pixel. Each frame its trail grows from the last head (M-HX
+M-HY) to the new one: a line in red (P-LINE), the head white. When it
+is gone the whole trail is drawn again in black: a line from the start
+to the head (where trails crossed, the other one has a gap).
+MI ]M    the missile at hand; ( a -- a' ) its cell of the table a
+FREE-M   ( -- i | -1 ) a free slot (M-T -1);  ACTIVE ( -- n ) flying
+LAUNCH   ( sx sy t split -- ) a new missile (none when all 16 fly): its
+         speed M-SPEED along the line (DIST); split: the y at which it
+         splits, 0 never
+KILL-M   its trail black, its slot free
+SPLIT    at its split height: two more from its head at random targets
+         (MI kept round the LAUNCHes); it flies on
+IMPACT   on its target: the ball of fire there, the damage
+M-STEP   a frame: the move, the trail, the head; the target reached,
+         the split height
+SHOT-DOWN  its head in a ball of fire: gone, a ball of its own (CHAIN),
+         25 points
+ENEMIES  a frame of all the missiles;  M-NONE  none
+
+@block title="City Defense: our missiles" type=part
+// 8 counter missiles, each from a base to the cross hair
+CREATE S-X 8 CELLS ALLOT    CREATE S-Y 8 CELLS ALLOT
+CREATE S-VX 8 CELLS ALLOT   CREATE S-VY 8 CELLS ALLOT
+CREATE S-SX 8 CELLS ALLOT   CREATE S-SY 8 CELLS ALLOT
+CREATE S-HX 8 CELLS ALLOT   CREATE S-HY 8 CELLS ALLOT
+CREATE S-TX 8 CELLS ALLOT   CREATE S-TY 8 CELLS ALLOT
+CREATE S-N 8 CELLS ALLOT    // frames left, -1 free
+VARIABLE SI   : ]S ( a -- a' )  SI @ CELLS + ;
+: FREE-S ( -- i | -1 )
+    8 0 DO S-N I ]P @ 0< IF I UNLOOP EXIT THEN LOOP -1 ;
+: FLYING? ( -- f )  FALSE  8 0 DO S-N I ]P @ 0< 0= OR LOOP ;
+VARIABLE MC
+: MARK ( x y c -- )   // an X at the target
+    MC !
+    5 0 DO
+      OVER I 2 - +  OVER I 2 - +  MC @ P!
+      OVER I 2 - +  OVER 2 I - +  MC @ P!
+    LOOP 2DROP ;
+: CAN-FIRE? ( b -- f )
+    DUP BASE-OK SWAP ]P @  SWAP AMMO SWAP ]P @ 0>  AND ;
+: NEAREST ( -- b | -1 )   // the base nearest the cross hair
+    -1 10000
+    3 0 DO
+      I CAN-FIRE? IF
+        MOUSE-X @ BASE-X I ]P @ - ABS  2DUP > IF NIP NIP I SWAP
+        ELSE DROP THEN
+      THEN
+    LOOP DROP ;
+: AIM ( -- x y )  MOUSE-X @  MOUSE-Y @ 16 MAX 408 MIN ;
+: FIRE ( b -- )   // a missile from base b to the cross hair
+    DUP 0< IF DROP 220 30 SND EXIT THEN
+    DUP CAN-FIRE? 0= IF DROP 220 30 SND EXIT THEN
+    FREE-S DUP 0< IF 2DROP EXIT THEN  SI !
+    -1 AMMO 2 PICK ]P +!  SHOW-AMMO
+    BASE-X SWAP ]P @ DUP S-SX ]S ! DUP S-HX ]S !  8 LSHIFT S-X ]S !
+    416 DUP S-SY ]S ! DUP S-HY ]S !  8 LSHIFT S-Y ]S !
+    AIM  2DUP S-TY ]S ! S-TX ]S !  2DUP $F0 MARK
+    S-SY ]S @ -  SWAP S-SX ]S @ -  SWAP  2DUP DIST 7 / 1+  DUP S-N ]S !
+    >R  8 LSHIFT R@ / S-VY ]S !  8 LSHIFT R> / S-VX ]S !
+    1600 40 SND ;
+: S-STEP ( -- )   // a frame of counter missile SI
+    -1 S-N ]S +!  S-N ]S @ 0= IF
+      S-SX ]S @ S-SY ]S @ S-HX ]S @ S-HY ]S @ 0 P-LINE
+      S-TX ]S @ S-TY ]S @  2DUP 0 MARK  EXPLODE
+      -1 S-N ]S !  EXIT
+    THEN
+    S-VX ]S @ S-X ]S +!  S-VY ]S @ S-Y ]S +!
+    S-X ]S @ 8 ARSHIFT  S-Y ]S @ 8 ARSHIFT
+    2DUP S-HX ]S @ S-HY ]S @ 2SWAP TRAIL-P P-LINE
+    2DUP HEAD-C P!  S-HY ]S !  S-HX ]S ! ;
+: SHOTS ( -- )  8 0 DO I SI !  S-N ]S @ 0> IF S-STEP THEN LOOP ;
+: S-NONE ( -- )  8 0 DO -1 S-N I ]P ! LOOP ;
+@shadow
+Our missiles fly 7 pixels a frame from the base's top (y 416) to the
+cross hair (AIM: kept between y 16 and 408, above the ground), drawing
+a cyan trail; there they burst. An X marks where.
+S-X S-Y S-VX S-VY  place and speed in 1/256 pixel;  S-SX S-SY the
+         start, S-HX S-HY the head, S-TX S-TY the target, S-N the frames
+         to go (-1: free);  SI ]S  the one at hand
+FREE-S   ( -- i | -1 ) a free slot;  FLYING? ( -- f ) one flies
+MARK     ( x y c -- ) the X: two diagonals of 5 pixels
+CAN-FIRE? ( b -- f ) base b stands and has missiles
+NEAREST  ( -- b | -1 ) of those, the nearest to the cross hair (x)
+FIRE     ( b -- ) a missile from base b (-1, or none left: a low
+         buzz): its number less, the X, its speed (the frames n = the
+         distance / 7, so it arrives exactly in n frames)
+S-STEP   a frame: arrived, its trail and the X black, the ball of fire;
+         else the trail longer
+SHOTS    a frame of all of them;  S-NONE  none
+
+@block title="City Defense: the bomber" type=part
+// from wave 3: a bomber crosses the sky, drops two missiles
+VARIABLE B-ON  VARIABLE B-X  VARIABLE B-Y  VARIABLE B-VX
+VARIABLE DROP1  VARIABLE DROP2
+: BOMBER-START ( -- )
+    TRUE B-ON !  140 RND 110 + B-Y !
+    2 RND IF -16 256 * B-X !  320 ELSE 656 256 * B-X !  -320 THEN B-VX !
+    440 RND 100 + DROP1 !  440 RND 100 + DROP2 ! ;
+: BX@ ( -- x )  B-X @ 8 ARSHIFT ;
+: BOMB? ( a -- )   // over a drop point: a missile from the bomber
+    DUP @ BX@ - ABS 2 < IF
+      -999 SWAP !  BX@ B-Y @ 8 +  9 RND 0 LAUNCH
+    ELSE DROP THEN ;
+: BOMBER-STEP ( -- )
+    B-ON @ 0= IF EXIT THEN
+    B-VX @ B-X +!  DROP1 BOMB?  DROP2 BOMB?
+    BX@ -24 664 WITHIN 0= IF FALSE B-ON ! EXIT THEN
+    BX@ B-Y @ 12 HIT-EX? IF
+      FALSE B-ON !  BX@ B-Y @ CHAIN  100 ADD-SCORE  600 150 SND
+    THEN ;
+: BOMBER-LOOK ( -- )
+    B-ON @ IF
+      BOMBER-P S-ON OR S-X2 OR S-Y2 OR  B-VX @ 0< IF S-HFLIP OR THEN
+      29 SPRITE-LOOK!  BX@ 16 -  B-Y @ 16 -  29 SPRITE-XY
+    ELSE 29 SPRITE-OFF THEN ;
+@shadow
+The bomber flies across at y 110 .. 249, from the left or the right
+(1.25 pixels a frame), and drops a missile at each of two random x.
+B-ON B-X B-Y B-VX  it flies; its x in 1/256 pixel, its y in pixels,
+         its speed;  DROP1 DROP2 where it drops (-999: dropped)
+BOMBER-START  ( -- ) a bomber from a random side
+BX@      ( -- x ) its x in pixels
+BOMB?    ( a -- ) at the drop point in a: a missile from under it
+BOMBER-STEP  a frame: the move, the drops; off the screen it is gone;
+         in a ball of fire (12 pixels more: its wings) it bursts: 100
+         points
+BOMBER-LOOK  sprite 29: the bomber twice as big, turned to its way
+
+@block title="City Defense: waves" type=part
+// a wave: its missiles released in bursts; the bonus at its end
+VARIABLE W-LEFT  VARIABLE REL-T  VARIABLE BOMBER-AT
+: SPLIT-Y ( -- y | 0 )   // from wave 2 some missiles split
+    WAVE @ 2 < IF 0 EXIT THEN
+    9 WAVE @ - 2 MAX RND IF 0 ELSE 150 RND 150 + THEN ;
+: RELEASE ( -- )   // bursts of 1 .. 3, at most 10 in the sky
+    -1 REL-T +!  REL-T @ 0> IF EXIT THEN
+    W-LEFT @ BOMBER-AT @ =  WAVE @ 2 > AND IF
+      BOMBER-START  -1 BOMBER-AT !
+    THEN
+    3 RND 1+ 0 DO
+      W-LEFT @ 0>  ACTIVE 10 < AND IF
+        600 RND 20 + 9  9 RND  SPLIT-Y  LAUNCH  -1 W-LEFT +!
+      THEN
+    LOOP
+    140 WAVE @ 8 * - 50 MAX 40 RND + REL-T ! ;
+: WAVE-DONE? ( -- f )
+    W-LEFT @ 0=  ACTIVE 0= AND  B-ON @ 0= AND
+    BUSY? 0= AND  FLYING? 0= AND ;
+VARIABLE BONUS
+: AMMO-LEFT ( -- n )  0  3 0 DO AMMO I ]P @ + LOOP ;
+: TALLY ( -- )   // the bonus for the missiles and the cities left
+    AMMO-LEFT 5 *  CITIES 100 * +  DUP BONUS !  ADD-SCORE
+    S" WAVE CLEARED" 16 $F4 SAY
+    M0 S" MISSILES LEFT  " M+ AMMO-LEFT M# S"  x 5" M+  M$ 19 $F0 SAY
+    M0 S" CITIES  " M+ CITIES M# S"  x 100" M+  M$ 21 $F0 SAY
+    M0 S" BONUS  " M+ BONUS @ MULT * M# S"  POINTS" M+  M$ 24 $E7 SAY
+    BEGIN SCORE @ NEXT-CITY @ < 0= WHILE
+      1 BANK +!  10000 NEXT-CITY +!
+    REPEAT
+    BANK @ IF S" A CITY WILL BE BUILT AGAIN" 27 $A9 SAY THEN
+    880 200 SND ;
+: REBUILD ( -- )   // the cities of BANK where cities fell
+    6 0 DO
+      CITY-OK I ]P @ 0=  BANK @ AND IF
+        TRUE CITY-OK I ]P !  -1 BANK +!
+      THEN
+    LOOP ;
+@shadow
+W-LEFT   the wave's missiles still to come;  REL-T frames to the next
+         burst;  BOMBER-AT when W-LEFT comes to it, the bomber starts
+SPLIT-Y  ( -- y | 0 ) the height a new missile splits at: from wave 2,
+         one in 7 (wave 2) .. one in 2 (wave 7 and on), at y 150 .. 299
+RELEASE  a burst of 1 .. 3 missiles from the top (y 9, x 20 .. 619) at
+         random targets, never more than 10 in the sky; the next burst
+         sooner each wave (140 - 8 x the wave frames, 50 at least, and
+         0 .. 39 at random)
+WAVE-DONE? ( -- f ) no missile to come or in the sky, no bomber, no
+         fire, none of ours flying
+AMMO-LEFT ( -- n ) the missiles left in the bases
+TALLY    the bonus: 5 points a missile, 100 a city, times the multi-
+         plier (ADD-SCORE); a city to build again for every 10000
+         points (BANK, NEXT-CITY), the words over the sky
+REBUILD  ( -- ) cities from BANK on the places of fallen ones
+
+@block title="City Defense: stages" type=part
+// a wave's start, its frames, its end
+: NEW-WAVE ( -- )
+    1 WAVE +!  WAVE @ 3 * 10 + 36 MIN W-LEFT !
+    WAVE @ 30 * 160 + 700 MIN M-SPEED !
+    60 REL-T !  W-LEFT @ 2/ BOMBER-AT !
+    3 0 DO TRUE BASE-OK I ]P !  10 AMMO I ]P ! LOOP
+    REBUILD  M-NONE S-NONE EX-NONE  FALSE B-ON !
+    UNSAY SCENE SHOW-WAVE
+    S" WAVE" 16 $F4 BIG-MSG
+    M0 S" WAVE " M+ WAVE @ M#  S"    POINTS x" M+ MULT M#
+    M$ 20 $F0 SAY  S" DEFEND THE CITIES" 23 $A9 SAY
+    START-TUNE PLAY-TUNE  0 STAGE !  0 WAIT-T ! ;
+: AIM-KEYS ( -- )   // the arrows move the cross hair too
+    0 0
+    $50 HELD? IF SWAP 5 - SWAP THEN  $4F HELD? IF SWAP 5 + SWAP THEN
+    $52 HELD? IF 5 - THEN  $51 HELD? IF 5 + THEN
+    2DUP OR IF
+      MOUSE-Y @ + 8 MAX 440 MIN  SWAP MOUSE-X @ + 0 MAX 639 MIN
+      SWAP MOUSE-XY!
+    ELSE 2DROP THEN ;
+: FIRE-KEYS ( -- )
+    0 MOUSE-CLICK?  $2C SP-WAS PRESSED? OR  IF NEAREST FIRE THEN
+    1 MOUSE-CLICK? IF 1 FIRE THEN
+    $04 A-WAS PRESSED? IF 0 FIRE THEN
+    $16 S-WAS PRESSED? IF 1 FIRE THEN
+    $07 D-WAS PRESSED? IF 2 FIRE THEN ;
+: PLAY-STEP ( -- )   // stage 1
+    AIM-KEYS FIRE-KEYS  RELEASE ENEMIES SHOTS BOMBER-STEP
+    WAVE-DONE? IF TALLY 2 STAGE !  0 WAIT-T ! THEN ;
+: GAME-END ( -- )
+    UNSAY  S" GAME OVER" 16 $A1 BIG-MSG
+    S" THE CITIES ARE GONE" 20 $F0 SAY
+    OVER-TUNE PLAY-TUNE  3 STAGE !  0 WAIT-T ! ;
+: STEP ( -- )
+    1 WAIT-T +!
+    STAGE @ CASE
+      0 OF AIM-KEYS  WAIT-T @ 150 > IF UNSAY 1 STAGE ! THEN ENDOF
+      1 OF PLAY-STEP ENDOF
+      2 OF AIM-KEYS  WAIT-T @ 200 > IF
+             CITIES BANK @ OR IF NEW-WAVE ELSE GAME-END THEN
+           THEN ENDOF
+      3 OF WAIT-T @ 240 > IF TRUE GAME-OVER ! THEN ENDOF
+    ENDCASE  EX-STEP ;
+@shadow
+NEW-WAVE  the next wave: more missiles (13, 16, .. 36), faster (0.74 ..
+          2.7 pixels a frame), the bases full again, fallen cities
+          built from BANK, the sky clean, the scene drawn, the words;
+          stage 0
+AIM-KEYS  the arrows move the cross hair (MOUSE-XY!) 5 pixels a frame
+FIRE-KEYS the left button or Space: the nearest base; the right button:
+          the middle base; A S D: the left, middle, right base
+PLAY-STEP a frame of the wave; its end: the bonus, stage 2
+GAME-END  GAME OVER over the sky, the tune; stage 3
+STEP      by the stage; the balls of fire burn on in each:
+  0 ready      the wave's words, 2.5 seconds (the cross hair moves)
+  1 playing    PLAY-STEP
+  2 the bonus  3.3 seconds; then a new wave, or the game is over when
+               no city stands and none is to be built
+  3 game over  4 seconds, then GAME ends
+
+@block title="City Defense: the game" type=part
+// the keys, the frame, a game, the start: DEFENSE
+: CONTROLS ( -- )   // ESC, P and M; the typed characters dropped
+    DRAIN  $29 HELD? IF TRUE QUIT? ! THEN
+    $13 P-WAS PRESSED? IF
+      PAUSED @ 0= DUP PAUSED !
+      IF S" PAUSED" 30 $F4 SAY ELSE 30 G-ROW THEN
+    THEN
+    $10 M-WAS PRESSED? IF MUTE @ 0= MUTE ! THEN ;
+: FRAME ( -- )   // the sprites first: the table is copied at line 522
+    FRAME-WAIT
+    PAUSED @ 0= IF EX-LOOK BOMBER-LOOK FLASH THEN
+    CONTROLS  PAUSED @ 0= IF STEP TUNE-STEP THEN ;
+: CLICKS-OFF ( -- )  0 MOUSE-CLICK? DROP  1 MOUSE-CLICK? DROP ;
+: NEW-GAME ( -- )
+    FRAMES @ SEED !  0 SCORE !  0 WAVE !  0 BANK !  10000 NEXT-CITY !
+    FALSE GAME-OVER !  FALSE PAUSED !  SHOW-SCORE
+    6 0 DO TRUE CITY-OK I ]P ! LOOP
+    TRUE SP-WAS !  CLICKS-OFF  NEW-WAVE ;
+: GAME ( -- )
+    NEW-GAME
+    BEGIN FRAME  GAME-OVER @ QUIT? @ OR UNTIL
+    SOUND-OFF  0 TUNE ! ;
+: ATTRACT ( -- f )   // true: Space, Enter or a click; false: ESC
+    QUIT? @ IF FALSE EXIT THEN
+    S" PRESS SPACE OR CLICK TO PLAY" 27 $F4 SAY  TRUE GO-WAS !
+    CLICKS-OFF
+    BEGIN FRAME-WAIT DRAIN  FLASH
+      $29 HELD? IF FALSE EXIT THEN
+      GO-KEY? GO-WAS EDGE?  0 MOUSE-CLICK? OR IF TRUE EXIT THEN
+    AGAIN ;
+: SETUP ( -- )
+    SPRITES-OFF MOUSE-OFF  0 60 TEXT-WINDOW CLS  GRAPHIC
+    0 T-ROW  59 T-ROW  GLYPHS PATTERNS  FRAMES @ SEED !
+    FALSE QUIT? !  FALSE PAUSED !  0 TUNE !  0 SCORE !  1 WAVE !
+    6 0 DO TRUE CITY-OK I ]P ! LOOP
+    3 0 DO TRUE BASE-OK I ]P !  10 AMMO I ]P ! LOOP
+    M-NONE S-NONE EX-NONE  FALSE B-ON !
+    HUD SCENE  S" CITY DEFENSE" 16 $F4 BIG-MSG
+    S" on the flo64" 20 $B0 SAY
+    MOUSE-ON  CROSS-P 7 7 MOUSE-POINTER ;
+: (DEFENSE) ( -- )  SETUP  BEGIN ATTRACT WHILE GAME REPEAT ;
+: END-GAME ( -- )
+    SPRITES-OFF SPRITES-SHOW SOUND-OFF DRAIN  EXPL-C DUP 1+ PAL-START
+    31 0 0 MOUSE-POINTER MOUSE-OFF  TEXT 0 60 TEXT-WINDOW CLS ;
+
+FORTH-WORDLIST SET-CURRENT      // DEFENSE into FORTH
+: DEFENSE ( -- )   // the game; ESC ends it, the screen text again
+    SCREEN32  ['] (DEFENSE) CATCH  END-GAME  SCREEN-BACK  THROW ;
+ONLY FORTH DEFINITIONS
+DEFENSE
+@shadow
+CONTROLS  every frame: ESC ends, P pauses (PAUSED over the sky; again:
+          the row graphics again), M switches the sound off and on;
+          the characters the keys typed are dropped
+FRAME     wait for the frame (line 480), at once the sprites of the
+          balls of fire and the bomber as the last step left them, the
+          flash; then one step of the game and the tune. The sprite
+          table is copied at line 522, 1.3 ms after the frame interrupt,
+          and only while HOLD is 0: a long step between SPRITES-HOLD and
+          SPRITES-SHOW missed the copy in every frame and the sprites
+          (the cross hair too) froze. No HOLD here
+CLICKS-OFF  the clicks counted so far forgotten (MOUSE-CLICK?)
+NEW-GAME  the score 0, all cities standing, wave 1
+GAME      frames until the game is over (or ESC)
+ATTRACT   ( -- f ) "PRESS SPACE OR CLICK TO PLAY" over the picture
+SETUP     the screen: graphics, rows 0 and 59 text, font 5, the
+          patterns, the panel, the scene with the title; MOUSE-ON
+          first (it sets how far MOUSE-X and MOUSE-Y go, 639 and 479:
+          COLD leaves them 0, the pointer would stay at 0 0), then the
+          cross hair is the pointer (MOUSE-POINTER: shown, followed)
+END-GAME  no sprites (SPRITES-SHOW: after an error in a FRAME the
+          table may still be held), no sound, the palette entry back,
+          the arrow the pointer again (hidden), the screen all text
+DEFENSE   in FORTH: the game, round and round; whatever happens (an
+          error too) the screen is text after it. The block's last line
+          starts it: 1700 LOAD loads the game and runs it.

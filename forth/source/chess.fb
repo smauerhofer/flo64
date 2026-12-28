@@ -1,0 +1,844 @@
+chess.fb: Chess on the flo64, in FORTH: the board and the info panel.
+
+  make blocks FB=source/chess.fb FIRST=1300 PORT=COM4
+  on the board:  1300 RECEIVE   then  1300 LOAD   (loads it and starts it)
+
+1300 LOAD loads the game once (again: only started) and starts it.
+
+The board is text: 4 x 4 characters a square, 32 x 32 pixels, in font 5
+(made at the start, GLYPHS: the font RAM's fonts 5 .. 7 are free). Its
+frame is text too: round corners, the files a .. h and the ranks 1 .. 8
+drawn across two characters each, in the middle of a square's side.
+Beside it the info panel: the players with their clocks, the move, the
+captured pieces, the moves, a message and the keys.
+
+This is the user interface only: the pieces move freely (the side to
+move picks up one of its pieces and puts it down anywhere), no rules yet.
+
+Keys: the arrows move the cursor, Enter or Space picks up and puts down
+(a click on a square too), F flips the board, U or Backspace takes a
+move back, N a new game, ESC puts a piece back or leaves.
+
+Its words are in the vocabulary CHESSV (ALSO CHESSV finds them); CHESS
+is in FORTH, and ESC in it ends the game.
+
+These lines, before the first @block, are a comment: they stay on the PC.
+
+@block title="Chess" type=app
+[DEFINED] CHESS [IF] CHESS \\S [THEN]   // loaded: only started
+// Chess: the board and the info panel; its words are in the
+// vocabulary CHESSV. The pieces move freely for now: no rules yet.
+DECIMAL
+VOCABULARY CHESSV
+[UNDEFINED] FLO32 [IF] 1080 LOAD [THEN]
+ALSO FLO32 ALSO CHESSV DEFINITIONS
+
+// font 5: the board's characters (GLYPHS makes them)
+5 CONSTANT CH-FONT
+$10 CONSTANT HOL-BASE    // hollow pieces, 32 x 32: 16 characters each
+$70 CONSTANT SOL-BASE    // solid pieces
+$D0 CONSTANT FILE-BASE   // the files a .. h: 2 characters each
+$E0 CONSTANT RANK-BASE   // the ranks 1 .. 8: 2 characters each
+$F0 CONSTANT RND-BASE    // the frame's round corners: TL TR BL BR
+$F4 CONSTANT MHOL-BASE   // small hollow pieces, 8 x 8
+$FA CONSTANT MSOL-BASE   // small solid pieces
+
+// the pieces: 1 .. 6, BLACK + for black's; 0 an empty square
+1 CONSTANT PAWN    2 CONSTANT KNIGHT  3 CONSTANT BISHOP
+4 CONSTANT ROOK    5 CONSTANT QUEEN   6 CONSTANT KING
+8 CONSTANT BLACK
+
+// the game
+CREATE BOARD 64 ALLOT      // the squares' pieces: a1 0, b1 1 .. h8 63
+CREATE MOVES 4096 ALLOT    // 1024 moves: from, to, piece, captured
+VARIABLE #MOVES   VARIABLE TURN       // TURN: 0 white, BLACK black
+VARIABLE CUR-SQ   VARIABLE PICKED     // PICKED: -1 none
+VARIABLE FLIPPED  VARIABLE QUIT?
+CREATE USED 2 CELLS ALLOT  VARIABLE T0     // the clocks, in ms
+600000 CONSTANT GAME-MS                    // 10 minutes each
+
+// where: the board (its frame's top left cell), the panel
+VARIABLE BC  VARIABLE BR
+VARIABLE IC  VARIABLE IR  VARIABLE IW  VARIABLE IH
+
+// the colours: palette numbers, by theme
+0 CONSTANT CO-LIGHT   1 CONSTANT CO-DARK    2 CONSTANT CO-MAN
+3 CONSTANT CO-RIM     4 CONSTANT CO-LABEL   5 CONSTANT CO-BG
+6 CONSTANT CO-CURSOR  7 CONSTANT CO-PICKED  8 CONSTANT CO-LASTL
+9 CONSTANT CO-LASTD   10 CONSTANT CO-PANEL  11 CONSTANT CO-HEAD
+12 CONSTANT CO-TEXT   13 CONSTANT CO-VALUE  14 CONSTANT CO-ACCENT
+CREATE THEME-C  $F3 C, $73 C, $0F C, $53 C, $F3 C, $00 C, $77 C, $E4 C,
+    $F5 C, $74 C, $20 C, $F3 C, $B0 C, $F0 C, $A3 C,  ALIGN
+CREATE THEME-L  55 C, 23 C, 0 C, 31 C, 0 C, 0 C, 47 C, 79 C,
+    39 C, 37 C, 0 C, 23 C, 31 C, 55 C, 79 C,  ALIGN
+VARIABLE THEME  THEME-C THEME !
+: COL ( i -- n )  THEME @ + C@ ;
+@shadow
+Chess's words: blocks 1300 .. 1328 (1300 LOADs them, once).
+
+Font 5 (GLYPHS): the pieces 32 x 32, each 16 characters (4 rows of 4,
+the top row first) from its base + 16 (p - 1): hollow ones from
+HOL-BASE ($10 .. $6F), solid ones from SOL-BASE ($70 .. $CF). On the
+board the white pieces are hollow, the black ones solid, both in the
+ink CO-MAN: they show on light and dark squares alike. FILE-BASE + 2 f
+and + 1: file f (a .. h) across two characters; RANK-BASE + 2 r and +
+1: rank r + 1 across two rows. RND-BASE .. + 3: quarter discs for the
+frame's corners. MHOL-BASE MSOL-BASE + p - 1: small pieces (8 x 8) for
+the panel, on its dark paper the other way round: white solid, black
+hollow.
+
+A piece: PAWN .. KING (1 .. 6), BLACK + for a black one.
+BOARD    64 bytes: square sq = 8 rank + file, a1 = 0, h8 = 63
+MOVES    the moves played, 4 bytes each: from, to, the piece moved,
+         the piece captured (0: none); #MOVES of them
+TURN     0: white moves, BLACK: black moves
+CUR-SQ   the cursor's square; PICKED the piece picked up (-1: none)
+FLIPPED  TRUE: black at the bottom; QUIT? ends the game's loop
+USED T0  the ms each side has used (white, black), when the turn
+         began (MILLIS); GAME-MS each side's time
+BC BR    the frame's top left cell: the board takes 34 x 34 cells
+IC IR IW IH  the panel: its top left cell, its width and height
+
+THEME    the colours (a table of palette numbers, COL ( i -- n )):
+         THEME-C classic, for the start palette (the whole screen),
+         THEME-L orange and lavender. CO-LIGHT CO-DARK the squares,
+         CO-MAN the pieces, CO-RIM CO-LABEL the frame and its labels,
+         CO-BG the background, CO-CURSOR CO-PICKED the cursor's square
+         and the picked one, CO-LASTL CO-LASTD the last move's
+         squares, CO-PANEL the panel's paper, CO-HEAD CO-TEXT CO-VALUE
+         CO-ACCENT its inks
+
+@block title="Chess: font tools" type=part
+// font 5 is made in GLY, then copied into the font RAM
+CREATE GLY 2048 ALLOT      // 256 characters of 8 bytes
+CREATE F0 2048 ALLOT       // font 0, for the labels' letters
+: GLY-ROW ( c r -- a )  SWAP 8 * + GLY + ;
+: GLY-PIX ( c x y -- )   // pixel x y (0 .. 7) of character c on
+    ROT SWAP GLY-ROW  128 ROT RSHIFT  OVER C@ OR SWAP C! ;
+
+// a shape: 32 x 32 or 8 x 8 bytes, 0 outside, 1 inside, 2 a line
+CREATE SHAPE 1024 ALLOT  VARIABLE SZ
+: NEW-SHAPE ( size -- )  SZ !  SHAPE 1024 0 FILL ;
+: SH ( x y -- a )  SZ @ * + SHAPE + ;
+: SROW ( a n y -- )   // a row from a string: # inside, + a line
+    -ROT 0 ?DO
+        DUP I + C@  DUP [CHAR] # = IF DROP 1
+        ELSE [CHAR] + = IF 2 ELSE 0 THEN THEN
+        I 3 PICK SH C!
+    LOOP 2DROP ;
+: IN? ( x y -- f )   // inside the shape
+    2DUP SZ @ U< SWAP SZ @ U< AND IF SH C@ 0<> ELSE 2DROP FALSE THEN ;
+: OUT? ( x y -- f )  IN? 0= ;
+VARIABLE DD    // EDGE?'s distance (I is gone once >R pushes)
+: NEAR? ( x y -- f )   // a pixel DD away (up, down, left, right) out
+    2DUP DD @ - OUT? >R  2DUP DD @ + OUT? R> OR >R
+    2DUP SWAP DD @ - SWAP OUT? R> OR >R  SWAP DD @ + SWAP OUT? R> OR ;
+: EDGE? ( x y -- f )   // NEAR? 1 away (8 x 8), or 1 or 2 away (32)
+    1 DD !  2DUP NEAR? IF 2DROP TRUE EXIT THEN
+    SZ @ 32 < IF 2DROP FALSE EXIT THEN  2 DD !  NEAR? ;
+: SPIX ( b x y -- )   // pixel x y of the shape, characters from b on
+    >R  DUP 8 / R@ 8 / SZ @ 8 / * +  ROT +  SWAP 7 AND  R> 7 AND
+    GLY-PIX ;
+VARIABLE HB  VARIABLE SB
+: MAKE ( h s -- )   // the shape: hollow from h on, solid from s on
+    SB ! HB !
+    SZ @ 0 DO  SZ @ 0 DO
+        I J SH C@ ?DUP IF
+            1 = IF SB @ I J SPIX THEN
+            I J SH C@ 2 =  I J EDGE? OR IF HB @ I J SPIX THEN
+        THEN
+    LOOP LOOP ;
+: SET32 ( p -- )  1- 16 * DUP HOL-BASE + SWAP SOL-BASE + MAKE ;
+: SET8 ( p -- )  1- DUP MHOL-BASE + SWAP MSOL-BASE + MAKE ;
+@shadow
+GLY      font 5 as it is made: 8 bytes a character, the top row first,
+         bit 7 the pixel on the left (as the font RAM holds a font)
+F0       font 0 (Latin-1), copied from the font RAM once (it is slow
+         to read): the labels take their letters and digits from it
+GLY-ROW  ( c r -- a ) the byte of row r of character c
+GLY-PIX  ( c x y -- ) set pixel x y of character c
+
+A shape is drawn with strings, a row each (SROW): # inside, + a line
+inside (a gap in the solid piece, a line in the hollow one), anything
+else outside. MAKE then turns it into characters:
+  solid:  the pixels #
+  hollow: the pixels + and the edge of the shape: those inside with a
+          pixel outside above, below, left or right of them, 1 away in
+          an 8 x 8 shape, 1 or 2 in a 32 x 32 one (an edge 2 wide)
+NEW-SHAPE ( size -- ) a blank shape of 32 x 32 or 8 x 8 (SZ)
+SH       ( x y -- a ) the shape's byte of pixel x y
+SROW     ( a n y -- ) row y from the string a n
+IN?      ( x y -- f ) pixel x y is inside (out of the shape: no)
+OUT?     ( x y -- f ) it is not
+NEAR?    ( x y -- f ) a pixel DD away from x y (above, below, left,
+         right) is outside
+EDGE?    ( x y -- f ) x y is on the shape's edge (see above)
+SPIX     ( b x y -- ) a pixel of a 32 x 32 shape into the 16 characters
+         from b (4 rows of 4), of an 8 x 8 one into character b
+MAKE     ( h s -- ) the shape as characters: hollow from h, solid from s
+SET32    ( p -- ) the shape is piece p (1 .. 6), 32 x 32
+SET8     ( p -- ) the shape is piece p's small picture, 8 x 8
+
+@block title="Chess: pawn" type=part
+// the pieces, 32 x 32: # inside, + a line inside, . outside
+: PAWNS ( -- )  32 NEW-SHAPE
+  S" ................................" 0 SROW
+  S" ................................" 1 SROW
+  S" ................................" 2 SROW
+  S" ..............####.............." 3 SROW
+  S" ............########............" 4 SROW
+  S" ............########............" 5 SROW
+  S" ...........##########..........." 6 SROW
+  S" ...........##########..........." 7 SROW
+  S" ...........##########..........." 8 SROW
+  S" ...........##########..........." 9 SROW
+  S" ...........##########..........." 10 SROW
+  S" ............########............" 11 SROW
+  S" .............######............." 12 SROW
+  S" ............########............" 13 SROW
+  S" ...........##########..........." 14 SROW
+  S" ...........##########..........." 15 SROW
+  S" .............######............." 16 SROW
+  S" ............########............" 17 SROW
+  S" ............########............" 18 SROW
+  S" ............########............" 19 SROW
+  S" ...........##########..........." 20 SROW
+  S" ...........##########..........." 21 SROW
+  S" .........#++++++++++++#........." 22 SROW
+  S" ........#################......." 23 SROW
+  S" ........#################......." 24 SROW
+  S" .....##++++++++++++++++++##....." 25 SROW
+  S" .....######################....." 26 SROW
+  S" .....######################....." 27 SROW
+  S" .....######################....." 28 SROW
+  S" ......####################......" 29 SROW
+  S" ................................" 30 SROW
+  S" ................................" 31 SROW
+  PAWN SET32 ;
+@shadow
+PAWNS    ( -- ) the pawn: its shape, then the characters of both,
+         hollow and solid (SET32)
+
+The pieces were drawn on the PC (shapes of circles, polygons and lines,
+32 x 32 pixels from them): they stand on row 29, the bottom rows and the
+outer columns blank, a gap between the pieces of neighbouring squares.
+The lines (+) are the bases' tops, the collars, the knight's eye and
+mane, the bishop's slit; in the solid (black) pieces they show as gaps,
+in the hollow (white) ones as lines.
+
+@block title="Chess: knight" type=part
+// the knight, 32 x 32: # inside, + a line inside
+: KNIGHTS ( -- )  32 NEW-SHAPE
+  S" ................................" 0 SROW
+  S" ................................" 1 SROW
+  S" ...............##..............." 2 SROW
+  S" ............##.##..............." 3 SROW
+  S" ............#######............." 4 SROW
+  S" ............########............" 5 SROW
+  S" ...........##########..........." 6 SROW
+  S" ..........##########+#.........." 7 SROW
+  S" .........##+########++#........." 8 SROW
+  S" ........##++#########+#........." 9 SROW
+  S" ........###+#########++#........" 10 SROW
+  S" .......###############+#........" 11 SROW
+  S" ......#################+........" 12 SROW
+  S" ......###################......." 13 SROW
+  S" .....####################......." 14 SROW
+  S" .....####################......." 15 SROW
+  S" .....########.###########......." 16 SROW
+  S" .....######....##########......." 17 SROW
+  S" ......###.....###########......." 18 SROW
+  S" .............############......." 19 SROW
+  S" ............#############......." 20 SROW
+  S" ...........##############......." 21 SROW
+  S" .........################......." 22 SROW
+  S" ........#################......." 23 SROW
+  S" ........#################......." 24 SROW
+  S" .....##++++++++++++++++++##....." 25 SROW
+  S" .....######################....." 26 SROW
+  S" .....######################....." 27 SROW
+  S" .....######################....." 28 SROW
+  S" ......####################......" 29 SROW
+  S" ................................" 30 SROW
+  S" ................................" 31 SROW
+  KNIGHT SET32 ;
+@shadow
+KNIGHTS  ( -- ) the knight, looking left (its eye and its mane
+         lines): its shape, then the characters of both, hollow and
+         solid (SET32)
+
+@block title="Chess: bishop" type=part
+// the bishop, 32 x 32: # inside, + a line inside
+: BISHOPS ( -- )  32 NEW-SHAPE
+  S" ...............##..............." 0 SROW
+  S" ..............####.............." 1 SROW
+  S" ..............####.............." 2 SROW
+  S" ..............####.............." 3 SROW
+  S" .............######............." 4 SROW
+  S" ............########............" 5 SROW
+  S" ...........##########..........." 6 SROW
+  S" ..........############.........." 7 SROW
+  S" ..........###++#######.........." 8 SROW
+  S" ..........###+++######.........." 9 SROW
+  S" ..........####+++#####.........." 10 SROW
+  S" ..........#####+++####.........." 11 SROW
+  S" ..........######++####.........." 12 SROW
+  S" ..........#######+####.........." 13 SROW
+  S" ...........##########..........." 14 SROW
+  S" ...........##########..........." 15 SROW
+  S" ...........###########.........." 16 SROW
+  S" ...........##########..........." 17 SROW
+  S" .............######............." 18 SROW
+  S" ............########............" 19 SROW
+  S" ............########............" 20 SROW
+  S" ...........##########..........." 21 SROW
+  S" .........#++++++++++++#........." 22 SROW
+  S" ........#################......." 23 SROW
+  S" ........#################......." 24 SROW
+  S" .....##++++++++++++++++++##....." 25 SROW
+  S" .....######################....." 26 SROW
+  S" .....######################....." 27 SROW
+  S" .....######################....." 28 SROW
+  S" ......####################......" 29 SROW
+  S" ................................" 30 SROW
+  S" ................................" 31 SROW
+  BISHOP SET32 ;
+@shadow
+BISHOPS  ( -- ) the bishop (its mitre's slit a line): its shape, then
+         the characters of both, hollow and solid (SET32)
+
+@block title="Chess: rook" type=part
+// the rook, 32 x 32: # inside, + a line inside
+: ROOKS ( -- )  32 NEW-SHAPE
+  S" ................................" 0 SROW
+  S" ................................" 1 SROW
+  S" ................................" 2 SROW
+  S" ........###...####...###........" 3 SROW
+  S" .......####...####...####......." 4 SROW
+  S" .......####...####...####......." 5 SROW
+  S" .......##################......." 6 SROW
+  S" .......##################......." 7 SROW
+  S" .......##################......." 8 SROW
+  S" .......##################......." 9 SROW
+  S" ........#################......." 10 SROW
+  S" .......##################......." 11 SROW
+  S" ........#++++++++++++++#........" 12 SROW
+  S" ...........##########..........." 13 SROW
+  S" ...........##########..........." 14 SROW
+  S" ...........###########.........." 15 SROW
+  S" ..........############.........." 16 SROW
+  S" ..........############.........." 17 SROW
+  S" ..........############.........." 18 SROW
+  S" ..........############.........." 19 SROW
+  S" ..........############.........." 20 SROW
+  S" ..........############.........." 21 SROW
+  S" .........++++++++++++++........." 22 SROW
+  S" ........#################......." 23 SROW
+  S" ........#################......." 24 SROW
+  S" .....##++++++++++++++++++##....." 25 SROW
+  S" .....######################....." 26 SROW
+  S" .....######################....." 27 SROW
+  S" .....######################....." 28 SROW
+  S" ......####################......" 29 SROW
+  S" ................................" 30 SROW
+  S" ................................" 31 SROW
+  ROOK SET32 ;
+@shadow
+ROOKS    ( -- ) the rook: its shape, then the characters of both,
+         hollow and solid (SET32)
+
+@block title="Chess: queen" type=part
+// the queen, 32 x 32: # inside, + a line inside
+: QUEENS ( -- )  32 NEW-SHAPE
+  S" ................................" 0 SROW
+  S" ...............##..............." 1 SROW
+  S" ..............####.............." 2 SROW
+  S" .........##...####...##........." 3 SROW
+  S" ...###...###...##...####..###..." 4 SROW
+  S" ...###...###...##...###...###..." 5 SROW
+  S" ...###....#....###...#....###..." 6 SROW
+  S" .....#....#...####...#....#....." 7 SROW
+  S" ......#..##..######..##..##....." 8 SROW
+  S" ......##.##############.##......" 9 SROW
+  S" .......##################......." 10 SROW
+  S" .......##################......." 11 SROW
+  S" ........################........" 12 SROW
+  S" ........################........" 13 SROW
+  S" .........##############........." 14 SROW
+  S" .........##############........." 15 SROW
+  S" ..........++++++++++++.........." 16 SROW
+  S" ..........############.........." 17 SROW
+  S" ..........############.........." 18 SROW
+  S" ..........############.........." 19 SROW
+  S" .........##############........." 20 SROW
+  S" .........##############........." 21 SROW
+  S" .........++++++++++++++#........" 22 SROW
+  S" ........#################......." 23 SROW
+  S" ........#################......." 24 SROW
+  S" .....##++++++++++++++++++##....." 25 SROW
+  S" .....######################....." 26 SROW
+  S" .....######################....." 27 SROW
+  S" .....######################....." 28 SROW
+  S" ......####################......" 29 SROW
+  S" ................................" 30 SROW
+  S" ................................" 31 SROW
+  QUEEN SET32 ;
+@shadow
+QUEENS   ( -- ) the queen: its shape, then the characters of both,
+         hollow and solid (SET32)
+
+@block title="Chess: king" type=part
+// the king, 32 x 32: # inside, + a line inside
+: KINGS ( -- )  32 NEW-SHAPE
+  S" ................................" 0 SROW
+  S" ...............##..............." 1 SROW
+  S" ...............##..............." 2 SROW
+  S" ............########............" 3 SROW
+  S" ............########............" 4 SROW
+  S" ...............##..............." 5 SROW
+  S" ...............##..............." 6 SROW
+  S" ..............####.............." 7 SROW
+  S" ........################........" 8 SROW
+  S" ......#########++#########......" 9 SROW
+  S" .....##########++##########....." 10 SROW
+  S" .....##########++##########....." 11 SROW
+  S" .....##########++##########....." 12 SROW
+  S" .....##########++##########....." 13 SROW
+  S" .....##########++##########....." 14 SROW
+  S" .....##########++##########....." 15 SROW
+  S" ......####################......" 16 SROW
+  S" ........#++++++++++++++#........" 17 SROW
+  S" ..........############.........." 18 SROW
+  S" ..........############.........." 19 SROW
+  S" .........##############........." 20 SROW
+  S" .........##############........." 21 SROW
+  S" .........++++++++++++++#........" 22 SROW
+  S" ........#################......." 23 SROW
+  S" ........#################......." 24 SROW
+  S" .....##++++++++++++++++++##....." 25 SROW
+  S" .....######################....." 26 SROW
+  S" .....######################....." 27 SROW
+  S" .....######################....." 28 SROW
+  S" ......####################......" 29 SROW
+  S" ................................" 30 SROW
+  S" ................................" 31 SROW
+  KING SET32 ;
+: PIECES ( -- )  PAWNS KNIGHTS BISHOPS ROOKS QUEENS KINGS ;
+@shadow
+KINGS    ( -- ) the king: its shape, then the characters of both,
+         hollow and solid (SET32)
+PIECES   ( -- ) all six pieces, hollow and solid: 192 characters
+
+@block title="Chess: small pieces, labels" type=part
+: MINIS ( -- )   // the small pieces, 8 x 8, for the panel
+  8 NEW-SHAPE  S" ........" 0 SROW  S" ...##..." 1 SROW
+  S" ..####.." 2 SROW  S" ...##..." 3 SROW  S" ..####.." 4 SROW
+  S" .######." 5 SROW  S" .######." 6 SROW  PAWN SET8
+  8 NEW-SHAPE  S" ........" 0 SROW  S" ..##.#.." 1 SROW
+  S" .######." 2 SROW  S" ##.####." 3 SROW  S" ...####." 4 SROW
+  S" ..####.." 5 SROW  S" .######." 6 SROW  KNIGHT SET8
+  8 NEW-SHAPE  S" ...#...." 0 SROW  S" ..###..." 1 SROW
+  S" .##+##.." 2 SROW  S" .#####.." 3 SROW  S" ..###..." 4 SROW
+  S" ..###..." 5 SROW  S" .#####.." 6 SROW  BISHOP SET8
+  8 NEW-SHAPE  S" ........" 0 SROW  S" .#.##.#." 1 SROW
+  S" .######." 2 SROW  S" ..####.." 3 SROW  S" ..####.." 4 SROW
+  S" .######." 5 SROW  S" .######." 6 SROW  ROOK SET8
+  8 NEW-SHAPE  S" #..##..#" 0 SROW  S" ##.##.##" 1 SROW
+  S" .######." 2 SROW  S" ..####.." 3 SROW  S" ..####.." 4 SROW
+  S" .######." 5 SROW  S" .######." 6 SROW  QUEEN SET8
+  8 NEW-SHAPE  S" ...##..." 0 SROW  S" ..####.." 1 SROW
+  S" ...##..." 2 SROW  S" .######." 3 SROW  S" ########" 4 SROW
+  S" .######." 5 SROW  S" .######." 6 SROW  KING SET8 ;
+
+// the frame's labels: a .. h across two characters, 1 .. 8 across
+// two rows (the letters and digits of font 0, F0)
+: LABELS ( -- )
+    8 0 DO  8 0 DO
+        [CHAR] a J + 8 * I + F0 + C@
+        DUP 4 RSHIFT  FILE-BASE J 2* + I GLY-ROW C!
+        4 LSHIFT 255 AND  FILE-BASE J 2* + 1+ I GLY-ROW C!
+        [CHAR] 1 J + 8 * I + F0 + C@
+        I 4 + DUP 3 RSHIFT RANK-BASE + J 2* +  SWAP 7 AND GLY-ROW C!
+    LOOP LOOP ;
+// the frame's corners: quarter discs, radius 8
+: ROUND? ( x y -- f )  2* 15 - DUP *  SWAP 2* 15 - DUP * +  257 < ;
+: ROUNDS ( -- )
+    8 0 DO  8 0 DO  I J ROUND? IF
+        RND-BASE I J GLY-PIX          RND-BASE 1+ 7 I - J GLY-PIX
+        RND-BASE 2 + I 7 J - GLY-PIX  RND-BASE 3 + 7 I - 7 J - GLY-PIX
+    THEN LOOP LOOP ;
+: GLYPHS ( -- )   // font 5 made, into the font RAM
+    GLY 2048 0 FILL  FONT0 F0 2048 MOVE
+    PIECES MINIS LABELS ROUNDS
+    GLY CH-FONT FONT! ;
+@shadow
+MINIS    ( -- ) the small pieces, 8 x 8 (SET8): the panel's captured
+         pieces and the players' kings (MHOL-BASE, MSOL-BASE + p - 1)
+LABELS   ( -- ) the frame's labels from font 0: a letter's columns
+         moved 4 pixels to the right across two characters (FILE-BASE
+         + 2 f: its left half, + 1 its right half), a digit's rows 4
+         down across two (RANK-BASE + 2 r: its top, + 1 its bottom), so
+         each is in the middle of its square's side (the frame's
+         cells 2 and 3 of the square's 4)
+ROUND?   ( x y -- f ) pixel x y of a character lies in the circle of
+         radius 8 round its bottom right corner
+ROUNDS   ( -- ) the four corners: RND-BASE top left, + 1 top right,
+         + 2 bottom left, + 3 bottom right; each the frame's colour on
+         the background, round on the outside
+GLYPHS   ( -- ) font 5: GLY blank, font 0 into F0, the pieces, the small
+         ones, the labels and the corners, then GLY into font 5 of the
+         font RAM (FONT-ADDR). The other characters stay blank: code 0
+         is a blank of font 5.
+
+@block title="Chess: the board" type=part
+// the text cells: code, font, paper, ink (TEXT-RAM, all 60 rows)
+VARIABLE PEN    // the cell's upper three bytes, as PUT writes them
+: PEN! ( ink paper font -- )
+    8 LSHIFT SWAP 16 LSHIFT OR SWAP 24 LSHIFT OR PEN ! ;
+: PUT ( c col row -- )  TEXT-CELL  SWAP 255 AND PEN @ OR
+    SWAP W! ;
+VARIABLE QX  VARIABLE QY  // PUT16's place
+: PUT16 ( g col row -- )   // g .. g+15: 4 rows of 4 (g 0: blanks)
+    QY ! QX !
+    16 0 DO  DUP IF DUP I + ELSE 0 THEN
+        QX @ I 3 AND +  QY @ I 2 RSHIFT +  PUT
+    LOOP DROP ;
+: SQ>XY ( sq -- col row )   // the square's top left cell
+    8 /MOD  FLIPPED @ IF SWAP 7 SWAP - SWAP ELSE 7 SWAP - THEN
+    4 * BR @ + 1+  SWAP 4 * BC @ + 1+ SWAP ;
+: XY>SQ ( col row -- sq|-1 )   // the square of a cell; -1 none
+    BR @ 1+ -  SWAP BC @ 1+ -  SWAP
+    2DUP 32 U< SWAP 32 U< AND 0= IF 2DROP -1 EXIT THEN
+    2 RSHIFT SWAP 2 RSHIFT SWAP
+    FLIPPED @ IF SWAP 7 SWAP - SWAP ELSE 7 SWAP - THEN  8 * + ;
+: PIECE@ ( sq -- p ) BOARD + C@ ; : LIGHT? ( sq -- f ) 8 /MOD + 1 AND ;
+: LAST? ( sq -- f )   // a square of the last move
+    #MOVES @ 0= IF DROP FALSE EXIT THEN
+    #MOVES @ 1- 4 * MOVES +  2DUP C@ =  -ROT 1+ C@ = OR ;
+: SQ-PAPER ( sq -- n )   // the square's colour
+    DUP CUR-SQ @ = IF DROP CO-CURSOR COL EXIT THEN
+    DUP PICKED @ = IF DROP CO-PICKED COL EXIT THEN
+    DUP LAST? IF LIGHT? IF CO-LASTL ELSE CO-LASTD THEN COL EXIT THEN
+    LIGHT? IF CO-LIGHT ELSE CO-DARK THEN COL ;
+: GLYPH0 ( p -- c )   // a piece's first character; 0: none
+    ?DUP 0= IF 0 EXIT THEN
+    DUP BLACK AND IF 7 AND 1- 16 * SOL-BASE +
+    ELSE 1- 16 * HOL-BASE + THEN ;
+: DRAW-SQ ( sq -- )
+    DUP SQ-PAPER  CO-MAN COL SWAP CH-FONT PEN!
+    DUP PIECE@ GLYPH0  SWAP SQ>XY PUT16 ;
+: PAIR-H ( c col row -- )  2 PICK 2 PICK 2 PICK PUT
+    ROT 1+ ROT 1+ ROT PUT ;
+: PAIR-V ( c col row -- )  2 PICK 2 PICK 2 PICK PUT
+    1+ ROT 1+ -ROT PUT ;
+: RIM ( -- )   // the frame: round corners, the files, the ranks
+    CO-RIM COL CO-BG COL CH-FONT PEN!
+    RND-BASE BC @ BR @ PUT        RND-BASE 1+ BC @ 33 + BR @ PUT
+    RND-BASE 2 + BC @ BR @ 33 + PUT
+    RND-BASE 3 + BC @ 33 + BR @ 33 + PUT
+    CO-LABEL COL CO-RIM COL CH-FONT PEN!
+    33 1 DO  0 BC @ I + BR @ PUT  0 BC @ I + BR @ 33 + PUT
+        0 BC @ BR @ I + PUT  0 BC @ 33 + BR @ I + PUT  LOOP
+    8 0 DO
+        I FLIPPED @ IF 7 SWAP - THEN 2* FILE-BASE +
+        BC @ 2 + I 4 * +  2DUP BR @ PAIR-H  BR @ 33 + PAIR-H
+        I FLIPPED @ 0= IF 7 SWAP - THEN 2* RANK-BASE +
+        DUP BC @ BR @ 2 + I 4 * + PAIR-V
+        BC @ 33 + BR @ 2 + I 4 * + PAIR-V
+    LOOP ;
+: DRAW-BOARD ( -- )  RIM  64 0 DO I DRAW-SQ LOOP ;
+@shadow
+The board is 34 x 34 text cells from BC BR: the frame (a cell wide)
+round 8 x 8 squares of 4 x 4 cells (32 x 32 pixels). The cells are
+written straight into TEXT-RAM (the text window all 60 rows,
+unscrolled: SETUP). PEN      the font, paper and ink PUT writes
+in (bytes 1 .. 3) PEN!     ( ink paper font -- ) set it PUT      ( c
+col row -- ) character c into the cell PUT16    ( g col row -- ) a
+piece's 16 characters (g 0: 16 blanks) SQ>XY    ( sq -- col row ) the
+top left cell of square sq: white at
+         the bottom, black when FLIPPED
+XY>SQ    ( col row -- sq|-1 ) the square a cell (a click) is on
+PIECE@   ( sq -- p ) the piece on it, 0 none
+LIGHT?   ( sq -- f ) a light square (a1 is dark)
+LAST?    ( sq -- f ) the last move came from it or went to it
+SQ-PAPER ( sq -- n ) its colour: the cursor's, the picked piece's, the
+         last move's (a lighter and a darker one), or its own
+GLYPH0   ( p -- c ) the first of a piece's characters: white hollow,
+         black solid
+DRAW-SQ  ( sq -- ) a square anew
+PAIR-H PAIR-V ( c col row -- ) c and c + 1 side by side, one over the
+         other
+RIM      ( -- ) the frame: its corners, its cells blank, then the files
+         above and below, the ranks left and right, each in the middle
+         of its square's side (turned round when FLIPPED)
+DRAW-BOARD ( -- ) the frame and the 64 squares
+
+@block title="Chess: panel text, clocks" type=part
+// text in the panel: x y from its top left, font 0
+VARIABLE I-X  VARIABLE I-Y
+: I-AT ( x y -- )  I-Y ! I-X ! ;
+: I-PEN ( co -- )  COL CO-PANEL COL 0 PEN! ;
+: I-CH ( c -- )   // a character, if it is inside the panel
+    I-X @ IW @ < IF  I-X @ IC @ +  I-Y @ IR @ +  PUT  ELSE DROP THEN
+    1 I-X +! ;
+: I-TYPE ( a n -- )  0 ?DO DUP I + C@ I-CH LOOP DROP ;
+: I-CLEAR ( y -- )   // row y blank, the place its start
+    CO-TEXT I-PEN  0 SWAP I-AT  IW @ 0 ?DO BL I-CH LOOP  0 I-X ! ;
+: I-NUM ( n w -- )   // n right-aligned in w places
+    >R S>D <# #S #> R> OVER - 0 MAX 0 ?DO BL I-CH LOOP I-TYPE ;
+: 0NUM ( n w -- )  >R S>D <# R> 0 ?DO # LOOP #> I-TYPE ;
+: HEADING ( a n y -- )  I-CLEAR  CO-HEAD I-PEN  I-TYPE ;
+: I-PIECE ( p -- )   // a small piece: white solid, black hollow
+    DUP BLACK AND IF 7 AND 1- MHOL-BASE + ELSE 1- MSOL-BASE + THEN
+    CO-VALUE COL CO-PANEL COL CH-FONT PEN!  I-CH ;
+
+// the clocks: each side's time left, the side to move's running
+: SIDE ( -- 0|1 )  TURN @ 0<> 1 AND ;
+: LEFT ( side -- ms )
+    DUP CELLS USED + @  SWAP SIDE = IF MILLIS @ T0 @ - + THEN
+    GAME-MS SWAP - 0 MAX ;
+: TURN-END ( -- )   // the turn's time to the side to move
+    MILLIS @ DUP T0 @ -  SIDE CELLS USED + +!  T0 ! ;
+: SECS ( side -- s )  LEFT 999 + 1000 / ;
+: CLOCK. ( side -- )  SECS 60 /MOD 2 0NUM [CHAR] : I-CH 2 0NUM ;
+@shadow
+The panel: IW x IH cells from IC IR, in the paper CO-PANEL; text in
+font 0. I-X I-Y the place to write at, from the panel's top left.
+I-AT     ( x y -- ) the place
+I-PEN    ( co -- ) the ink: the theme's colour co (CO-TEXT ...)
+I-CH     ( c -- ) a character at the place, the place 1 on (nothing
+         beyond the panel's right edge)
+I-TYPE   ( a n -- ) a string
+I-CLEAR  ( y -- ) row y blank, the place at its start, ink CO-TEXT
+I-NUM    ( n w -- ) a number, right-aligned in w places
+0NUM     ( n w -- ) a number in w digits, leading 0s
+HEADING  ( a n y -- ) row y anew with a heading
+I-PIECE  ( p -- ) a small piece (font 5): white ones solid, black
+         ones hollow, as they look on a dark paper
+
+The clocks run down from GAME-MS (10 minutes); the side to move's
+clock runs (MILLIS - T0), TURN-END adds it to USED when the turn ends.
+SIDE     ( -- 0|1 ) the side to move: 0 white, 1 black
+LEFT     ( side -- ms ) the time it has left (0 at the end)
+TURN-END ( -- ) the turn's time to USED, the next turn begins now
+SECS     ( side -- s ) its time left in seconds, rounded up
+CLOCK.   ( side -- ) mm:ss
+
+@block title="Chess: the panel" type=part
+// the panel: the players with their clocks, the move, the captured
+// pieces, the moves, a message, the keys
+CREATE MSG$ 40 ALLOT  VARIABLE MSG#
+: MSG! ( a n -- )  40 MIN DUP MSG# !  MSG$ SWAP MOVE ;
+: SHOW-MSG ( -- )
+    IH @ 7 - I-CLEAR  CO-ACCENT I-PEN  MSG$ MSG# @ I-TYPE ;
+: SAY ( a n -- )  MSG! SHOW-MSG ;
+: PLAYER ( side -- )   // row 2 + side: the turn, the king, name, clock
+    DUP 2 + I-CLEAR
+    DUP SIDE = IF CO-ACCENT I-PEN [CHAR] > ELSE BL THEN I-CH  BL I-CH
+    KING OVER IF BLACK + THEN I-PIECE  0 I-CH   // 0: font 5's blank
+    CO-TEXT I-PEN  DUP IF S" BLACK" ELSE S" WHITE" THEN I-TYPE
+    IW @ 6 - I-X !  CO-VALUE I-PEN  CLOCK. ;
+: TURN-LINE ( -- )   // row 5: the move's number, who moves
+    5 I-CLEAR  S" MOVE " I-TYPE  CO-VALUE I-PEN  #MOVES @ 2/ 1+ 1 I-NUM
+    12 I-X !  CO-ACCENT I-PEN  TURN @ IF S" BLACK" ELSE S" WHITE" THEN
+    I-TYPE  S"  TO MOVE" I-TYPE ;
+: M@ ( i -- a )  4 * MOVES + ;
+: CAPTURES ( side y -- )   // the pieces side has taken
+    I-CLEAR  DUP IF S" BLACK " ELSE S" WHITE " THEN I-TYPE
+    #MOVES @ 0 ?DO
+        I M@ 3 + C@ ?DUP IF
+            I 1 AND 2 PICK = IF I-PIECE ELSE DROP THEN
+        THEN
+    LOOP DROP ;
+: SQ. ( sq -- )  8 /MOD SWAP [CHAR] a + I-CH [CHAR] 1 + I-CH ;
+: PLY. ( i -- )   // move i: e2-e4, Ng1-f3, e4xd5; the last one lit
+    DUP #MOVES @ 1- = IF CO-ACCENT ELSE CO-VALUE THEN I-PEN
+    M@ DUP 2 + C@ 7 AND  DUP PAWN = IF DROP ELSE
+        1- S" PNBRQK" DROP + C@ I-CH THEN
+    DUP C@ SQ.  DUP 3 + C@ IF [CHAR] x ELSE [CHAR] - THEN I-CH
+    1+ C@ SQ. ;
+VARIABLE M0
+: #ROWS ( -- n )  IH @ 20 - ;   // the move list's rows, from row 12
+: MOVE-LIST ( -- )   // the last moves that fit, a move a row
+    #MOVES @ 1+ 2/  #ROWS -  0 MAX  M0 !
+    #ROWS 0 ?DO
+        12 I + I-CLEAR
+        M0 @ I +  DUP 2* #MOVES @ < IF
+            DUP 1+ 3 I-NUM  [CHAR] . I-CH
+            5 I-X !  DUP 2* PLY.
+            2* 1+  DUP #MOVES @ < IF 13 I-X ! PLY. ELSE DROP THEN
+        ELSE DROP THEN
+    LOOP ;
+: HELP ( a n y -- )  I-CLEAR I-TYPE ;
+: KEYS-HELP ( -- )
+    S" ARROWS    MOVE THE CURSOR" IH @ 5 - HELP
+    S" ENTER     PICK UP / PUT DOWN" IH @ 4 - HELP
+    S" F FLIP  U UNDO  N NEW GAME" IH @ 3 - HELP
+    S" ESC       PUT BACK / LEAVE" IH @ 2 - HELP ;
+: DRAW-PANEL ( -- )
+    IH @ 0 ?DO I I-CLEAR LOOP
+    S" CHESS" 0 HEADING  0 PLAYER  1 PLAYER  TURN-LINE
+    S" CAPTURED" 7 HEADING  0 8 CAPTURES  1 9 CAPTURES
+    S" MOVES" 11 HEADING  MOVE-LIST  SHOW-MSG  KEYS-HELP ;
+: DRAW-ALL ( -- )  DRAW-BOARD DRAW-PANEL ;
+@shadow
+The panel's rows (IH at least 28, IW at least 30):
+   0  CHESS                    7  CAPTURED
+   2  > (king) WHITE  10:00    8  WHITE (the pieces white took)
+   3    (king) BLACK  10:00    9  BLACK
+   5  MOVE 1   WHITE TO MOVE  11  MOVES, then the list from row 12
+  IH-7 the message; IH-5 .. IH-2 the keys
+MSG$ MSG# the message (40 characters at most)
+MSG!     ( a n -- ) a new message, shown by the next DRAW-PANEL
+SHOW-MSG ( -- ) the message's row anew;  SAY ( a n -- ) both
+PLAYER   ( side -- ) a player's row: > for the side to move, its king,
+         its name, its clock
+TURN-LINE ( -- ) the move's number and who moves
+M@       ( i -- a ) move i's 4 bytes in MOVES
+CAPTURES ( side y -- ) row y: the pieces side took (moves 0, 2, 4 ..
+         are white's)
+SQ.      ( sq -- ) a square's name: e4
+PLY.     ( i -- ) move i: the piece's letter (none for a pawn), from,
+         - or x (a capture), to; the last move in CO-ACCENT
+#ROWS    ( -- n ) the rows of the list: 12 .. IH-9
+MOVE-LIST ( -- ) the moves, white's and black's of a number in a row;
+         the last ones when they do not all fit
+HELP     ( a n y -- ) a row of the keys
+DRAW-PANEL ( -- ) the whole panel;  DRAW-ALL ( -- ) board and panel
+
+@block title="Chess: moving" type=part
+// a game: the start, a move, taking it back, the keys
+CREATE START-ROW  ROOK C, KNIGHT C, BISHOP C, QUEEN C, KING C,
+    BISHOP C, KNIGHT C, ROOK C,  ALIGN
+VARIABLE SHOWN-S
+: NEW-GAME ( -- )
+    BOARD 64 0 FILL
+    8 0 DO
+        START-ROW I + C@  DUP I BOARD + C!  BLACK + 56 I + BOARD + C!
+        PAWN 8 I + BOARD + C!  PAWN BLACK + 48 I + BOARD + C!
+    LOOP
+    0 TURN !  0 #MOVES !  -1 PICKED !  12 CUR-SQ !
+    0 USED !  0 USED CELL+ !  MILLIS @ T0 !  -1 SHOWN-S !
+    S" NO RULES YET: ANY MOVE GOES" MSG! ;
+: OWN? ( p -- f )  ?DUP IF BLACK AND TURN @ = ELSE FALSE THEN ;
+: NEXT-TURN ( -- )  TURN-END  TURN @ BLACK XOR TURN !  -1 PICKED ! ;
+: DO-MOVE ( from to -- )
+    #MOVES @ 1024 < 0= IF 2DROP EXIT THEN
+    #MOVES @ M@ >R
+    OVER R@ C!  DUP R@ 1+ C!
+    OVER PIECE@ R@ 2 + C!  DUP PIECE@ R> 3 + C!
+    SWAP DUP PIECE@ >R  0 SWAP BOARD + C!  R> SWAP BOARD + C!
+    1 #MOVES +!  NEXT-TURN ;
+: UNDO ( -- )   // the last move taken back
+    #MOVES @ 0= IF S" NOTHING TO TAKE BACK" SAY EXIT THEN
+    -1 #MOVES +!  #MOVES @ M@ >R
+    R@ 2 + C@  R@ C@ BOARD + C!  R@ 3 + C@  R> 1+ C@ BOARD + C!
+    NEXT-TURN  S" TAKEN BACK" MSG!  DRAW-ALL ;
+: ACT ( sq -- )   // Enter on square sq, or a click on it
+    DUP CUR-SQ !
+    PICKED @ 0< IF
+        DUP PIECE@ OWN? IF PICKED ! S" WHERE TO?"
+        ELSE DROP S" PICK ONE OF YOUR PIECES" THEN
+    ELSE DUP PICKED @ = IF
+        DROP -1 PICKED !  S" PUT BACK"
+    ELSE DUP PIECE@ OWN? IF
+        PICKED !  S" WHERE TO?"
+    ELSE
+        PICKED @ SWAP DO-MOVE  S" "
+    THEN THEN THEN
+    MSG!  DRAW-ALL ;
+@shadow
+START-ROW the pieces of the first rank, a .. h
+SHOWN-S  the clock's seconds shown last (TICK)
+NEW-GAME ( -- ) the pieces at the start, white to move, no moves, the
+         cursor on e2, the clocks at 10 minutes
+OWN?     ( p -- f ) p is a piece of the side to move
+NEXT-TURN ( -- ) the turn's time counted, the other side moves
+DO-MOVE  ( from to -- ) the piece on from to to, whatever was there
+         captured; the move into MOVES (1024 at most)
+UNDO     ( -- ) the last move taken back: the piece back, the captured
+         one again on its square
+ACT      ( sq -- ) the cursor to sq; no piece picked up: pick up the
+         side to move's piece there; the picked square again: put it
+         back; another piece of its own: pick that one; else the move.
+         No rules yet: any square goes.
+
+@block title="Chess: keys" type=part
+// the cursor, flipping, the keys and the clicks
+: CUR-MOVE ( dx dy -- )   // the cursor, by columns and rows
+    FLIPPED @ IF NEGATE SWAP NEGATE SWAP THEN
+    CUR-SQ @ 8 /MOD  ROT - 0 MAX 7 MIN  -ROT + 0 MAX 7 MIN  SWAP 8 * +
+    CUR-SQ @ SWAP CUR-SQ !  DRAW-SQ  CUR-SQ @ DRAW-SQ ;
+: TURN-BOARD ( -- )  FLIPPED @ 0= FLIPPED !  DRAW-BOARD ;
+: RESTART ( -- )  NEW-GAME DRAW-ALL ;
+: PUT-BACK ( -- )  -1 PICKED !  S" PUT BACK" MSG!  DRAW-ALL ;
+: CH-KEY ( x -- )   // a key (EKEY)
+    DUP K-UP = IF DROP 0 -1 CUR-MOVE EXIT THEN
+    DUP K-DOWN = IF DROP 0 1 CUR-MOVE EXIT THEN
+    DUP K-LEFT = IF DROP -1 0 CUR-MOVE EXIT THEN
+    DUP K-RIGHT = IF DROP 1 0 CUR-MOVE EXIT THEN
+    DUP 13 = OVER 10 = OR OVER BL = OR IF DROP CUR-SQ @ ACT EXIT THEN
+    DUP 27 = IF DROP PICKED @ 0< IF TRUE QUIT? ! ELSE PUT-BACK THEN EXIT
+    THEN
+    DUP 8 = IF DROP UNDO EXIT THEN
+    32 OR  DUP [CHAR] f = IF DROP TURN-BOARD EXIT THEN
+    DUP [CHAR] u = IF DROP UNDO EXIT THEN
+    [CHAR] n = IF RESTART THEN ;
+: CH-CLICK ( col row -- )  XY>SQ DUP 0< IF DROP ELSE ACT THEN ;
+@shadow
+CUR-MOVE ( dx dy -- ) the cursor by columns and rows of the screen (a
+         flipped board the other way)
+TURN-BOARD ( -- ) black at the bottom, or white again
+RESTART  ( -- ) a new game, drawn
+PUT-BACK ( -- ) the picked up piece put back
+CH-KEY   ( x -- ) the arrows move the cursor, Enter or Space ACT, ESC
+         puts back (or ends: QUIT?), Backspace or U UNDO, F
+         TURN-BOARD, N RESTART (small or capital letters)
+CH-CLICK ( col row -- ) a click on a cell: ACT on its square
+
+@block title="Chess: the start" type=part next=0
+// the game on the whole screen: CHESS
+: FULL-GEOM ( -- )   // the board on the left, the panel on the right
+    THEME-C THEME !  3 BC ! 4 BR !  39 IC ! 4 IR ! 38 IW ! 52 IH ! ;
+: TICK ( -- )   // the clock of the side to move, once a second
+    SIDE SECS DUP SHOWN-S @ = IF DROP EXIT THEN  SHOWN-S !
+    0 PLAYER 1 PLAYER ;
+VARIABLE CH-MOUSE
+: SETUP ( -- )
+    SPRITES-OFF  0 60 TEXT-WINDOW  TEXT  CLS
+    0 0 0 PEN!  BL 79 59 PUT  79 59 AT-XY    // the cursor's cell black
+    MOUSE-FLAGS @ DUP CH-MOUSE !  IF MOUSE-SHOW ELSE MOUSE-ON THEN
+    0 MOUSE-CLICK? DROP
+    GLYPHS  FULL-GEOM  FALSE QUIT? !  FALSE FLIPPED !
+    NEW-GAME DRAW-ALL ;
+: CH-END ( -- )
+    CH-MOUSE @ ?DUP IF 3 = IF MOUSE-SHOW ELSE MOUSE-HIDE THEN
+    ELSE MOUSE-OFF THEN
+    TEXT 0 60 TEXT-WINDOW CLS ;
+: (CHESS) ( -- )
+    SETUP
+    BEGIN
+        KEY? IF EKEY CH-KEY THEN
+        0 MOUSE-CLICK? IF MOUSE-CELL CH-CLICK THEN
+        TICK  PAUSE
+    QUIT? @ UNTIL ;
+
+FORTH-WORDLIST SET-CURRENT      // CHESS into FORTH
+: CHESS ( -- )   // the game; ESC ends it, the screen text again
+    SCREEN32  ['] (CHESS) CATCH  CH-END  SCREEN-BACK  THROW ;
+ONLY FORTH DEFINITIONS
+CHESS
+@shadow
+FULL-GEOM ( -- ) the whole screen: the board at 3 4 (to 36 37), the
+         panel 38 x 52 at 39 4, the classic colours
+TICK     ( -- ) when the side to move's clock shows another second:
+         the players' rows anew
+SETUP    ( -- ) no sprites, the text window all 60 rows, the screen all
+         text and blank; the cursor (KEY? EKEY show it) in a black
+         cell at the bottom right; the mouse followed and its pointer
+         shown; font 5 made, a new game drawn
+CH-END   ( -- ) the mouse as it was, the screen all text and blank
+(CHESS)  ( -- ) the game's loop: the keys, the clicks, the clock, until
+         ESC (QUIT?); PAUSE lets the other tasks run
+CHESS    in FORTH: the game; whatever happens (an error too) the screen
+         is text after it

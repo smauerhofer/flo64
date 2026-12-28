@@ -277,7 +277,7 @@ INTR 0 or an error at a push starts at entry 0: COLD again.
 | 1 | undefined opcode | THROW -256 |
 | 2 | misaligned | -23 |
 | 3 | no such address | -9 |
-| 4 | the Lisp heap is full | -257 |
+| 4 | the Lisp heap is full | the word in `'HEAP-FULL` ( car cdr -- car cdr ) makes room, then the CONS again; without one -257 |
 | 5 | a jump to nowhere | -280 (new; flo32 uses up to -279) |
 | 6 | division by 0 | -10 |
 | 7 | a device without room | `PAUSE`, then the store again |
@@ -331,8 +331,8 @@ flo32's (`tasks.md`): cooperative, a ring, `PAUSE`, `MS`, `TASK`, `TERMINAL`, `A
 As in flo32 one input queue for UART0 and the keyboard, and `EMIT` to both the screen and UART0.
 
 - **The screen:** 1280 x 720, x1, cells of 8 x 16: **160 columns, 45 rows**, font 8 (flo32's Latin-1 with each row
-  twice). The text is at `3C00_0000`, 640 bytes a row. After reset the video unit shows 640 x 360 enlarged, 80 x 45; `80-COLUMNS` and
-  `160-COLUMNS` switch.
+  twice). The text is at `3C00_0000`, 640 bytes a row. After reset the video unit shows 640 x 360 enlarged, 80 x 45; `80-COLUMNS`,
+  `160-COLUMNS` and `60-ROWS` (640 x 480, 80 x 60) switch.
 - The text window scrolls by the video unit's OFFSET, as in flo32: one row is blanked, nothing is copied.
 - A block has 56 lines of 72 characters. The editor has two views, F8 changes between them:
   - **the block alone**, in two halves side by side: 28 rows, 2 x 80 columns, all 56 lines at once;
@@ -406,7 +406,10 @@ flo32's (`reference.md` there), plus those named above.
 | `tester.fs` | `T{ .. -> .. }T`, and `CHECKED` for the checks that `test.py` makes |
 | `bench.fs` | small programs whose ticks are counted (`make bench`) |
 | `forth_tb.v`, `test.py` | the test bench; what judges its output, and makes the random programs |
-| `Makefile` | `make`, `make test`, `make send PORT=COM4`, `make install PORT=COM4`, `make blocks FB=file.fb FIRST=1024 PORT=COM4`, `make system PORT=COM4`, `make file FILE=song.mp3 PORT=COM4` |
+| `Makefile` | `make`, `make test`, `make send PORT=COM4`, `make install PORT=COM4`, `make blocks FB=file.fb FIRST=1024 PORT=COM4`, `make system PORT=COM4`, `make file FILE=song.mp3 PORT=COM4`, `make slides`, `make apps` |
+| `source/` | the directories (`file.fb`), the apps and what they share (`apps.md`) |
+| `tools/` | what makes the slideshows' letters and photos |
+| `apptest.py` | the tests of the apps (`make apps`) |
 | `reference.md` | every word, made from the sources |
 
 **The assembler** is `../computer/asm.py`. It has what the kernel needs (2026-12-27): `.include`, `.incbin`, macros, local labels,
@@ -427,7 +430,7 @@ images, nine at a time (`SIDE=9`): 25 to 49 million ticks each (the bench stops 
 
 ## The core, as it is built
 
-`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs`, `blocks.fs`, `editor.fs`, `float.fs`, `perf.fs`, `graphics.fs`, `sound.fs`, `mouse.fs`, `devices.fs` and `net.fs`, 169 KB, and `source/file.fb`: 1539 words. `make test` boots the kernel from a card on the simulated computer: 2627 tests (`T{ 3 4 + -> 7 }T`) and
+`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs`, `blocks.fs`, `editor.fs`, `float.fs`, `perf.fs`, `graphics.fs`, `sound.fs`, `mouse.fs`, `devices.fs` and `net.fs`, 169 KB, and `source/file.fb`: 1541 words. `make test` boots the kernel from a card on the simulated computer: 2634 tests (`T{ 3 4 + -> 7 }T`) and
 126 typed lines, 0 wrong (2026-12-28). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
 Where it differs from flo32, or from the plan above:
 
@@ -483,7 +486,7 @@ Where it differs from flo32, or from the plan above:
 **200 random programs** run beside the tests: each is interpreted word by word, where the peephole has nothing to do, and compiled as two words;
 both must leave the same stack. `make test SEED=2` takes others. Two sets were right; a kernel with one wrong rule, made to try this, gave 11 errors.
 
-Not tested: the errors of the Lisp stack and heap, as no word can cause them yet; an input queue that runs over; a branch that
+Not tested: an input queue that runs over; a branch that
 is too far.
 
 ### The tasks, as they are built
@@ -557,7 +560,8 @@ The characters, scrolling and the cursor are in `forth.s`, the rest in `screen.f
 
 | words | |
 |---|---|
-| `160-COLUMNS`, `80-COLUMNS`, `COLUMNS` ( -- n ) | the two sizes, both 45 rows; a change clears the screen |
+| `160-COLUMNS`, `80-COLUMNS`, `60-ROWS` | the three sizes: 160 x 45, 80 x 45, and flo32's 80 x 60 with 640 x 480 pixels; a change clears the screen |
+| `COLUMNS` ( -- n ), `ROWS` ( -- n ) | the size now |
 | `CLS`; `COL`, `ROW` | the whole screen blank; the cursor, two variables |
 | `TEXT-WINDOW` ( top rows -- ), `TEXT-WINDOW@` | the rows that scroll and that `PAGE` clears; the others stay as they are |
 | `COLOURS` ( -- a ), `INK` ( n -- ), `PAPER` ( n -- ) | the cell without its character, for what is written from now on; two colours of the palette. New: `INK`, `PAPER` |
@@ -581,7 +585,7 @@ The characters, scrolling and the cursor are in `forth.s`, the rest in `screen.f
 - New against flo32: a report "too many keys" is left out, so the keys that stay down do not count as pressed again.
 - `SYSTEM`'s `KEYBOARD-ON` starts the task again if an error has stopped it. After `KEYBOARD KILL` there is no way back but COLD.
 
-Tested in simulation: 48 tests, and 19 typed lines, most of them at a keyboard that sends the module's bytes. At the end the bench takes a whole
+Tested in simulation: 51 tests, and 19 typed lines, most of them at a keyboard that sends the module's bytes. At the end the bench takes a whole
 picture of 1280 x 720 dots, and `test.py` reads the 45 rows back from the dots, with their colours: they are what the serial port got.
 Eight mistakes put in on purpose: six were found at once (scrolling without the blank row, GONE ignored, KEY? without its PAUSE, ..), and the
 other two (a flashing cell left behind, "too many keys" taken as keys) after two tests had been made sharper.
@@ -634,7 +638,7 @@ removed directory's block not free, a name found by its beginning, ..) were all 
 - `ASM]` marks HERE as the target of a jump, so a call right before it stays a call at the `;`.
 - `LIT,` needs one byte less than `asm.py`'s LIT for some large numbers.
 
-Tested in simulation: 893 tests. For each of the 254 instructions up to four sets of operands, all registers and conditions, and the bytes that
+Tested in simulation: 896 tests. For each of the 254 instructions up to four sets of operands, all registers and conditions, and the bytes that
 `asm.py` makes of them; 40 random programs that begin anywhere in a line, for the line rule; code words that run; 37 wrong lines that must be refused.
 Eight mistakes put in on purpose (a cut that loses a byte, a jump over a line's end, `ASM]` without its mark, ..) were all found.
 COLD needs 1.8 million ticks more for it, 0.04 s at 50 MHz.
@@ -664,7 +668,7 @@ Each is tested in simulation before the next one.
 7. **Done** (2026-12-28): the word lists and the directories ("The word lists and the directories, as they are built"), the
    assembler in FORTH (`assembler.md`), and the block editor with `LIST+` (`editor.md`).
 8. **Done** (2026-12-28): floats, `PERF` ("The floats, as they are built").
-9. The devices' words, then the apps, guarded. **Done** (2026-12-28): the graphics (`graphics.md`), the sound (`sound.md`), the mouse (`mouse.md`), the serial devices with the timers, the interrupt inputs and the clock (`devices.md`), the network (`net.md`). To come: the apps.
+9. The devices' words, then the apps, guarded. **Done** (2026-12-28): the graphics (`graphics.md`), the sound (`sound.md`), the mouse (`mouse.md`), the serial devices with the timers, the interrupt inputs and the clock (`devices.md`), the network (`net.md`), the apps from the flo32 (`apps.md`), Scheme among them (`scheme.md`).
 
 ## The floats, as they are built
 

@@ -3,11 +3,13 @@
 //   +blocks=file goes on the card at block 1024 (4 KB each); +bad=n: the card's block n fails 4 times
 //   +card=file   the image     +type=file   what is typed (test.py makes it), pairs of bytes: 0 and a byte to send;
 //   1 and 0: wait for the next prompt, "> "; 2 and 1, 2 or 3: press or release S2, take the card out or put it in, change between SDHC and
-//   SDSC; 3 and a byte: from the keyboard's module; 4 and n: wait n milliseconds of FORTH; 5 and 0: the picture's clock starts, and the next
-//   whole picture goes into the file of +picture=, a line rrggbb for each dot. The end: a last prompt
+//   SDSC; 3 and a byte: from the keyboard's module; 4 and n: wait n milliseconds of FORTH; 5 and n: the picture's clock starts, and the next
+//   whole picture goes into the file of +picture= (n: with .n behind its name), a line rrggbb for each dot; n = 255: only the clock, but not before
+//   the screen has 640 x 480 dots; 6 and n: wait for n pictures. The end: a last prompt
 // The board's register says 5 MHz, so FORTH's millisecond has 5000 ticks, a tenth of a real one.
+//   +long=n: it stops after n ms, not 1200; one second is 50 million ticks
 //   +sound=file: the samples that go out     +net: the Ethernet module is there     +frames=file: the frames that go out, a line of hex each
-// What the computer says goes to the output. Simulated time is limited to 1.2 s, 60 million ticks; test.py judges.
+// What the computer says goes to the output. Simulated time is limited to 1.2 s, 60 million ticks, but for +long; test.py judges.
 `timescale 1ns/1ps
 module forth_tb;
     localparam BAUD = 5_000_000;                   // 10 ticks a bit, for a short simulation
@@ -77,7 +79,7 @@ module forth_tb;
     always @(posedge dut.video.pix) if (whole & dut.video.t_visible) begin
         $fwrite(picture, "%06x\n", dut.video.rgb);
         X = X + 1;
-        if (X == 1280 * 720) begin $fclose(picture); whole = 0; picture = 0; end
+        if (X == ((dut.video.clocks.pix_mode == 0) ? 640 * 480 : 1280 * 720)) begin $fclose(picture); whole = 0; picture = 0; end
     end
     // +sound=file: every sample that goes out (right, left), a line of 8 digits, from the first that is not 0 on
     integer heard = 0;
@@ -112,8 +114,13 @@ module forth_tb;
                 kbd = 1; #(bit_ns);
             end
             else if (typed[at] == 4) repeat (typed[at + 1]) #100_000;
+            else if (typed[at] == 6) repeat (typed[at + 1]) @(posedge dut.video.loaded);
             else if (typed[at] == 5) begin
-                if ($value$plusargs("picture=%s", name)) picture = $fopen(name, "w");
+                if (typed[at + 1] == 255) wait (dut.video.clocks.pix_mode == 0);
+                if (typed[at + 1] != 255 && $value$plusargs("picture=%s", name)) begin
+                    wait (picture == 0); X = 0;
+                    if (typed[at + 1] == 0) picture = $fopen(name, "w"); else begin $sformat(name3, "%0s.%0d", name, typed[at + 1]); picture = $fopen(name3, "w"); end
+                end
                 dut.video.clocks.still = 0;
             end
             else put(typed[at + 1]);
@@ -127,8 +134,9 @@ module forth_tb;
         #(bit_ns);
         if (tx !== 1) $display("<no stop bit>");
         if (g != 13) $write("%c", g);
-        if (g2 == 10 && g1 == ">" && g == " ") prompts = 1;
+        if ((g2 == 10 || g2 == "e") && g1 == ">" && g == " ") prompts = 1;       // "> ", and Scheme's "scheme> "
         $fflush;
     end
-    initial begin #1_200_000_000 done("TIME IS UP"); end
+    integer long = 1200;
+    initial begin if ($value$plusargs("long=%d", long)) ; repeat (long) #1_000_000; done("TIME IS UP"); end
 endmodule

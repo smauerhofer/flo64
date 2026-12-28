@@ -10,6 +10,8 @@
 #   make blocks FB=demo.fb FIRST=1024      source blocks for the card; type 1024 RECEIVE
 #   make system    source/file.fb, the directories, for the range SYSTEM; type 512 RECEIVE. COLD loads it then at every start
 #   make file FILE=song.mp3                any file for the directories; type 0 RECEIVE-FILE song.mp3
+#   make slides    the slideshows' letters and photos, build/entris.fnt, grenchen.fnt, grenchen.pic (apps.md)
+#   make apps      the games, pwm and Scheme in simulation (apps.md), APPS=shows the demo and the slideshows: below 30 minutes each; APPS="invaders chess" for some
 
 PYTHON ?= python
 PORT   ?= COM4
@@ -23,7 +25,7 @@ FILE   ?= song.mp3
 COMP   := ../computer
 SOURCE := forth.s memmap.inc core.fs tasks.fs wordlists.fs asm.fs float.fs perf.fs editor.fs screen.fs graphics.fs sound.fs keyboard.fs mouse.fs blocks.fs devices.fs net.fs
 
-.PHONY: all test bench send install blocks system file
+.PHONY: all test bench send install blocks system file slides apps
 all: build/forth.img
 
 build/forth.img: $(SOURCE) $(COMP)/asm.py $(COMP)/image.py
@@ -196,3 +198,18 @@ system:
 
 file:
 	$(PYTHON) $(COMP)/send.py --port $(PORT) $(FILE)
+
+# the apps in simulation: pictures in build/app_NAME_n.png
+APPS ?=
+apps: build/forth.img build/entris.fnt
+	$(MAKE) -C $(COMP) build/vl_forth/run build/boot3.hex build/font0.hex
+	$(PYTHON) apptest.py $(APPS)
+build/entris.fnt:
+	$(MAKE) slides
+
+# the slideshows' letters and photos (apps.md); needs Pillow
+slides:
+	mkdir -p build
+	$(PYTHON) tools/entris_font.py source/entris.fb build/entris.fnt
+	$(PYTHON) tools/entris_font.py --block 21100 source/grenchen.fb build/grenchen.fnt
+	$(PYTHON) tools/grenchen_pics.py build/grenchen.pic

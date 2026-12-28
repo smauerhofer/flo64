@@ -1,0 +1,179 @@
+flo32.fb: the vocabulary FLO32: flo32's screen for the apps that were written for it (apps.md): 640 x 480 pixels of 8 bits, 80 x 60 characters,
+32 sprites with 32 patterns of 16 x 16.
+
+  make blocks FB=source/flo32.fb FIRST=1080 PORT=COM4       then on the board: 1080 RECEIVE
+
+The apps LOAD block 1080 by themselves; so it must be there.
+
+@block title="FLO32: the screen" type=app
+// FLO32: flo32's screen on the flo64, for the apps from there
+[DEFINED] FLO32 [IF] \\S [THEN]           // loaded already: nothing
+DECIMAL
+VOCABULARY FLO32
+ALSO SYSTEM ALSO FLO32 DEFINITIONS
+
+LAST-KEYS CONSTANT KEYS-HELD   // the keyboard: held keys from +2 on
+$3C100000 CONSTANT PIXEL-RAM   // 480 lines of 640 bytes
+$3C500000 CONSTANT SPARE-RAM   // 3 MB for pictures: its second screen
+$3C800000 CONSTANT PATTERN-RAM
+
+// the screen as it was; SCREEN32 .. SCREEN-BACK
+VARIABLE WAS-COLS   VARIABLE WAS-ROWS   VARIABLE WAS-COLOURS
+: SCREEN32 ( -- )
+    COLUMNS WAS-COLS !  ROWS WAS-ROWS !  COLOURS @ WAS-COLOURS !
+    60-ROWS 8 G-MODE ;
+: SCREEN-BACK ( -- )
+    MOUSE-OFF SPRITES-OFF 0 G-MODE
+    WAS-COLS @ 160 = IF 160-COLUMNS ELSE
+    WAS-ROWS @ 60 = IF 60-ROWS ELSE 80-COLUMNS THEN THEN
+    WAS-COLOURS @ COLOURS !  CLS ;
+
+: FRAME-WAIT ( -- )  VSYNC ;
+: TEXT-CELL ( col row -- a )  ROW-ADDR SWAP 4 * + ;
+// a character's place shows text, or the graphics alone: a space then
+: T-XY ( col row -- )  0 -ROT LAYER-XY ;
+: G-XY ( col row -- )
+    2DUP 60 U< SWAP 80 U< AND IF TEXT-CELL $2020 SWAP W!
+    ELSE 2DROP THEN ;
+: T-COL ( col -- )  60 0 DO DUP I T-XY LOOP DROP ;
+: G-COL ( col -- )  60 0 DO DUP I G-XY LOOP DROP ;
+: T-ROW ( row -- )  80 0 DO I OVER T-XY LOOP DROP ;
+: G-ROW ( row -- )  80 0 DO I OVER G-XY LOOP DROP ;
+: TEXT ( -- )  0 LAYER-ALL ;
+@shadow
+SCREEN32     ( -- ) an app begins: 60-ROWS, 8 bits a pixel, both screens
+             empty; the characters are plain text until GRAPHIC
+SCREEN-BACK  ( -- ) and ends, also after an error: mouse, sprites,
+             graphics off, the colours and the columns as they were
+KEYS-HELD    ( -- a ) flo32's $770C00: the keyboard's last report, 8
+             bytes: +0 the shift keys .., +2 .. +7 the keys held down
+TEXT-CELL    ( col row -- a ) a character's 32 bits: the character, its
+             font and layer, the paper, the ink. For W@ and W!
+T-XY T-COL T-ROW  text there; the characters stay
+G-XY G-COL G-ROW  the graphics alone (flo32's LAYER 1). flo32 kept the
+             character unseen; here a space takes its place
+FRAME-WAIT   the next picture; the other tasks run
+
+SPARE-RAM is the second screen of G-MODE, which these apps do not use.
+Nothing comes from V-ALLOT, so V-EMPTY does no harm.
+@block title="FLO32: pixels, colours, fonts" type=part
+: P-HLINE ( x0 x1 y colour -- )  >R TUCK R> P-LINE ;
+: P-VLINE ( x y0 y1 colour -- )  >R >R OVER R> R> P-LINE ;
+: P-RECT ( x y w h colour -- )   // an outline
+    OVER 1 < 3 PICK 1 < OR IF 2DROP 2DROP DROP EXIT THEN
+    1 SWAP G-FRAME ;
+
+: PAL-START ( n1 n2 -- )   // the colours n1 .. n2 - 1 as after a reset
+    SWAP ?DO I START-COLOUR PALETTE I 4 * + W! LOOP ;
+// a colour's red and blue change places: $BBGGRR in the apps
+: BGR ( x -- x' )
+    DUP $FF00FF00 AND OVER 16 RSHIFT 255 AND OR
+    SWAP 255 AND 16 LSHIFT OR ;
+: PAL! ( bgr n -- )  SWAP BGR SWAP PAL! ;
+: START-COLOUR ( n -- bgr )  START-COLOUR BGR ;
+
+// BLIT: bytes from anywhere in the video memory onto the screen
+CREATE B-SRC 9 CELLS ALLOT
+VARIABLE B-DST   VARIABLE B-W   VARIABLE B-H   VARIABLE B-SS
+: >XY ( a -- x y )  PIXEL-RAM - 640 U/MOD ;
+: BLIT ( src dst w h sstride dstride -- )
+    DROP B-SS ! B-H ! B-W ! B-DST !
+    DUP PIXEL-RAM - 307200 U< IF >XY SCREENS -ROT ELSE
+      B-SS @ 4095 4095 0 B-SRC SURFACE!  B-SRC 0 0 THEN
+    B-W @ B-H @ B-DST @ >XY G-COPY ;
+: BFILL ( dst w h dstride colour -- )
+    NIP >R 2>R >XY 2R> R> G-RECT ;
+
+// the fonts. Font 0 as flo32 had it: 8 bytes a character
+CREATE FONT0 2048 ALLOT
+: FONT0@ ( -- )  256 0 DO 0 FONT-ADDR I 16 * +  FONT0 I 8 * +
+    OVER W@ OVER W!  4 + SWAP 4 + W@ SWAP W! LOOP ;   FONT0@
+: FONT! ( a f -- )   // 2048 bytes, as font f
+    FONT-ADDR 256 0 DO OVER I 8 * +  OVER I 16 * +
+    OVER W@ OVER W!  4 + SWAP 4 + W@ SWAP W! LOOP 2DROP ;
+@shadow
+P-HLINE ( x0 x1 y colour -- )  P-VLINE ( x y0 y1 colour -- )
+P-RECT  ( x y w h colour -- )  lines, both ends; an outline
+PAL-START ( n1 n2 -- )  colours of the palette as after a reset
+PAL!    ( bgr n -- )  START-COLOUR ( n -- bgr )  flo32 has blue on top,
+        $BBGGRR; the flo64's palette red
+BLIT    ( src dst w h sstride dstride -- ) a rectangle of bytes. dst is
+        an address in PIXEL-RAM, src too (they may overlap) or in
+        SPARE-RAM. The blitter does it while the program goes on:
+        BLIT-WAIT before C@ or C! there
+BFILL   ( dst w h dstride colour -- ) fills one in PIXEL-RAM
+FONT0   ( -- a ) a copy of font 0, 8 bytes a character: for big letters
+FONT!   ( a f -- ) 256 characters of 8 bytes become font f (5 .. 7 are
+        free). The flo64's fonts have 16 bytes a character, and only
+        whole words can be stored there
+@block title="FLO32: sprites, the mouse" type=part
+// 32 patterns of 16 x 16 bytes, a line each 32 bytes
+: PATTERN ( p -- a )  31 AND 512 * PATTERN-RAM + ;
+: PATTERN! ( a p -- )
+    PATTERN 16 0 DO OVER I 16 * + OVER I 32 * + 16 MOVE LOOP 2DROP ;
+: PATTERN-FILL ( colour p -- )  PATTERN 512 ROT FILL ;
+: PATTERN-PIXEL! ( colour c r p -- )
+    PATTERN SWAP 15 AND 32 * + SWAP 15 AND + C! ;
+: (PROW) ( a n row p -- )   // # white, + black
+    2SWAP 16 MIN 0 ?DO                          ( row p a )
+        DUP I + C@
+        DUP 35 = $F0 AND  SWAP 43 = $0F AND  OR
+        ?DUP IF I 4 PICK 4 PICK PATTERN-PIXEL! THEN
+    LOOP  DROP 2DROP ;
+
+// a sprite's LOOK: its pattern and these bits, 16 above the flo64's
+$10000 CONSTANT S-ON
+$100000 CONSTANT S-HFLIP   $200000 CONSTANT S-VFLIP
+$400000 CONSTANT S-X2      $1000000 CONSTANT S-Y2
+CREATE M-SURF 9 CELLS ALLOT
+CREATE LOOKS 32 CELLS ALLOT   LOOKS 32 CELLS ERASE
+: SPRITE-LOOK@ ( n -- look )  31 AND CELLS LOOKS + @ ;
+: SPRITE-LOOK! ( look n -- )
+    31 AND 2DUP CELLS LOOKS + !
+    S-CTRL @ 1 AND 0= IF S-CTRL @ 1 OR S-CTRL! THEN
+    OVER PATTERN OVER SPR 4 + W!  32 OVER SPR 12 + W!
+    SWAP 16 RSHIFT $FF000000 OR  SWAP LOOK W! ;
+: SPRITE ( x y p n -- )
+    >R 31 AND S-ON OR R@ SPRITE-LOOK! R> SPRITE-XY ;
+: SPRITE-PATTERN ( p n -- )
+    DUP >R SPRITE-LOOK@ -32 AND SWAP 31 AND OR R> SPRITE-LOOK! ;
+: SPRITE-SET ( x n -- )  TUCK SPRITE-LOOK@ OR SWAP SPRITE-LOOK! ;
+: SPRITE-CLEAR ( x n -- )
+    TUCK SPRITE-LOOK@ SWAP INVERT AND SWAP SPRITE-LOOK! ;
+: SPRITE-ON ( n -- )  S-ON SWAP SPRITE-SET ;
+: SPRITE-OFF ( n -- )  S-ON SWAP SPRITE-CLEAR ;
+: SPRITES-OFF ( -- )  LOOKS 32 CELLS ERASE SPRITES-OFF ;
+: COLLISIONS ( -- ss sb )  COLLISIONS G-HITS W@ G-HITS 16 + W@ ;
+
+: MOUSE-POINTER ( p hx hy -- )   // pattern 31: the arrow
+    ROT DUP 31 = IF DROP ARROW ELSE
+      PATTERN 32 16 16 0 M-SURF SURFACE!  M-SURF THEN
+    -ROT MOUSE-POINTER ;
+: MOUSE-FLAGS ( -- a )  MOUSE-VARS ;
+
+VARIABLE B-WAS                 // the buttons at the last look
+: BUTTON? ( n -- f )           // n: 1 S1, 2 S2
+    1 SWAP 1- LSHIFT  $70000008 W@ OVER AND      ( bit now )
+    DUP B-WAS @ INVERT AND >R
+    SWAP INVERT B-WAS @ AND OR B-WAS !  R> 0<> ;
+: A-TASK ( xt -- task )  UNNAMED ;
+ONLY FORTH DEFINITIONS
+@shadow
+PATTERN ( p -- a )  PATTERN! ( a p -- )  PATTERN-FILL ( colour p -- )
+PATTERN-PIXEL! ( colour c r p -- )  the patterns 0 .. 31
+(PROW)  ( a n row p -- ) a row of a pattern from a string
+SPRITE-LOOK! ( look n -- )  SPRITE-LOOK@ ( n -- look )  a sprite's
+        pattern with S-ON S-HFLIP S-VFLIP S-X2 S-Y2, by OR; LOOKS
+        keeps them, as the flo64 has an address in place of a number
+SPRITE SPRITE-PATTERN SPRITE-SET SPRITE-CLEAR SPRITE-ON SPRITE-OFF
+SPRITES-OFF  as on the flo32. SPRITE-XY, SPRITES-HOLD, SPRITES-SHOW are
+        the flo64's own
+COLLISIONS ( -- ss sb ) which sprites met another one, which the
+        background, since the last time: a bit each
+MOUSE-POINTER ( p hx hy -- ) pattern p is the mouse's pointer
+MOUSE-FLAGS ( -- a ) bit 0 the mouse is followed, 1 its pointer shown
+BUTTON? ( n -- f ) the board's button n went down since the last look
+A-TASK  ( xt -- task ) a new task, which .TASKS shows with xt's name;
+        then ACTIVATE, KILL as with TASK's
+
+Sprite 0 is the mouse's pointer while that is shown.

@@ -1,0 +1,1335 @@
+grenchen.fb: a slideshow for the city of Grenchen (grenchen.ch), with
+photos from its web site, its own drawings and animations, the letters
+smooth (anti-aliased) as in the Entris slideshow.
+
+  make blocks FB=source/grenchen.fb FIRST=21000 PORT=COM4
+  on the board:  21000 RECEIVE   then  21000 LOAD  (loads and starts it)
+
+The letters: an outline font that the PC renders (tools/entris_font.py,
+Pillow), at block 21100 (about 40 blocks):
+  python tools/entris_font.py --block 21100 \
+         source/grenchen.fb build/grenchen.fnt
+  make file FILE=build/grenchen.fnt PORT=COM4
+  on the board:  21100 RECEIVE
+Again when a string gets a character the font has not yet.
+
+The photos: fetched from grenchen.ch, cut and reduced to 96 colours each
+on the PC (tools/grenchen_pics.py), at block 21200 (about 220 blocks):
+  python tools/grenchen_pics.py build/grenchen.pic
+  make file FILE=build/grenchen.pic PORT=COM4
+  on the board:  21200 RECEIVE
+
+Twelve slides: the title (a view of the city), the key figures (counted
+up), the watch city (a clock running), the history (a time line), the
+economy (a photo, bars growing), the Tissot Velodrome (riders round a
+track), the airport (planes, helicopter, gliders), nature (the Witi, the profile
+up to the Obergrenchenberg), culture, the Jura-Sternwarte (stars
+twinkling), the awards (badges growing) and the contact; then from the start again. A key: the next slide, Left: the one
+before, S2 or P: pause (again: on), ESC: the end. GRENCHEN starts it
+again. The bottom row: grenchen.ch, the links of culture, companies and
+businesses of Grenchen scrolling by, the page; the scrolling is a task
+of its own (SCROLLING): it never pauses, the end of the show KILLs it.
+Its words are in the vocabulary GRENCHENV, GRENCHEN itself in FORTH.
+
+The texts, figures and photos are from grenchen.ch and, for slide 10,
+jurasternwarte.ch (12/2026).
+
+These lines, before the first @block, are a comment: they stay on the PC.
+
+@block title="Grenchen" type=app
+// Grenchen, a slideshow: the vocabulary, the keys, the time
+[DEFINED] GRENCHEN [IF] GRENCHEN \\S [THEN]   // loaded: only started
+DECIMAL
+VOCABULARY GRENCHENV
+[UNDEFINED] FLO32 [IF] 1080 LOAD [THEN]
+ALSO FLO32 ALSO GRENCHENV DEFINITIONS
+
+12 CONSTANT #SLIDES
+VARIABLE SLIDE                      // the slide shown, 0 .. 11
+VARIABLE E-QUIT  VARIABLE E-NEXT  VARIABLE E-STEP  VARIABLE SEED
+VARIABLE E-PAUSED                   // S2 or P: the show stands still
+VARIABLE 'HINT                      // shows the pause (HINT, later)
+
+: TOGGLE ( -- )  E-PAUSED @ 0= E-PAUSED !  'HINT @ EXECUTE ;
+: E-KEY ( -- )   // S2, P: pause; ESC: the end, Left: back, else on
+    2 BUTTON? IF TOGGLE THEN               // the button S2
+    KEY? 0= IF EXIT THEN
+    EKEY
+    DUP 32 OR [CHAR] p = IF DROP TOGGLE EXIT THEN  // P or p: pause
+    DUP 27 = IF TRUE E-QUIT ! THEN
+    K-LEFT = IF -1 ELSE 1 THEN E-STEP !  TRUE E-NEXT ! ;
+: WAIT ( n -- )   // n frames (60 a second), not counted while paused;
+    E-NEXT @ IF DROP EXIT THEN          // a key ends it
+    FRAMES @ SWAP                         ( last n )
+    BEGIN DUP 0>  E-NEXT @ 0= AND WHILE
+        PAUSE E-KEY
+        FRAMES @ DUP >R ROT -              ( n frames-gone )
+        E-PAUSED @ IF DROP ELSE - THEN  R> SWAP
+    REPEAT 2DROP ;
+: NEXT? ( -- f )  E-NEXT @ ;
+: RND ( n -- u )   // a random number 0 .. n-1
+    SEED @ 1103515245 * 12345 + DUP SEED !
+    15 RSHIFT 65535 AND SWAP MOD ;
+@shadow
+The first line guards the app: when GRENCHEN is there already (the app
+is loaded), a second LOAD only starts it (\\S: no more of the LOAD).
+
+21000 LOAD loads the show (21002, 21004, ... through the chain) and
+starts it with the last line of the last block.
+
+#SLIDES  the number of slides
+SLIDE    the slide shown (0 .. #SLIDES - 1)
+E-QUIT   ESC was pressed: the show ends
+E-NEXT   a key was pressed: this slide ends (every WAIT after it in
+         the slide returns at once, its loops LEAVE)
+E-STEP   where the key goes: 1 the next slide, -1 (Left) the one before
+E-PAUSED S2 or P was pressed (an odd number of times): WAIT counts no
+         frames, so the slide and its animation stand still. The
+         scrolling text is a task of its own: it goes on
+'HINT    the xt of HINT (defined later): the pause shown in the bottom
+         row
+TOGGLE   ( -- ) pause, or go on: E-PAUSED toggled, shown (HINT)
+E-KEY    ( -- ) the button S2 pressed (BUTTON?): TOGGLE; a key? it is
+         taken (EKEY): P (or p) TOGGLE; any other key sets the three
+WAIT     ( n -- ) waits for n frames (60 a second), a key ends it;
+         the other tasks (the scrolling text) run meanwhile (PAUSE)
+NEXT?    ( -- f ) the slide is to end
+RND      ( n -- u ) a random number 0 .. n-1 (a linear congruential
+         generator, seeded from FRAMES)
+
+@block title="Grenchen: colours" type=part
+// the show's colours: 128 .. 151 a blue, dark to light, 152 .. 159
+// eight more; 160 .. 255 the photo's own (PICTURE); 14 .. 127 below
+128 CONSTANT BLUE
+152 CONSTANT WHITE   153 CONSTANT GOLD    154 CONSTANT RED
+155 CONSTANT SKY     156 CONSTANT GREEN   157 CONSTANT SILVER
+158 CONSTANT LIGHT   159 CONSTANT DARK
+14 CONSTANT MEADOW   15 CONSTANT GREY
+
+: RGB ( r g b -- x )  16 LSHIFT SWAP 8 LSHIFT OR OR ;  // $00BBGGRR
+CREATE RGBS 256 CELLS ALLOT        // the palette as the show has it
+: MIRROR ( x n -- )  CELLS RGBS + ! ;
+: COLOUR! ( x n -- )  2DUP PAL! MIRROR ;
+: MIX ( a b i -- c )  >R OVER - R> * 23 / + ;    // a .. b, i of 23
+: BLUE-I ( i -- x )
+    >R  6 58 R@ MIX  16 120 R@ MIX  34 200 R> MIX  RGB ;
+
+: RESTORE ( -- )  14 256 PAL-START ;      // the palette's as before
+: DEFAULTS ( -- )   // RGBS: the palette as the computer starts it
+    256 0 DO I START-COLOUR I MIRROR LOOP ;
+CREATE ACCENTS  $F8F8F8 , $28B4F0 , $2F28D7 , $F0B45A , $50B450 ,
+    $C8BEB4 , $F0E6DC , $1E0F0A ,
+// the colours of the letters' smooth edges: steps from a ground to a
+// letter's colour, for BLENDED to find
+VARIABLE RN  VARIABLE RG  VARIABLE RC  // the entry; ground, letter
+: PART-I ( i shift -- v )   // a part: red 0, green 8, blue 16
+    >R  RG @ R@ RSHIFT 255 AND  RC @ R> RSHIFT 255 AND
+    OVER -  ROT * 9 / + ;
+: EDGE-I ( i -- x )
+    DUP 0 PART-I  OVER 8 PART-I  ROT 16 PART-I  RGB ;
+: EDGE ( ground letter -- )   // 8 steps into the entries RN ..
+    CELLS RGBS + @ RC !  CELLS RGBS + @ RG !
+    9 1 DO  I EDGE-I RN @ COLOUR!  1 RN +!  LOOP ;
+CREATE GROUNDS  BLUE 3 + , BLUE 15 + , BLUE 21 + ,
+CREATE LETTERS  WHITE , GOLD , SILVER , SKY ,
+: EDGES ( -- )   // the entries 16 .. 127
+    16 RN !  4 0 DO 3 0 DO
+        GROUNDS I CELLS + @  LETTERS J CELLS + @  EDGE
+    LOOP LOOP  RED WHITE EDGE  GREEN WHITE EDGE ;
+: BRAND ( -- )   // the show's colours into the palette (and RGBS)
+    DEFAULTS
+    24 0 DO I BLUE-I BLUE I + COLOUR! LOOP
+    8 0 DO I CELLS ACCENTS + @ WHITE I + COLOUR! LOOP
+    $007F00 MEADOW COLOUR!  $777777 GREY COLOUR!  EDGES ;
+@shadow
+The palette (../display/tools/make_palette.py): colour $VH has the
+brightness V and the hue H (0 grey); an entry is $AABBGGRR (red in the
+low byte, the alpha in the high one: PAL! makes it 255, solid).
+
+The show keeps 0 .. 13 and takes the rest:
+MEADOW GREY      14, 15: the ground under the profile, a dim star
+16 .. 127        the letters' edges (EDGES): 8 steps from each of three
+                 blues (the bottom row's, a panel's, the background's
+                 light end) to WHITE GOLD SILVER SKY, and from RED and
+                 GREEN to WHITE (the badges)
+BLUE + 0 .. 23   #06101F .. #3A78C8, dark to light (the background)
+WHITE GOLD RED SKY GREEN SILVER LIGHT DARK   152 .. 159
+160 .. 255       the 96 colours of the photo on the slide (PICTURE)
+and at the end puts the start's colours back (RESTORE).
+
+RGB      ( r g b -- x ) a palette entry
+RGBS     the palette as the show has it, for the smooth letters (they
+         look for the colours between two others: BLENDED)
+MIRROR   ( x n -- ) entry n of RGBS;  COLOUR! ( x n -- ) both
+MIX      ( a b i -- c ) the step i of 23 from a to b
+BLUE-I   ( i -- x ) step i of the blue
+EDGE     ( ground letter -- ) the 8 colours between two others into
+         the entries RN, RN + 1, ..;  EDGE-I ( i -- x ) one of them,
+         PART-I ( i shift -- v ) a part of it
+EDGES    ( -- ) all of them: the start's palette has no soft colours
+         between the grounds and the letters
+RESTORE  ( -- ) the entries 14 .. 255 as the computer starts them
+ACCENTS  the colours 152 .. 159
+DEFAULTS ( -- ) RGBS as make_palette.py has the palette
+BRAND    ( -- ) RGBS, and all these colours into the palette
+
+@block title="Grenchen: the font" type=part
+// the smooth font: tools/entris_font.py renders it on the PC (16
+// levels a pixel), RECEIVE puts it at GFONT-BLOCK, GFONT-LOAD in GFONT
+21100 CONSTANT GFONT-BLOCK            // its first block
+64 CONSTANT #GFONT-MAX                // its blocks at most
+CREATE GFONT  #GFONT-MAX 4096 * ALLOT
+VARIABLE GFONT-OK
+: W@ ( a -- u )  DUP C@ SWAP 1+ C@ 8 LSHIFT OR ;   // 16 bits, LE
+: SW@ ( a -- n )  W@ DUP 32767 > IF 65536 - THEN ; // signed
+: L@ ( a -- u )  DUP W@ SWAP 2 + W@ 16 LSHIFT OR ; // 32 bits
+: GFONT-LOAD ( -- )   // the font from the card into GFONT, once
+    GFONT-OK @ IF EXIT THEN
+    GFONT-BLOCK BLOCK GFONT 4096 MOVE
+    GFONT L@ 825247301 <>                         // "EF01"
+    ABORT" Grenchen: no font at block 21100 (tools/entris_font.py)"
+    GFONT 10 + L@ 4095 + 4096 /  DUP #GFONT-MAX >
+    ABORT" Grenchen: the font is too big"
+    1 ?DO GFONT-BLOCK I + BLOCK  GFONT I 4096 * +  4096 MOVE LOOP
+    TRUE GFONT-OK ! ;
+
+VARIABLE GTAB  VARIABLE GBASE      // the size in use: glyphs, base
+: SIZE-REC ( i -- a )  16 * 14 + GFONT + ;
+: USE-REC ( a -- )  DUP 4 + W@ GBASE !  8 + L@ GFONT + GTAB ! ;
+: USE-SIZE ( s -- )   // the font's size for the scale s (1 2 3 5 6)
+    GFONT 4 + W@ 0 ?DO
+        I SIZE-REC W@ OVER = IF DROP I SIZE-REC USE-REC UNLOOP EXIT THEN
+    LOOP DROP  0 SIZE-REC USE-REC ;
+: GENTRY ( c -- e )  32 - 0 MAX 223 MIN 16 * GTAB @ + ;
+: ADVANCE ( c -- w )  GENTRY W@ ;
+@shadow
+The same font as the Entris slideshow's (its format there, in the
+block "Entris: the font"), made from this file's strings: Segoe UI,
+bold for the big sizes, 16 levels of coverage a pixel, in 5 sizes:
+  scale 1: 13 pixels (the small text)   2: 21   3: 31   5: 50   6: 60
+The PC sends it (an image) and RECEIVE puts it at 21100, 21101, ...;
+GFONT-LOAD copies it into GFONT when the show starts the first time.
+
+W@ SW@ L@  ( a -- n ) 16 bits, 16 bits signed, 32 bits, little-endian
+GFONT-LOAD  ( -- ) the font into GFONT (not again once there); no font:
+         ABORT"
+GTAB GBASE  the size in use: its table, its baseline below BY
+SIZE-REC ( i -- a ) the record of size i;  USE-REC ( a -- ) use it
+USE-SIZE ( s -- ) use the size made for the scale s (else the first)
+GENTRY   ( c -- e ) c's entry in the table (32 .. 255)
+ADVANCE  ( c -- w ) how far c moves the pen
+
+@block title="Grenchen: blending" type=part
+// smooth edges: a pixel of coverage a (1 .. 14) gets the colour of
+// 0 .. 159 nearest to a / 15 of the letter's colour over what is
+// there; worked out once for each colour under a letter, then kept
+CREATE FGS 16 ALLOT   VARIABLE #FG   VARIABLE SLOT  // letters' colours
+CREATE KNOWN 4096 ALLOT          // background * 16 + slot: worked out
+CREATE BLENDS 65536 ALLOT        // (background * 16 + slot) * 16 + a
+CODE NEAREST ( r g b -- n )   // the fixed colour nearest to r g b
+    R2 T MOVR, DROP,  R1 T MOVR, DROP,  R0 T MOVR, DUP,
+    R3 RGBS LDA,  R4 0 MOVI2,  R5 1 30 LSHIFT LDA,  R6 0 MOVI2,
+    R9 160 LDA,
+    BEGIN,
+        R7 R3 1 LDRB3,  R7 R1 SUB2,  T R7 MOVR,  S T MOVR,  MUL,
+        2 LSLI,  R8 T MOVR,                               // 4 dg^2
+        R8 R5 CMP2,  LO IF,
+            R7 R3 LDRB,  R7 R0 SUB2,  T R7 MOVR,  S T MOVR,  MUL,
+            1 LSLI,  R8 T ADDR,                       // 2 dr^2
+            R7 R3 2 LDRB3,  R7 R2 SUB2,  T R7 MOVR,  S T MOVR,  MUL,
+            R8 T ADDR,  R8 T ADDR,  R8 T ADDR,            // 3 db^2
+            R8 R5 CMP2,  LO IF,  R5 R8 MOV2,  R6 R4 MOV2,  THEN,
+        THEN,
+        R3 8 ADDI2,  R4 INCR,  R4 R9 CMP2,
+    EQ UNTIL,  T R6 MOVR,  NIP,  RET,
+END-CODE
+: MIX15 ( a b i -- c )  >R OVER - R> * 15 / + ;
+VARIABLE KB  VARIABLE KF               // background, letter: colours
+: PART ( shift i -- c )   // a part (red 0, green 8, blue 16) mixed
+    >R  KB @ OVER RSHIFT 255 AND  KF @ ROT RSHIFT 255 AND  R> MIX15 ;
+: WORK-OUT ( k -- )   // the 14 mixes of background k/16, slot k&15
+    DUP 4 RSHIFT CELLS RGBS + @ KB !
+    DUP 15 AND FGS + C@ CELLS RGBS + @ KF !
+    15 1 DO
+        0 I PART  8 I PART  16 I PART  NEAREST
+        OVER 16 * I + BLENDS + C!
+    LOOP
+    1 SWAP KNOWN + C! ;
+: FG-SLOT ( c -- slot )   // c's place in FGS (16 at most)
+    #FG @ 0 ?DO DUP FGS I + C@ = IF DROP I UNLOOP EXIT THEN LOOP
+    #FG @ 16 < IF  FGS #FG @ + C!  #FG @  1 #FG +!  EXIT THEN
+    FGS 15 + C!                                  // full: the last one
+    256 0 DO 0 I 16 * 15 + KNOWN + C! LOOP  15 ;
+: BLENDED ( bg a -- c )   // the colour of coverage a over bg
+    SWAP 16 * SLOT @ +  DUP KNOWN + C@ 0= IF DUP WORK-OUT THEN
+    16 * + BLENDS + C@ ;
+: FORGET-BLENDS ( -- )  0 #FG !  KNOWN 4096 0 FILL ;
+FORGET-BLENDS
+@shadow
+As in the Entris slideshow: an edge pixel that the letter covers by
+a / 15 gets the colour of the palette nearest to the mix of the
+letter's colour and the pixel's colour under it; the 14 mixes of a
+pair (background, letter colour) are worked out the first time the
+pair comes up and kept in BLENDS (64 KB).
+Only the fixed colours 0 .. 159 are searched: the photos' 160 .. 255
+change from slide to slide, and the scrolling text, drawn once at the
+start, must keep its colours. A new photo makes the mixes over its
+colours wrong: PICTURE forgets them all (FORGET-BLENDS).
+FGS #FG  the letters' colours seen so far (16 at most: then the 16th
+         place is reused); SLOT the place of the colour in use
+KNOWN    a byte for each pair: its mixes are in BLENDS
+BLENDS   the mixes: (background * 16 + slot) * 16 + a
+NEAREST  ( r g b -- n ) the colour of 0 .. 159 (RGBS) nearest to r g b:
+         the least 2 dr^2 + 4 dg^2 + 3 db^2. In machine code: a letter
+         over a photo needs it 1000 times. The green part first: when
+         that alone is too far, the others need not be looked at
+MIX15    ( a b i -- c ) a + (b - a) i / 15
+KB KF    the background's and the letter's colour (RGB) worked on
+PART     ( shift i -- c ) one part of them mixed, i of 15
+WORK-OUT ( k -- ) the mixes 1 .. 14 of pair k, KNOWN set
+FG-SLOT  ( c -- slot ) the place of the letters' colour c in FGS
+BLENDED  ( bg a -- c ) the colour for coverage a over bg (SLOT's)
+FORGET-BLENDS ( -- ) nothing known
+
+@block title="Grenchen: letters" type=part
+// letters: the font's glyphs drawn smooth into the pixels
+VARIABLE BX  VARIABLE BY  VARIABLE BS  VARIABLE BC
+VARIABLE GW  VARIABLE GH  VARIABLE GD  VARIABLE GRB  VARIABLE GP
+VARIABLE CANVAS  VARIABLE CW  VARIABLE CH    // where letters go
+: ON-SCREEN ( -- )  PIXEL-RAM CANVAS !  640 CW !  480 CH ! ;
+: PIX ( a addr -- )   // coverage a (1 .. 15) at the pixel addr
+    OVER 15 = IF NIP BC @ SWAP C! EXIT THEN
+    DUP C@ ROT BLENDED SWAP C! ;
+: ROWS ( -- )   // the glyph's pixels: 2 a byte, the high half first
+    GH @ 0 ?DO
+        GD @ I GRB @ * +  GP @ I CW @ * +            ( src dst )
+        GW @ 0 ?DO
+            OVER I 2/ + C@  I 1 AND IF 15 AND ELSE 4 RSHIFT THEN
+            ?DUP IF OVER I + PIX THEN
+        LOOP 2DROP
+    LOOP ;
+: FITS? ( x y -- x y f )   // the glyph lies on the canvas
+    OVER 0< OVER 0< OR 0=
+    2 PICK GW @ + CW @ >  2 PICK GH @ + CH @ >  OR 0= AND ;
+: GLYPH ( c -- )   // c at BX (left), BY (the capitals' top); BX on
+    GENTRY >R
+    R@ 6 + W@ GW !  R@ 8 + W@ GH !  R@ 12 + L@ GFONT + GD !
+    GW @ 1+ 2/ GRB !
+    BX @ R@ 2 + SW@ +  BY @ GBASE @ + R@ 4 + SW@ +       ( x y )
+    R> W@ BX +!
+    FITS? IF CW @ * + CANVAS @ + GP ! ROWS ELSE 2DROP THEN ;
+: SETUP ( -- )  BS @ USE-SIZE  BC @ FG-SLOT SLOT !
+    BLIT-WAIT ;
+: (BIG) ( a n -- )  SETUP 0 ?DO DUP I + C@ GLYPH LOOP DROP ;
+: WIDTH ( a n -- w )   // the string's width at the size BS
+    BS @ USE-SIZE  0 SWAP 0 ?DO OVER I + C@ ADVANCE + LOOP NIP ;
+: BIG ( a n x y s c -- )  BC ! BS ! BY ! BX ! (BIG) ;
+: INBOX ( a n x w y s c -- )   // centred between x and x + w
+    BC ! BS ! BY !  >R >R 2DUP WIDTH R> R> ROT - 2/ + BX ! (BIG) ;
+: CBIG ( a n y s c -- )  >R >R >R 0 640 R> R> R> INBOX ;
+VARIABLE SBY  VARIABLE SBS  VARIABLE SBC
+: SBIG ( a n y s c -- )   // centred, with a shadow down right
+    SBC ! SBS ! SBY !  SBS @ 2/ 1 MAX >R
+    2DUP R@ 640 SBY @ R> + SBS @ DARK INBOX
+    0 640 SBY @ SBS @ SBC @ INBOX ;
+: SAY ( a n x y c -- )  1 SWAP BIG ;     // the small text
+: CSAY ( a n y c -- )  1 SWAP CBIG ;
+
+: N>S ( u -- a n )  0 <# #S #> ;
+: THOUS ( u -- a n )   // 19011: 19'011
+    DUP 1000 < IF N>S EXIT THEN  0 <# # # # [CHAR] ' HOLD #S #> ;
+@shadow
+The letters are drawn into the pixels (PIXEL-RAM), not the text: they
+lie on the pictures; a pixel the glyph covers wholly gets the colour
+BC, an edge pixel a mix with what is under it (BLENDED). The scrolling
+text is drawn into its own strip (CANVAS).
+CANVAS CW CH  where the letters go: an address, its width (a line's
+         bytes) and height;  ON-SCREEN ( -- ) the screen
+BX BY    where the next letter goes: its left, the capitals' top
+BS BC    its size (the scale: 1 2 3 5 6, USE-SIZE) and colour
+GW GH GD GRB GP  the glyph drawn: width, height, its pixels, bytes a
+         row, the canvas' address of its top left
+PIX      ( a addr -- ) a pixel of coverage a (1 .. 15)
+ROWS     ( -- ) the glyph's pixels, 0 (nothing) skipped
+FITS?    ( x y -- x y f ) the glyph lies wholly on the canvas (else it
+         is not drawn)
+GLYPH    ( c -- ) a letter at BX BY + the baseline, then BX on by its
+         advance (the size and colour set by SETUP)
+SETUP    ( -- ) the size BS and the colour BC in use
+(BIG)    ( a n -- ) a string at BX BY
+WIDTH    ( a n -- w ) a string's width in pixels at the size BS
+BIG      ( a n x y s c -- ) a string at x y, scale s, colour c
+INBOX    ( a n x w y s c -- ) a string centred between x and x + w
+CBIG     ( a n y s c -- ) a string centred in the screen's width
+SBIG     ( a n y s c -- ) the same with a dark shadow down right
+SAY CSAY ( a n x y c -- ) ( a n y c -- ) the small text (scale 1)
+
+N>S      ( u -- a n ) a number as text
+THOUS    ( u -- a n ) with a ' between the thousands: 19'011
+
+@block title="Grenchen: shapes" type=part
+// shapes: the background, discs, panels; the sine in 60ths
+VARIABLE CX  VARIABLE CY  VARIABLE SC  VARIABLE SR
+: GRAD ( c0 -- )   // rows 0 .. 451: colours c0 .. c0+23, top to bottom
+    452 0 DO  DUP I 24 * 452 / +  0 639 ROT I SWAP P-HLINE  LOOP DROP ;
+: DISC ( xc yc r c -- )   // a filled circle
+    SC ! SR ! CY ! CX !
+    SR @ 1+ SR @ NEGATE DO
+        SR @  BEGIN DUP DUP * I DUP * + SR @ DUP * > WHILE 1- REPEAT
+        CX @ OVER - SWAP CX @ +  CY @ I +  SC @ P-HLINE
+    LOOP ;
+BLUE 15 + CONSTANT PANEL-C          // a panel's colour
+: PANEL ( x y w h -- )   // a box: PANEL-C, a sky blue outline
+    2OVER 2OVER PANEL-C G-RECT  SKY P-RECT ;
+
+CREATE QSIN  0 C, 10 C, 21 C, 31 C, 41 C, 50 C, 59 C, 67 C,
+    74 C, 81 C, 87 C, 91 C, 95 C, 98 C, 99 C, 100 C,
+: Q ( i -- n )  DUP 15 > IF 30 SWAP - THEN QSIN + C@ ;  // 0 .. 29
+: SIN60 ( i -- n )   // the sine of i 60ths of a turn, * 100
+    60 MOD DUP 0< IF 60 + THEN
+    DUP 30 < IF Q ELSE 30 - Q NEGATE THEN ;
+: COS60 ( i -- n )  15 + SIN60 ;
+@shadow
+CX CY SC SR  the circle DISC draws: its centre, colour, radius
+GRAD     ( c0 -- ) the screen above the bottom row (0 .. 451), a line
+         at a time (P-HLINE), the 24 colours c0 .. c0 + 23 from the top
+         to the bottom
+DISC     ( xc yc r c -- ) a filled circle: for each line dy its half
+         width (the largest x with x*x + dy*dy <= r*r)
+PANEL-C  the colour of a panel: a solid ground for the animations,
+         where they can blank what they drew (the gradient cannot)
+PANEL    ( x y w h -- ) a box in PANEL-C, its outline SKY
+
+QSIN     the sine of 0, 1, .. 15 60ths of a turn (6 degrees each), * 100
+Q        ( i -- n ) the sine of 0 .. 29 60ths: rising, then falling
+SIN60 COS60  ( i -- n ) the sine and cosine of i 60ths of a turn,
+         times 100 (any i: taken modulo 60)
+
+@block title="Grenchen: frame, tiles" type=part
+// every slide: its background, its title, the bottom row; the tiles
+BLUE 3 + CONSTANT BAR-C             // the bottom row's colour
+130 CONSTANT WX   426 CONSTANT WW   // the scrolling text's window:
+456 CONSTANT WY                     // left, width, top
+: HEAD ( a n -- )   // the title, big, a gold line under it
+    24 3 WHITE SBIG  220 60 200 3 GOLD G-RECT ;
+: BAR ( -- )   // the whole bottom row (at the start, once)
+    0 452 640 28 BAR-C G-RECT  0 639 452 SKY P-HLINE ;
+: HINT ( -- )   // the pause: two gold bars right of the text
+    562 458 18 16 BAR-C G-RECT
+    E-PAUSED @ IF 565 460 4 12 GOLD G-RECT  572 460 4 12 GOLD G-RECT
+    THEN ;
+' HINT 'HINT !
+: FOOT ( -- )   // the bottom row but the scrolling text's window
+    0 453 WX 27 BAR-C G-RECT  S" grenchen.ch" 12 462 WHITE SAY
+    WX WW + 453  640 WX WW + -  27 BAR-C G-RECT
+    HINT  SLIDE @ 1+ N>S 586 462 WHITE SAY
+    [CHAR] / GLYPH  #SLIDES N>S (BIG) ;
+: FRAME ( a n -- )  BLUE GRAD  HEAD FOOT ;
+
+VARIABLE X0  VARIABLE Y0            // a tile's top left corner
+: POS ( n -- )   // tile n of 3 x 2 (0 .. 5)
+    3 /MOD 170 * 100 + Y0 !  205 * 15 + X0 ! ;
+: TILE ( n -- )  POS  X0 @ Y0 @ 190 150 PANEL ;
+: BOXT ( a n dy s c -- )   // text centred in the tile, dy down
+    >R >R  Y0 @ + >R  X0 @ 190 R> R> R> INBOX ;
+: TL ( a n dy -- )  1 SILVER BOXT ;          // a line of it
+: COL ( a n y c -- )  420 -ROT SAY ;         // the right column
+: CAP ( a n y c -- )  16 -ROT SAY ;          // under the photo
+@shadow
+BAR-C    the bottom row's colour
+WX WW WY the scrolling text's window: its left, width, top (20 rows)
+HEAD     ( a n -- ) a slide's title at the top, 3 times as big, with
+         a shadow, a gold line under it
+BAR      ( -- ) the bottom row (452 .. 479) whole, at the start of the
+         show; then only FOOT draws there, and the task SCROLLING
+HINT     ( -- ) the pause: two gold bars between the scrolling text
+         and the page while the show stands still; E-KEY calls it
+         (through 'HINT) when S2 or P is pressed
+FOOT     ( -- ) the bottom row left and right of the scrolling text's
+         window (never over it: the task draws there): grenchen.ch,
+         the pause, the slide's number of #SLIDES
+FRAME    ( a n -- ) a slide: the blue background, the title, FOOT
+
+X0 Y0    a tile's top left corner
+POS      ( n -- ) X0 Y0 of tile n: 3 a row, 2 rows, 190 x 150 each
+TILE     ( n -- ) tile n drawn (PANEL), X0 Y0 set
+BOXT     ( a n dy s c -- ) a string centred in the tile's width, dy
+         below its top, size s, colour c
+TL       ( a n dy -- ) a line of text in the tile, silver
+COL      ( a n y c -- ) a line in the column right of a photo (x 420)
+CAP      ( a n y c -- ) a line under a photo (x 16)
+
+@block title="Grenchen: pictures" type=part
+// the photos: tools/grenchen_pics.py makes them, RECEIVE puts them at
+// PIC-BLOCK; a slide copies one into PICBUF, its colours to 160 ..
+21200 CONSTANT PIC-BLOCK
+0 CONSTANT P-TITLE   1 CONSTANT P-TECH   2 CONSTANT P-VELO
+3 CONSTANT P-AIR     4 CONSTANT P-WITI   5 CONSTANT P-MARKET
+6 CONSTANT P-ALPS    7 CONSTANT P-STARS
+CREATE PDIR 4096 ALLOT   VARIABLE PICS-OK
+: PICS-LOAD ( -- )   // the pictures' list, once
+    PICS-OK @ IF EXIT THEN
+    PIC-BLOCK BLOCK PDIR 4096 MOVE
+    PDIR L@ 825249863 <>                          // "GP01"
+    ABORT" Grenchen: no pictures at 21200 (tools/grenchen_pics.py)"
+    TRUE PICS-OK ! ;
+640 480 * CONSTANT PICBUF-SIZE
+VARIABLE PICBUF                     // ALLOCATEd while the show runs
+VARIABLE POFF  VARIABLE PDST  VARIABLE PLEN
+: PBYTES ( off dst len -- )   // len bytes from the pictures' file
+    PLEN ! PDST ! POFF !
+    BEGIN PLEN @ 0> WHILE
+        POFF @ 4096 /MOD PIC-BLOCK + BLOCK +            ( src )
+        4096 POFF @ 4095 AND -  PLEN @ MIN               ( src n )
+        TUCK PDST @ SWAP MOVE                             ( n )
+        DUP POFF +!  DUP PDST +!  NEGATE PLEN +!  PAUSE
+    REPEAT ;
+VARIABLE PR  VARIABLE PW  VARIABLE PH  VARIABLE PX  VARIABLE PY
+CREATE PCOLS 256 CELLS ALLOT
+: PICTURE ( i -- )   // picture i into PICBUF, its colours set
+    DUP PDIR 4 + W@ < 0= ABORT" Grenchen: no such picture"
+    16 * 16 + PDIR + PR !  PR @ 4 + W@ PW !  PR @ 6 + W@ PH !
+    PW @ PH @ * PICBUF-SIZE > ABORT" Grenchen: the picture is too big"
+    PR @ L@  PCOLS  PR @ 8 + W@ 4 *  PBYTES
+    PR @ 8 + W@ 0 ?DO
+        I 4 * PCOLS + L@  PR @ 10 + W@ I +  COLOUR!
+    LOOP  FORGET-BLENDS
+    PR @ L@ PR @ 8 + W@ 4 * +  PICBUF @  PW @ PH @ *  PBYTES ;
+@shadow
+The pictures' file (tools/grenchen_pics.py; all numbers little-endian):
+  0   "GP01"   4  the pictures (16 bits)   8  the file's length (32)
+  16  a record of 16 bytes a picture: where it starts (32 bits, from
+      the file's start, on 16 bytes), its width, height, colours (96)
+      and its first palette entry (160), 16 bits each
+  a picture: its colours (a cell each, $00BBGGRR), then its pixels,
+      a byte each (160 .. 255), a row after the other
+P-TITLE .. P-STARS  the pictures in the file: the view of the city
+         (640 x 360), technology, the velodrome, the airport, the
+         Witi, the market place, the view of the Alps, the Orion
+         nebula of the Jura-Sternwarte (384 x 288)
+PDIR     the file's first block: its list of pictures
+PICS-LOAD ( -- ) PDIR from the card (not again once there); no
+         pictures: ABORT"
+PICBUF   a picture's pixels: PICBUF-SIZE bytes from the FORTH heap,
+         ALLOCATEd at the start of the show, FREEd at its end
+POFF PDST PLEN  where PBYTES is: in the file, in memory, bytes left
+PBYTES   ( off dst len -- ) bytes off .. off + len - 1 of the file to
+         dst, a block (BLOCK) at a time; PAUSE after each, so the
+         scrolling text goes on while a picture loads
+PR PW PH the picture's record, its width and height
+PX PY    where it goes on the screen (its top left)
+PCOLS    its colours, as in the file
+PICTURE  ( i -- ) picture i: its colours into the palette (and RGBS:
+         the mixes over the old ones forgotten), its pixels into PICBUF
+
+@block title="Grenchen: showing pictures" type=part
+// a picture from PICBUF onto the screen, a row (or a part) at a time
+: PROW ( y -- )   // row y of the picture to the screen
+    DUP PW @ * PICBUF @ +  SWAP PY @ + 640 * PX @ + PIXEL-RAM +
+    BLIT-WAIT  PW @ MOVE ;
+: BORDER ( -- )  PX @ 2 - PY @ 2 - PW @ 4 + PH @ 4 + SKY P-RECT ;
+: BLINDS ( -- )   // bands of 12 rows, each a row more every frame
+    12 0 DO
+        PH @ 0 DO  I J +  DUP PH @ < IF PROW ELSE DROP THEN  12 +LOOP
+        1 WAIT
+    LOOP ;
+: WIPE ( -- )   // from the left, 16 columns every frame
+    PW @ 0 DO
+        PH @ 0 DO
+            I PW @ * J + PICBUF @ +
+            I PY @ + 640 * PX @ + J + PIXEL-RAM +
+            BLIT-WAIT  16 PW @ J - MIN  MOVE
+        LOOP
+        1 WAIT
+    16 +LOOP ;
+: SHOW-PIC ( i x y xt -- )   // picture i at x y, shown by xt
+    >R PY ! PX ! PICTURE BORDER R> EXECUTE ;
+: PHOTO ( i xt -- )  >R 16 84 R> SHOW-PIC ;   // left, 384 x 288
+@shadow
+The picture is in memory before it is shown (PICTURE), so it can come
+in any order of rows and columns.
+PROW     ( y -- ) row y of the picture (PICBUF) to the screen at PX PY
+BORDER   ( -- ) a sky blue line round the picture, 2 pixels out
+BLINDS   ( -- ) the picture as through blinds that open: 12 frames,
+         in each every 12th row more
+WIPE     ( -- ) the picture from the left to the right, 16 columns a
+         frame (24 frames for 384)
+SHOW-PIC ( i x y xt -- ) picture i: its colours set, loaded, its
+         border, then shown at x y by xt (BLINDS, WIPE)
+PHOTO    ( i xt -- ) a photo of 384 x 288 at 16 84: the slides' left;
+         its text right of it (COL, x 420) and under it (CAP, y 388 ..)
+
+@block title="Grenchen: links" type=part
+// the scrolling text: culture, companies and businesses of Grenchen,
+// their web sites (as grenchen.ch links them, 12/2026)
+VARIABLE MEASURE  VARIABLE TW           // measuring: the width so far
+: T-PART ( a n -- )   // a piece of the text: drawn, or measured
+    MEASURE @ IF WIDTH TW +! ELSE (BIG) THEN ;
+: DOT ( -- )  SILVER BC !  S"     ·    " T-PART ;
+: GROUP ( a n -- )  GOLD BC !  T-PART  S"   " T-PART ;
+: SITE ( a n a2 n2 -- )   // a name and its web site, a dot after it
+    2SWAP LIGHT BC ! T-PART  S"   " T-PART  SKY BC ! T-PART  DOT ;
+: NAME ( a n -- )  LIGHT BC !  T-PART  DOT ;
+: LINKS ( -- )
+    S" Kultur:" GROUP
+    S" Kunsthaus Grenchen" S" kunsthausgrenchen.ch" SITE
+    S" Parktheater" S" www.parktheater.ch" SITE
+    S" Rock am Märetplatz" S" www.rockammaeretplatz.ch" SITE
+    S" Grenchner Fest" S" www.grenchnerfest.ch" SITE
+    S" Internationaler Zauberkongress" S" www.swiss-magic.ch" SITE
+    S" G-Town Graffiti Festival" S" www.graffiti-festival.ch" SITE
+    S" Chappeli" S" www.chappeli-grenchen.ch" SITE
+    S" Jugendtreff Lindenhaus" S" www.isg-grenchen.ch" SITE
+    S" Freizeit:" GROUP
+    S" Tissot Velodrome" S" www.tissotvelodrome.ch" SITE
+    S" Naturschutzgebiet Witi" S" www.infowiti.ch" SITE
+    S" Jura-Sternwarte" S" www.jurasternwarte.ch" SITE
+    S" Firmen:" GROUP
+    S" Breitling" NAME  S" Fortis" NAME  S" Titoni" NAME  S" ETA" NAME
+    S" Flughafen Grenchen" S" www.airport-grenchen.ch" SITE
+    S" Lufthansa Aviation Training" NAME
+    S" Airport Hotel" S" www.airporthotel.ch" SITE
+    S" MMTS MultimediaTec Swiss" S" www.mmts.ch" SITE
+    S" Bildung und Gewerbe:" GROUP
+    S" Höhere Fachschule Technik Mittelland" S" www.hftm.ch" SITE
+    S" Campus Technik" S" campustechnik.ch" SITE
+    S" Industrie- und Handelsverband" S" www.ihvg.ch" SITE
+    S" Gewerbeverband Grenchen" S" www.gvg-grenchen.ch" SITE
+    S" Stadt Grenchen" S" www.grenchen.ch" SITE ;
+@shadow
+The scrolling text: the groups in gold (Kultur, Freizeit, Firmen,
+Bildung und Gewerbe), each name in light grey, its web site in sky
+blue, a dot between them. From the pages "1000 gute Gründe", "Kultur"
+and the sports facilities of grenchen.ch (12/2026); the watch makers
+without a web site (grenchen.ch names them, links none).
+Twice: once measured (MEASURE: the widths added in TW), once drawn
+into the strip.
+MEASURE  T-PART measures (true) or draws (false)
+TW       the width measured so far
+T-PART   ( a n -- ) a piece of the text: drawn at BX (in BC, the size
+         BS), or its width added to TW
+DOT      ( -- ) the dot between two entries
+GROUP    ( a n -- ) a group's name, gold
+SITE     ( a n a2 n2 -- ) a name and its web site (not LINK: that is
+         the tasks' user variable)
+NAME     ( a n -- ) a name alone
+LINKS    ( -- ) all of them, through T-PART
+
+@block title="Grenchen: the scrolling task" type=part
+// the scrolling text: drawn once into a strip, a window of it shown by
+// a task of its own, SCROLLING, made at the start, KILLed at the end
+16384 CONSTANT STRIP-MAX                // the strip: pixels wide
+20 CONSTANT TH                          // its height (rows)
+VARIABLE STRIP  VARIABLE SW  VARIABLE TOFF   // where, width, shown
+VARIABLE TFULL                          // drawn whole next
+: BUILD-TICKER ( -- )   // the strip from the heap, the text on it
+    TRUE MEASURE !  0 TW !  1 BS !  LINKS
+    TW @ STRIP-MAX MIN  WW MAX SW !
+    SW @ TH * ALLOCATE ABORT" Grenchen: no room for the text"  STRIP !
+    STRIP @ SW @ TH * BAR-C FILL
+    STRIP @ CANVAS !  SW @ CW !  TH CH !
+    FALSE MEASURE !  0 BX !  4 BY !  LINKS
+    ON-SCREEN  0 TOFF !  TRUE TFULL ! ;
+: ROW ( src dst -- )   // a row of the window, the strip round
+    SW @ TOFF @ - WW MIN                ( src dst n1 )
+    >R  OVER TOFF @ + OVER R@ MOVE
+    R@ WW < IF  R@ + WW R@ - MOVE  ELSE 2DROP THEN  R> DROP ;
+: WIN ( -- a )  PIXEL-RAM WY 640 * + WX + ;
+: NEW-COLS ( n -- )   // the window's last n columns from the strip
+    WW SWAP - WW SWAP ?DO
+        TOFF @ I + SW @ MOD                          ( col )
+        TH 0 DO
+            STRIP @ I SW @ * + OVER + C@  WIN I 640 * + J + C!
+        LOOP
+        DROP
+    LOOP ;
+: TICK ( n -- )   // the ticker on by n pixels, shown
+    DUP TOFF @ + SW @ MOD TOFF !  BLIT-WAIT
+    DUP WW <  TFULL @ 0= AND IF       // the window left n (blitter)
+        WIN OVER +  WIN  WW 3 PICK -  TH 640 640 BLIT  BLIT-WAIT
+        NEW-COLS EXIT
+    THEN
+    DROP  FALSE TFULL !
+    TH 0 DO
+        STRIP @ I SW @ * +  PIXEL-RAM WY I + 640 * + WX +  ROW
+    LOOP ;
+: SCROLLING ( -- )   // the task's code: a pixel every frame, for ever
+    FRAMES @ BEGIN  FRAME-WAIT  FRAMES @ TUCK SWAP - TICK  AGAIN ;
+VARIABLE T-TASK                         // the task, 0: none
+: START-TICKER ( -- )   // the task made, SCROLLING its code: it runs
+    ['] SCROLLING A-TASK DUP T-TASK !  ACTIVATE  SCROLLING ;
+: STOP-TICKER ( -- )   // the task out of the ring, its area FREEd
+    T-TASK @ ?DUP IF  0 T-TASK !  KILL  THEN ;
+: FREE-TICKER ( -- )  STRIP @ ?DUP IF  0 STRIP !  FREE DROP  THEN ;
+@shadow
+The bottom row's middle shows the links scrolling by, a pixel a frame
+(60 a second). The text is drawn once, smooth, into a strip of its own
+from the FORTH heap (on BAR-C, the bottom row's colour); each frame a
+window of it is shown: the blitter moves it on, the new columns copied.
+A task of its own does that, SCROLLING: it waits for each frame
+(FRAME-WAIT, the other tasks run meanwhile), so it goes on while the
+show pauses (S2, P) or waits, from slide to slide. The slides PAUSE
+often (WAIT, PBYTES): only while one draws, it waits a moment.
+STRIP-MAX TH  the strip: its pixels at most across, its rows
+STRIP SW TOFF the strip (ALLOCATEd), its width (the text's), the
+         first column shown
+BUILD-TICKER ( -- ) the text measured, the strip filled with BAR-C, the
+         text drawn into it (the capitals' top at row 4)
+ROW      ( src dst -- ) a row of the window: from TOFF to the strip's
+         end, then on from its start (the text goes round)
+TFULL    the next TICK draws the whole window (a new strip)
+WIN      ( -- a ) the window's top left pixel
+NEW-COLS ( n -- ) the window's last n columns from the strip
+TICK     ( n -- ) n pixels on (round): the blitter moves the window
+         left by n (BLIT-WAIT lets the slides run), the last n columns
+         come from the strip; after TFULL or n >= WW the whole window,
+         a row at a time (ROW)
+SCROLLING  the task's code: TICK by the frames gone, after each frame
+T-TASK   the scrolling task while the show runs, else 0
+START-TICKER ( -- ) A-TASK makes a task without a name in the dictionary
+         (it is made at each start and KILLed at each end) and starts
+         SCROLLING in it
+STOP-TICKER ( -- ) the task KILLed (out of the ring, its area back to
+         the heap); FREE-TICKER ( -- ) the strip FREEd
+
+@block title="Grenchen: title, figures" type=part
+// slide 1, the title: a view of the city; slide 2, the key figures
+: S-TITLE ( -- )
+    BLUE GRAD  FOOT
+    S" Willkommen in" 12 2 SKY CBIG
+    P-TITLE 0 40 ['] BLINDS SHOW-PIC
+    S" GRENCHEN" 280 6 WHITE SBIG  30 WAIT
+    S" Uhrenstadt am Jurasüdfuss" 410 2 GOLD CBIG  30 WAIT
+    S" Technologiestadt im Grünen  ·  Kanton Solothurn"
+        434 SILVER CSAY
+    420 WAIT ;
+
+CREATE FACTS   19011 , ' THOUS ,    26 , ' N>S ,     451 , ' N>S ,
+               1405 , ' THOUS ,  11000 , ' THOUS ,  1000 , ' THOUS ,
+: NUMS ( a n -- )   // a number big in the tile, gold
+    DUP 4 > IF 22 3 ELSE 14 5 THEN GOLD BOXT ;
+: FACT ( k i -- )   // tile i's number at k / 60 of its value
+    DUP POS  2* CELLS FACTS +  DUP @ ROT * 60 /
+    SWAP CELL+ @ EXECUTE                        ( a n )
+    X0 @ 4 + Y0 @ 12 + 182 46 PANEL-C G-RECT  NUMS ;
+: UNIT ( a n -- )  64 2 SKY BOXT ;
+: S-FACTS ( -- )
+    S" Grenchen in Zahlen" FRAME
+    6 0 DO I TILE LOOP
+    0 POS  S" Einwohner" 100 TL  S" Ende 2024" 116 TL
+    1 POS  S" km²" UNIT  S" Gemeindegebiet," 100 TL
+           S" davon 6 km² besiedelt" 116 TL
+    2 POS  S" m ü. M." UNIT  S" mittlere Höhe" 100 TL
+    3 POS  S" m ü. M." UNIT  S" höchster Punkt:" 100 TL
+           S" Obergrenchenberg" 116 TL
+    4 POS  S" Arbeitsplätze" 100 TL
+    5 POS  S" Arbeitsstätten" 100 TL
+    S" Zweitgrösste Gemeinde des Kantons Solothurn  ·  Bezirk Lebern"
+        432 SILVER CSAY
+    61 1 DO
+        6 0 DO J I FACT LOOP  1 WAIT
+    LOOP
+    420 WAIT ;
+@shadow
+S-TITLE  slide 1: the view of Grenchen (640 x 360) coming in through
+         blinds, the name big over it, the watch city at the foot of
+         the Jura, the technology city in the green; 8 seconds
+
+FACTS    the six figures of grenchen.ch (Kennzahlen), a value and how
+         to write it (an xt: N>S, THOUS for 19'011)
+NUMS     ( a n -- ) a figure in the tile: 5 times as big up to 4
+         characters, 3 times as big when longer
+FACT     ( k i -- ) tile i's figure at k sixtieths of its value: the
+         old one blanked (the tile's colour), the new one drawn
+UNIT     ( a n -- ) a unit under the figure (km², m ü. M.), sky blue
+S-FACTS  slide 2: the six tiles and their labels, then the figures
+         counted up in 60 frames (a second), all six each frame;
+         8 seconds
+
+The figures: 19'011 inhabitants (end of 2024), 26 km² of which 6 km²
+built on, 451 m above the sea in the mean, 1'405 m the highest point
+(Obergrenchenberg), 11'000 jobs, 1'000 places of work.
+
+@block title="Grenchen: watch city" type=part
+// slide 3: the watch city, a clock running
+170 CONSTANT KX   262 CONSTANT KY       // the clock's centre
+VARIABLE HX  VARIABLE HY                // a hand's tip
+: POLAR ( i r -- x y )   // the point at i 60ths (0 up), r out
+    OVER SIN60 OVER * 100 / KX +  ROT COS60 ROT * 100 / NEGATE KY + ;
+: THICK ( c -- )   // a line from the centre to HX HY, 2 pixels
+    >R  KX KY HX @ HY @ R@ P-LINE
+    KX 1+ KY HX @ 1+ HY @ R@ P-LINE  KX KY 1+ HX @ HY @ 1+ R> P-LINE ;
+: HAND ( i r c -- )  >R POLAR HY ! HX ! R> THICK ;
+: DIAL ( -- )   // the face: a sky blue rim, the marks
+    KX KY 128 SKY DISC  KX KY 124 LIGHT DISC
+    60 0 DO
+        I 5 MOD IF  I 116 POLAR DARK P!
+        ELSE  I 100 POLAR I 118 POLAR DARK P-LINE
+              I 100 POLAR SWAP 1+ SWAP I 118 POLAR SWAP 1+ SWAP
+              DARK P-LINE  THEN
+    LOOP ;
+: H-POS ( m -- i )  12 / 50 + ;          // the hour hand: from 10
+: HANDS ( m c c' -- )   // the hour hand in c, the minute hand in c'
+    >R >R  DUP H-POS 60 R> HAND  92 R> HAND ;
+: RUN-CLOCK ( -- )   // two hours in 6 seconds
+    0  DUP DARK RED HANDS  KX KY 6 RED DISC
+    120 0 DO
+        3 WAIT
+        DUP LIGHT LIGHT HANDS  1+  DUP DARK RED HANDS
+        KX KY 6 RED DISC
+        NEXT? IF LEAVE THEN
+    LOOP DROP ;
+: S-WATCH ( -- )
+    S" Uhrenstadt Grenchen" FRAME  DIAL
+    S" Seit 1851" 330 108 5 GOLD BIG
+    S" Uhrenindustrie" 330 170 3 WHITE BIG
+    S" Die Uhrenindustrie prägt das Bild" 222 SILVER 330 -ROT SAY
+    S" der Stadt bis heute." 238 SILVER 330 -ROT SAY
+    S" Jeder vierte Arbeitsplatz ist in" 266 WHITE 330 -ROT SAY
+    S" der Uhrenindustrie." 282 WHITE 330 -ROT SAY
+    S" Breitling  ·  Fortis  ·  Titoni  ·  ETA" 316 SKY 330 -ROT SAY
+    S" weltbekannte Marken und Uhrwerke" 334 SKY 330 -ROT SAY
+    RUN-CLOCK  120 WAIT ;
+@shadow
+KX KY    the clock's centre (left of the text)
+HX HY    the tip of the hand drawn
+POLAR    ( i r -- x y ) the point i 60ths of a turn round the clock
+         (0 up, clockwise), r pixels from the centre
+THICK    ( c -- ) a line from the centre to HX HY, 2 pixels thick
+HAND     ( i r c -- ) a hand to i 60ths, r long, in the colour c
+DIAL     ( -- ) the clock's face: a sky blue rim, a light disc, a dot
+         for every minute, a line for every hour
+H-POS    ( m -- i ) where the hour hand is m minutes after 10 o'clock
+HANDS    ( m c c' -- ) both hands at m minutes past 10, the hour hand
+         in c, the minute hand in c' (LIGHT LIGHT: blanked)
+RUN-CLOCK ( -- ) the hands go round: a minute every 3 frames, two
+         hours in 6 seconds; each step the old hands blanked, the new
+         ones drawn, the red centre on them
+S-WATCH  slide 3: since 1851 the watch industry, every fourth job in
+         it, the watch makers of Grenchen; about 8 seconds
+
+@block title="Grenchen: history" type=part
+// slide 4: a time line, the events one after the other
+: E0 ( -- a n a' n' )  S" 1851" S" Uhrenindustrie" ;
+: E1 ( -- a n a' n' )  S" nach 1945" S" rasantes Wachstum" ;
+: E2 ( -- a n a' n' )  S" 1970er" S" Krise der Uhren" ;
+: E3 ( -- a n a' n' )  S" danach" S" neue Industrien" ;
+: E4 ( -- a n a' n' )  S" 2008" S" Wakkerpreis" ;
+: E5 ( -- a n a' n' )  S" 2013" S" Tissot Velodrome" ;
+: E6 ( -- a n a' n' )  S" 2018" S" UNICEF-Label" ;
+CREATE EVS  ' E0 , ' E1 , ' E2 , ' E3 , ' E4 , ' E5 , ' E6 ,
+: EX ( k -- x )  84 * 70 + ;            // where event k is
+VARIABLE EK  VARIABLE EY
+: EVENT ( k -- )   // event k: a dot, a stem, the year, the text
+    DUP EK !  EX 250 8 GOLD DISC
+    EK @ 1 AND IF 278 ELSE 182 THEN EY !
+    EK @ EX 250  EK @ 1 AND IF 270 ELSE 230 THEN  SKY P-VLINE
+    EK @ CELLS EVS + @ EXECUTE
+    EK @ EX 80 - 160 EY @ 26 + 1 LIGHT INBOX
+    EK @ EX 80 - 160 EY @ 2 GOLD INBOX ;
+: TIMELINE ( -- )   // the line from the left, the events as it comes
+    0  600 40 DO
+        I 248 8 4 SKY G-RECT
+        DUP 7 < IF  DUP EX 8 + I < IF DUP EVENT 1+ THEN  THEN
+        1 WAIT
+    8 +LOOP DROP ;
+: S-HISTORY ( -- )
+    S" Geschichte" FRAME
+    S" Vom Bauerndorf zum Industrieort" 96 2 SKY CBIG
+    TIMELINE
+    S" Heute: Uhrenindustrie mit weltbekannten Marken und Uhrwerken,"
+        352 WHITE CSAY
+    S" dazu in wachsendem Mass Hightech- und Präzisionsindustrie"
+        370 WHITE CSAY
+    S" Zwei Bahnhöfe, ein Flughafen und die Autobahn A5"
+        404 SILVER CSAY
+    420 WAIT ;
+@shadow
+E0 .. E6 ( -- a n a' n' ) an event: its year (or time), its text
+EVS      the events' xts, in their order
+EX       ( k -- x ) where event k is on the line (70 .. 574)
+EK EY    the event drawn; the top of its year
+EVENT    ( k -- ) event k: a gold dot on the line, a stem up (even k)
+         or down (odd k), the year big, the text under it
+TIMELINE ( -- ) the line grows from x 40 to 600, 8 pixels a frame; an
+         event appears when the line has passed it
+S-HISTORY slide 4: the history of grenchen.ch (Geschichte): the watch
+         industry from 1851, the fast growth after the war, the crisis
+         of the 1970s, the new industries, the Wakker prize (2008), the
+         Tissot Velodrome (2013), UNICEF's label (2018); what Grenchen
+         is today; about 8 seconds
+
+@block title="Grenchen: economy" type=part
+// slide 5: the economy, a photo; the shares as bars that grow
+CREATE SHARES  76 , 22 , 2 ,
+: BARS ( pct y -- )   // a bar of pct (2 pixels a percent) at y
+    16 + 420 SWAP ROT 2* 1 MAX 12 GOLD G-RECT ;
+: PCT ( pct y -- )   // the share as a number right of the bars
+    >R  576 R@ 14 + 46 16 PANEL-C G-RECT
+    N>S 578 R> 16 + WHITE SAY  [CHAR] % GLYPH ;
+: GROW ( -- )   // the three bars grow in a second
+    61 1 DO
+        3 0 DO
+            I CELLS SHARES + @ J * 60 /  I 46 * 194 +
+            2DUP BARS PCT
+        LOOP
+        1 WAIT
+    LOOP ;
+: S-ECONOMY ( -- )
+    S" Wirtschaft" FRAME
+    P-TECH ['] WIPE PHOTO
+    S" Hightech aus der" 420 88 2 WHITE BIG
+    S" Technologiestadt" 420 110 2 WHITE BIG
+    S" im Grünen" 420 132 2 WHITE BIG
+    412 166 212 174 PANEL
+    S" Wirtschaftsstruktur" 174 GOLD COL
+    S" Industrie und Gewerbe" 194 SILVER COL
+    S" Dienstleistungen" 240 SILVER COL
+    S" Land- und Forstwirtschaft" 286 SILVER COL
+    GROW
+    S" Präzisions-, Medizinal- und Kunststofftechnik" 388 WHITE CAP
+    S" Rund 1'000 Arbeitgeber, über 11'000 Arbeitsplätze"
+        406 SILVER CAP
+    S" Campus Technik direkt beim Südbahnhof" 424 SKY CAP
+    360 WAIT ;
+@shadow
+SHARES   the economy's three parts (grenchen.ch, Kennzahlen): industry
+         and trades 76 %, services 22 %, farming and forests 2 %
+BARS     ( pct y -- ) a gold bar under the label at y, 2 pixels a
+         percent (at least one)
+PCT      ( pct y -- ) the share as text (12 %), the old one blanked
+GROW     ( -- ) the three bars and their numbers from 0 to their share
+         in 60 frames
+S-ECONOMY slide 5: a photo of the technology in Grenchen wiped in from
+         the left, the slogan of grenchen.ch, the three parts growing,
+         the clusters, the employers and jobs, the new campus;
+         about 8 seconds
+
+@block title="Grenchen: velodrome" type=part
+// slide 6: the Tissot Velodrome, two riders round a track
+VARIABLE ORX  VARIABLE ORY                // the oval's half axes
+: OV ( i -- x y )   // the point i 60ths round the oval
+    DUP COS60 ORX @ * 100 / 518 +  SWAP SIN60 ORY @ * 100 / 326 + ;
+: OVAL ( rx ry -- )  ORY ! ORX !
+    60 0 DO I OV I 1+ OV SKY P-LINE LOOP ;
+: TRACK ( -- )  92 34 OVAL  74 18 OVAL ;
+: RIDER ( i c -- )  >R 83 ORX ! 26 ORY !  OV 5 R> DISC ;
+: RIDERS ( i c c' -- )   // two riders, half a lap apart
+    >R OVER SWAP RIDER  30 + R> RIDER ;
+: RIDE ( -- )   // a lap every 2 seconds
+    0  240 0 DO
+        DUP PANEL-C PANEL-C RIDERS  TRACK
+        1+  DUP GOLD RED RIDERS
+        2 WAIT  NEXT? IF LEAVE THEN
+    LOOP DROP ;
+: S-VELO ( -- )
+    S" Tissot Velodrome" FRAME
+    P-VELO ['] BLINDS PHOTO
+    S" 250 m" 420 90 5 GOLD BIG
+    S" Radrennbahn" 420 144 2 WHITE BIG
+    S" 1'823 Sitzplätze" 178 SILVER COL
+    S" eröffnet 2013" 194 SILVER COL
+    S" Hotel und Restaurant," 214 SILVER COL
+    S" BMX- und Pumptrackpiste" 230 SILVER COL
+    412 276 212 96 PANEL  TRACK
+    S" Multifunktionshalle mit eingebauter Radrennbahn" 388 WHITE CAP
+    S" Neumattstrasse 25, Grenchen" 406 SILVER CAP
+    S" www.tissotvelodrome.ch" 424 SKY CAP
+    RIDE  60 WAIT ;
+@shadow
+ORX ORY  the oval's half axes (centre 518 326)
+OV       ( i -- x y ) the point of the oval i 60ths round
+OVAL     ( rx ry -- ) an oval of 60 lines, sky blue
+TRACK    ( -- ) the track: its outer and inner edge
+RIDER    ( i c -- ) a rider (a disc of radius 5) i 60ths round, in the
+         middle of the track
+RIDERS   ( i c c' -- ) a gold rider at i, a red one at i + 30
+RIDE     ( -- ) 240 steps of a 60th, 2 frames each (8 seconds): the
+         riders blanked, the track drawn again (the blanking cut it),
+         the riders a step on
+S-VELO   slide 6: the Tissot Velodrome (grenchen.ch, sports
+         facilities): a 250 m track, 1'823 seats, opened 2013, hotel,
+         restaurant, BMX and pump track; about 9 seconds
+
+@block title="Grenchen: aircraft" type=part
+// the sprites of slide 7: a plane, a helicopter (two looks: its
+// rotor turns), a glider; 16 x 16, shown twice as big
+27 CONSTANT PAT-PLANE   28 CONSTANT PAT-HELI   30 CONSTANT PAT-GLIDER
+: PCOLOUR ( ch -- c )   // W Y R B G S L D: WHITE .. DARK, else 0
+    S" WYRBGSLD" 0 ?DO
+        2DUP I + C@ = IF 2DROP WHITE I + UNLOOP EXIT THEN
+    LOOP 2DROP 0 ;
+VARIABLE PP  VARIABLE PRW               // the pattern, its next row
+: PAT ( p -- )  DUP PP !  0 PRW !  0 SWAP PATTERN-FILL ;
+: P| ( a n -- )   // the next row of the pattern, a character a pixel
+    16 MIN 0 ?DO
+        DUP I + C@ PCOLOUR  I PRW @ PP @ PATTERN-PIXEL!
+    LOOP DROP  1 PRW +! ;
+: HELI-BODY ( -- )   // the helicopter under its rotor (rows 3 ..)
+    S" .......SS......." P|  S" ......YYYYY....." P|
+    S" Y....YYYYBBBY..." P|  S" YYYYYYYYYBBBBY.." P|
+    S" Y...YYYYYYYYYY.." P|  S" .....YYYYYYYY..." P|
+    S" ......S....S...." P|  S" ...SSSSSSSSSSS.." P| ;
+: AIRCRAFT ( -- )   // the four patterns
+    PAT-PLANE PAT
+    S" ................" P|  S" ................" P|
+    S" ................" P|  S" .RR............." P|
+    S" .RRR....DDDDDD.." P|  S" .RRR.....WW....." P|
+    S" .RRWWWWWWWWBBW.S" P|  S" ..WWWWWWWWWWWWWS" P|
+    S" ...WRRRRRRRRRRWS" P|  S" ....WWWWWWWWWW.." P|
+    S" .......D...D...." P|  S" ......DDD.DDD..." P|
+    PAT-HELI PAT
+    S" ................" P|  S" ................" P|
+    S" DDDDDDDDDDDDDDD." P|  HELI-BODY
+    PAT-HELI 1+ PAT
+    S" ................" P|  S" ................" P|
+    S" .....DDDDD......" P|  HELI-BODY
+    PAT-GLIDER PAT
+    S" .......R........" P|  S" .......W........" P|
+    S" .......W........" P|  S" .......W........" P|
+    S" .......W........" P|  S" .W.....W........" P|
+    S" .W.....WW......." P|  S" WWWWWWWWWWWWWB.." P|
+    S" .W.....WW......." P|  S" .W.....W........" P|
+    S" .......W........" P|  S" .......W........" P|
+    S" .......W........" P|  S" .......W........" P|
+    S" .......R........" P| ;
+@shadow
+PAT-PLANE PAT-HELI PAT-GLIDER  the patterns (27, 28 and 29, 30): just
+         below the mouse's pointer (31)
+PCOLOUR  ( ch -- c ) a letter of a pattern's row as a colour: W WHITE,
+         Y GOLD, R RED, B SKY, G GREEN, S SILVER, L LIGHT, D DARK
+         (152 .. 159: the photos never change them); any other 0, see
+         through
+PP PRW   the pattern written, its next row
+PAT      ( p -- ) write pattern p from its row 0; all of it see through
+P|       ( a n -- ) the next row: a character a pixel (16)
+HELI-BODY ( -- ) the helicopter's rows 3 .. 10, the same in both looks
+AIRCRAFT ( -- ) the patterns: a red and white high-wing plane seen from
+         the side, its nose right; the gold helicopter with its rotor
+         long and short (it turns: SPRITE-PATTERN switches them); a
+         glider seen from above, its nose right, the long wings red at
+         the tips
+
+@block title="Grenchen: airport" type=part
+// slide 7: the airport, its facts; sprites fly round the page
+VARIABLE TT  VARIABLE GA               // the time (frames), an angle
+: FACE ( f n -- )   // sprite n looks left (f), else right
+    S-HFLIP SWAP ROT IF SPRITE-SET ELSE SPRITE-CLEAR THEN ;
+: LAUNCH ( -- )   // sprites 1 .. 6, twice as big
+    -64 0 PAT-PLANE 1 SPRITE  -64 0 PAT-PLANE 2 SPRITE
+    -64 0 PAT-PLANE 3 SPRITE  -64 0 PAT-HELI 4 SPRITE
+    -64 0 PAT-GLIDER 5 SPRITE  -64 0 PAT-GLIDER 6 SPRITE
+    7 1 DO S-X2 S-Y2 OR I SPRITE-SET LOOP  TRUE 3 FACE ;
+: CRUISE ( -- )   // three planes across, one of them back
+    TT @ 2* 700 MOD 32 -  150 1 SPRITE-XY
+    TT @ 3 * 300 + 700 MOD 32 -  300 2 SPRITE-XY
+    640 TT @ 2* 100 + 700 MOD -  220 3 SPRITE-XY ;
+: HELI ( -- )   // to and fro, bobbing, its rotor turning
+    TT @ 6 /  DUP SIN60 120 * 100 / 300 +
+    TT @ 2/ SIN60 10 * 100 / 104 +  4 SPRITE-XY
+    COS60 0< 4 FACE
+    TT @ 3 / 1 AND PAT-HELI + 4 SPRITE-PATTERN ;
+: GLIDER ( cx cy r a n -- )   // round the circle cx cy r, at a
+    >R GA !  >R
+    SWAP GA @ COS60 R@ * 100 / +  SWAP GA @ SIN60 R> * 100 / +
+    R@ SPRITE-XY  GA @ SIN60 0> R> FACE ;
+: FLIGHTS ( -- )   // 8 seconds of flying
+    0 TT !  480 0 DO
+        CRUISE HELI
+        180 200 70 TT @ 4 / 5 GLIDER  470 160 55 TT @ 5 / 6 GLIDER
+        1 TT +!  1 WAIT  NEXT? IF LEAVE THEN
+    LOOP  SPRITES-OFF ;
+: S-AIR ( -- )
+    S" Flughafen Grenchen" FRAME
+    P-AIR ['] WIPE PHOTO
+    S" Faszination" 420 88 2 WHITE BIG
+    S" Fliegen" 420 112 3 GOLD BIG
+    S" Regionalflughafen LSZG" 150 WHITE COL
+    S" rund 60'000 Flugbewegungen" 166 WHITE COL
+    S" ganzjährig offen, vier Pisten" 182 WHITE COL
+    S" Pilotenausbildung:" 204 GOLD COL
+    S" Lufthansa Aviation Training," 220 SILVER COL
+    S" MaximAir Aviation" 236 SILVER COL
+    S" Motor- und Segelflug: SMG" 256 SILVER COL
+    S" Helikopter: Mountainflyers" 272 SILVER COL
+    S" Fallschirm: Skydive Grenchen" 288 SILVER COL
+    S" Unterhalt: MécanAir" 304 SILVER COL
+    S" Heli Day, Modellflugtag," 326 SKY COL
+    S" Airshow Wings & Friends" 342 SKY COL
+    S" www.airport-grenchen.ch" 388 SKY CAP
+    S" Zwei Bahnhöfe, Flughafen, Autobahn A5 und Stadtbus BGU"
+        406 WHITE CAP
+    S" Regionalflugplatz Jura-Grenchen AG" 424 SILVER CAP
+    AIRCRAFT LAUNCH FLIGHTS ;
+@shadow
+TT       the frames since the flying began;  GA  a glider's angle
+FACE     ( f n -- ) sprite n flipped (S-HFLIP: it looks left) or not
+LAUNCH   ( -- ) six sprites, off the screen at first, twice as big
+         (32 x 32): three planes (3 looks left), the helicopter, two
+         gliders
+CRUISE   ( -- ) the planes: 2 and 3 pixels a frame to the right (at y
+         150 and 300), one 2 pixels to the left (y 220); round again
+         after 700
+HELI     ( -- ) the helicopter: to and fro round x 300 (a 6-second
+         swing), bobbing 10 pixels, looking where it goes; its rotor
+         turns: a look every 3 frames
+GLIDER   ( cx cy r a n -- ) glider n on a circle (a thermal), at the
+         angle a (60ths), looking where it goes
+FLIGHTS  ( -- ) 480 frames (8 seconds; a key ends it); then all
+         sprites off, the next slide has none
+S-AIR    slide 7: the airport (airport-grenchen.ch, 12/2026): LSZG,
+         about 60'000 movements, open all year, four runways, the
+         schools and companies (Lufthansa Aviation Training, MaximAir,
+         SMG, Mountainflyers, Skydive Grenchen, MecanAir), its days;
+         the photo wiped in; then planes, a helicopter and gliders fly
+         round the page (sprites, over everything)
+
+@block title="Grenchen: nature" type=part
+// slide 8: nature, the profile from the Aare up to the mountain
+CREATE PROF  420 , 429 , 450 , 435 , 480 , 451 , 510 , 520 ,
+    540 , 700 , 565 , 950 , 590 , 1250 , 612 , 1405 ,
+: ALT>Y ( alt -- y )  400 - 88 1005 */ NEGATE 364 + ;
+VARIABLE SX0  VARIABLE SY0  VARIABLE SX1  VARIABLE SY1
+: ENDS ( k -- )   // segment k: from point k to point k + 1
+    2* CELLS PROF +  DUP @ SX0 !  DUP CELL+ @ ALT>Y SY0 !
+    2 CELLS + DUP @ SX1 !  CELL+ @ ALT>Y SY1 ! ;
+: SEGMENT ( k -- )   // the ground under it, then the line
+    ENDS  SX1 @ SX0 @ DO
+        I SX0 @ -  SY1 @ SY0 @ - *  SX1 @ SX0 @ - /  SY0 @ +
+        I SWAP 368 MEADOW P-VLINE
+        I 3 AND 0= IF 1 WAIT THEN
+    LOOP
+    SX0 @ SY0 @ SX1 @ SY1 @ GREEN P-LINE
+    SX0 @ SY0 @ 1- SX1 @ SY1 @ 1- GREEN P-LINE ;
+: PROFILE ( -- )  7 0 DO I SEGMENT LOOP ;
+: S-NATURE ( -- )
+    S" Natur" FRAME
+    P-WITI ['] BLINDS PHOTO
+    S" Natur vor" 420 88 2 WHITE BIG
+    S" der Haustür" 420 110 2 WHITE BIG
+    S" Naturschutzgebiet Witi," 146 SILVER COL
+    S" von nationaler Bedeutung" 162 SILVER COL
+    S" Grenchenberge, rund 1'400 m" 182 WHITE COL
+    S" über 224 km Wanderwege" 198 WHITE COL
+    S" Aussicht auf Eiger," 218 SKY COL
+    S" Mönch und Jungfrau" 234 SKY COL
+    412 256 212 116 PANEL  PROFILE
+    S" 1'405 m" 556 262 WHITE SAY  S" 429 m" 424 340 WHITE SAY
+    S" Naturschutzgebiet Witi" 388 WHITE CAP
+    S" Nur rund ein Viertel des Gemeindegebiets ist besiedelt"
+        406 SILVER CAP
+    S" www.infowiti.ch" 424 SKY CAP
+    360 WAIT ;
+@shadow
+PROF     the profile: x on the screen and the height in m, from the
+         Aare (429 m, the lowest point) to the Obergrenchenberg
+         (1'405 m, the highest); the points between are a drawing
+ALT>Y    ( alt -- y ) a height as a row in the panel (400 .. 1405 m on
+         364 .. 276)
+SX0 SY0 SX1 SY1  the segment drawn: its ends
+ENDS     ( k -- ) the ends of segment k
+SEGMENT  ( k -- ) segment k: the ground under it column by column
+         (MEADOW; 4 columns a frame), then the line, 2 pixels
+PROFILE  ( -- ) the seven segments from the left
+S-NATURE slide 8: the Witi coming in through blinds, the nature
+         round Grenchen (grenchen.ch: Tourismus, "1000 gute Gründe",
+         Kennzahlen), the profile rising; about 9 seconds
+
+@block title="Grenchen: culture" type=part
+// slide 9: culture, the entries one after the other
+VARIABLE LY                              // the next entry's top
+: ITEM ( a n -- )   // a gold dot growing, then the entry
+    5 1 DO 428 LY @ 5 + I GOLD DISC 2 WAIT LOOP
+    440 LY @ WHITE SAY  30 LY +!  10 WAIT ;
+: S-CULTURE ( -- )
+    S" Kultur" FRAME
+    P-MARKET ['] WIPE PHOTO
+    S" Marktplatz  ·  Wochenmarkt jeden Freitag" 388 WHITE CAP
+    S" Coffre ouvert, Chürbisnacht, Weihnachtsmarkt" 406 SILVER CAP
+    S" Über 150 Kunstwerke im öffentlichen Raum" 424 SKY CAP
+    92 LY !
+    S" Kunsthaus Grenchen" ITEM
+    S" Parktheater" ITEM
+    S" Triennale für Originalgrafik" ITEM
+    S" Freilichtspiele" ITEM
+    S" Internationaler Zauberkongress" ITEM
+    S" Rock am Märetplatz" ITEM
+    S" G-Town Graffiti Festival" ITEM
+    S" Grenchner Kulturnacht" ITEM
+    S" 162 Vereine" ITEM
+    300 WAIT ;
+@shadow
+LY       the top of the next entry in the list
+ITEM     ( a n -- ) a gold dot that grows (4 frames), the entry
+         beside it, the next one 30 rows down, a sixth of a second
+S-CULTURE slide 9: the market place wiped in, the markets, the art
+         in public space; the list of culture of grenchen.ch (Kultur,
+         Tourismus, "1000 gute Gründe"): the Kunsthaus with its
+         changing exhibitions, the Parktheater, the Triennale of
+         original prints, the open-air plays, the magic congress, Rock
+         am Märetplatz, the graffiti festival, the night of culture,
+         the 162 clubs; about 9 seconds
+
+@block title="Grenchen: awards" type=part
+// slide 11: the awards, three badges growing
+VARIABLE BCOL
+: BADGE ( x c -- )   // a disc growing to 72, a white rim
+    BCOL !  72 4 DO
+        DUP 220 I 3 + WHITE DISC  DUP 220 I BCOL @ DISC  1 WAIT
+    4 +LOOP DROP ;
+: IN ( a n x y s -- )   // a line centred in the badge at x
+    >R >R 70 - 140 R> R> WHITE INBOX ;
+: S-AWARDS ( -- )
+    S" Auszeichnungen" FRAME
+    120 RED BADGE
+    S" 2008" 120 188 3 IN  S" Wakkerpreis" 120 226 2 IN  20 WAIT
+    320 BLUE 20 + BADGE
+    S" UNICEF" 320 190 2 IN  S" Kinderfreundliche" 320 220 1 IN
+    S" Gemeinde" 320 236 1 IN  20 WAIT
+    520 GREEN BADGE
+    S" Energie-" 520 196 2 IN  S" stadt" 520 220 2 IN  20 WAIT
+    S" Wakkerpreis 2008 des Schweizer Heimatschutzes" 328 WHITE CSAY
+    S" für Nachkriegsarchitektur und öffentlichen Raum"
+        346 SILVER CSAY
+    S" Label «Kinderfreundliche Gemeinde» seit 2018" 372 WHITE CSAY
+    S" Label Energiestadt  ·  eine der grünsten Städte der Schweiz"
+        398 SKY CSAY
+    420 WAIT ;
+@shadow
+BCOL     the colour of the badge drawn
+BADGE    ( x c -- ) a badge at x 220: a disc of the colour c with a
+         white rim, from radius 4 to 72, 4 pixels a frame
+IN       ( a n x y s -- ) a line of text centred in the badge at x,
+         its top at y, scale s, white
+S-AWARDS slide 11: the awards of grenchen.ch (Tourismus): the Wakker
+         prize 2008 of the Swiss Heritage Society, UNICEF's label of a
+         child-friendly city (2018), the label Energiestadt; one of
+         the greenest towns of Switzerland; about 9 seconds
+
+@block title="Grenchen: observatory" type=part
+// slide 10: the Jura-Sternwarte, its photo; a night sky over the dome,
+// stars twinkling, a shooting star now and then
+CREATE STARS  80 CELLS ALLOT             // 40 stars: x y each
+CREATE TWINKS  WHITE C, LIGHT C, SILVER C, GREY C,
+: SKYDOME ( -- )   // the night, the stars, the observatory's dome
+    412 262 212 110 DARK G-RECT  412 262 212 110 SKY P-RECT
+    40 0 DO
+        204 RND 416 +  52 RND 266 +  2DUP
+        I 2* CELLS STARS + 2!  WHITE P!
+    LOOP
+    512 348 22 SILVER DISC  484 348 56 22 SILVER G-RECT
+    509 326 6 22 DARK G-RECT  512 340 530 316 LIGHT P-LINE ;
+VARIABLE MX  VARIABLE MY  VARIABLE MT    // the shooting star
+: STREAK ( c -- )  >R MX @ MY @ MX @ 10 + MY @ 5 + R> P-LINE ;
+: METEOR ( -- )   // a step of the shooting star, if there is one
+    MT @ 0= IF EXIT THEN
+    DARK STREAK  4 MX +!  2 MY +!  -1 MT +!
+    MT @ IF WHITE STREAK THEN ;
+: TWINKLE ( -- )   // 6 seconds: a star changes every frame
+    0 MT !  360 0 DO
+        40 RND 2* CELLS STARS + 2@  4 RND TWINKS + C@ P!
+        I 120 MOD 60 = IF  80 RND 430 + MX !  268 MY !  16 MT !  THEN
+        METEOR
+        1 WAIT  NEXT? IF LEAVE THEN
+    LOOP ;
+: S-STARS ( -- )
+    S" Jura-Sternwarte" FRAME
+    P-STARS ['] BLINDS PHOTO
+    S" 50 Jahre" 420 88 3 GOLD BIG
+    S" Jura-Sternwarte" 420 122 2 WHITE BIG
+    S" 1976 erbaut auf dem" 152 SILVER COL
+    S" Untergrenchenberg, 1'300 m" 168 SILVER COL
+    S" rein ehrenamtlich betrieben" 188 WHITE COL
+    S" Führungen Mai bis Oktober" 208 SKY COL
+    S" Teleskope bis 14 Zoll" 228 SKY COL
+    S" und Sonnenbeobachtung" 244 SKY COL
+    SKYDOME
+    S" Orion-Nebel M42, aufgenommen von der Jura-Sternwarte"
+        388 WHITE CAP
+    S" Nacht des offenen Daches: gratis, ohne Anmeldung" 406 SILVER CAP
+    S" www.jurasternwarte.ch" 424 SKY CAP
+    TWINKLE  120 WAIT ;
+@shadow
+STARS    the 40 stars of the sky: x y each (2!, 2@)
+TWINKS   the colours a star can get: white, light, silver, grey
+SKYDOME  ( -- ) the panel as night (DARK), 40 stars put at random
+         above the dome (rows 266 .. 317), the dome with its slit and
+         the telescope looking out
+MX MY MT the shooting star: its head, its steps left (0: none)
+STREAK   ( c -- ) the shooting star, a line of 10 x 5
+METEOR   ( -- ) a step: blanked, 4 right and 2 down, drawn again
+         (16 steps)
+TWINKLE  ( -- ) 360 frames: each a random star gets a random colour of
+         TWINKS; every 2 seconds a shooting star
+S-STARS  slide 10: the Jura-Sternwarte on the Grenchenberg
+         (jurasternwarte.ch, 12/2026): its photo of the Orion nebula,
+         its 50 years (built 1976), its place at 1'300 m, run by
+         volunteers, the guided tours from May to October, its
+         telescopes (up to the Meade 14" LX200) and the H-alpha solar
+         telescope, the night of the open roof; about 9 seconds
+
+@block title="Grenchen: contact, GRENCHEN" type=part
+// slide 12: the contact; the show; GRENCHEN
+: S-CONTACT ( -- )
+    S" Kontakt" FRAME
+    P-ALPS ['] BLINDS PHOTO
+    S" Stadt Grenchen" 420 88 2 GOLD BIG
+    S" Bahnhofstrasse 23" 122 WHITE COL  S" 2540 Grenchen" 138 WHITE COL
+    S" 032 655 66 66" 162 SILVER COL
+    S" stadtkanzlei@grenchen.ch" 178 SILVER COL
+    S" Partnerstädte:" 206 SKY COL
+    S" Sélestat (F), Neckarsulm (D)" 222 WHITE COL
+    S" Patengemeinde:" 246 SKY COL  S" Unterschächen UR" 262 WHITE COL
+    S" www.grenchen.ch" 420 300 2 GOLD BIG
+    S" Alpensicht: Eiger, Mönch und Jungfrau" 388 WHITE CAP
+    S" Texte, Zahlen und Bilder: Stadt Grenchen, grenchen.ch"
+        406 SILVER CAP
+    600 WAIT ;
+
+CREATE SCENES
+    ' S-TITLE ,  ' S-FACTS ,  ' S-WATCH ,  ' S-HISTORY ,  ' S-ECONOMY ,
+    ' S-VELO ,  ' S-AIR ,  ' S-NATURE ,  ' S-CULTURE ,  ' S-STARS ,
+    ' S-AWARDS ,  ' S-CONTACT ,
+: (SHOW) ( -- )   // the slides, round and round, until ESC
+    FALSE E-QUIT !  FALSE E-PAUSED !  0 SLIDE !  FRAMES @ SEED !
+    2 BUTTON? DROP                    // an old press of S2 forgotten
+    GFONT-LOAD  PICS-LOAD  BRAND  ON-SCREEN
+    PICBUF-SIZE ALLOCATE ABORT" Grenchen: no room for the pictures"
+    PICBUF !  BUILD-TICKER
+    SPRITES-OFF MOUSE-OFF  GRAPHIC  BLUE GRAD  BAR  START-TICKER
+    BEGIN
+        FALSE E-NEXT !  1 E-STEP !
+        SLIDE @ CELLS SCENES + @ EXECUTE
+        SLIDE @ E-STEP @ + #SLIDES + #SLIDES MOD SLIDE !
+    E-QUIT @ UNTIL ;
+: E-END ( -- )   // the task gone, the memory back, the screen text
+    SPRITES-OFF  STOP-TICKER  FREE-TICKER
+    PICBUF @ ?DUP IF  0 PICBUF !  FREE DROP  THEN
+    RESTORE  TEXT 0 60 TEXT-WINDOW CLS ;
+
+FORTH-WORDLIST SET-CURRENT    // GRENCHEN into FORTH, GRENCHENV too
+: GRENCHEN ( -- )   // the slideshow; ESC ends it, the screen text again
+    SCREEN32  ['] (SHOW) CATCH  E-END  SCREEN-BACK  THROW
+    CR ." Grenchen: GRENCHEN shows it again" ;
+ONLY FORTH DEFINITIONS
+GRENCHEN
+@shadow
+S-CONTACT  slide 12: the view of the Alps, the city's address,
+         telephone and mail, its partner cities and godparish
+         (grenchen.ch, Kennzahlen), its web site; 10 seconds
+
+SCENES   the slides' xts, in their order
+(SHOW)   the show: the font (GFONT-LOAD), the pictures' list
+         (PICS-LOAD), the colours, PICBUF from the heap, the strip of
+         the scrolling text; no sprites, the whole screen graphics, the
+         bottom row; the task SCROLLING started; then the slides one
+         after the other, round and round: a slide that ends by itself
+         goes on to the next, a key to the next, Left to the one
+         before; ESC (E-QUIT) ends it after the slide
+E-END    ( -- ) the task SCROLLING KILLed (it never runs again), its
+         strip and PICBUF FREEd, the palette's 14 .. 255 back, the
+         whole screen text, the text window all 60 rows, blank
+GRENCHEN in FORTH: the show; whatever happens (an error too) the task
+         is gone, the memory, the palette and the text screen back
+         after it. The last line of this block starts it: 21000 LOAD
+         loads the show and runs it.

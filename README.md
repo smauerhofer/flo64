@@ -97,7 +97,7 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `i2c` | the two I2C buses |
 | `timer`, `extint` | timers, interrupt inputs |
 | `computer` | the whole computer: top, pins (`top.cst`), the address map, the boot loader |
-| `forth` | the FORTH kernel, on the SD card (`forth/forth.md`): the core, its peephole, the tasks, the card and its blocks, the screen and the keyboard, the word lists, the directories, the assembler in FORTH (`forth/assembler.md`) and the block editor (`forth/editor.md`), the floats and `PERF` (`forth/float.md`), the graphics (`forth/graphics.md`), the sound (`forth/sound.md`), the mouse (`forth/mouse.md`), the serial ports, SPI, I2C, the timers, the interrupt inputs and the clock (`forth/devices.md`), and the network (`forth/net.md`) are built and run in simulation |
+| `forth` | the FORTH kernel, on the SD card (`forth/forth.md`): the core, its peephole, the tasks, the card and its blocks, the screen and the keyboard, the word lists, the directories, the assembler in FORTH (`forth/assembler.md`) and the block editor (`forth/editor.md`), the floats and `PERF` (`forth/float.md`), the graphics (`forth/graphics.md`), the sound (`forth/sound.md`), the mouse (`forth/mouse.md`), the serial ports, SPI, I2C, the timers, the interrupt inputs and the clock (`forth/devices.md`), the network (`forth/net.md`), and the apps from the flo32 (`forth/apps.md`), Scheme among them (`forth/scheme.md`), are built and run in simulation |
 | `toolchain` | later, if programs need it: assembler, librarian, linker, image maker for flo64 (C#, .NET 10) |
 | `docs` | the plan, and notes on putting images onto the board |
 

@@ -59,9 +59,16 @@
 ; ================================================================ the vector table
         .org    BASE
         GOTO    cold                    ; 0: the start, INTR 0
-        .rept   6                       ; 1 .. 63: exceptions
+        .rept   3                       ; 1 .. 63: exceptions
         .org    BASE + 8 * (# + 1)
         MOVI2   r0, # + 1
+        GOTO    exc
+        .endr
+        .org    BASE + 8 * 4            ; CONS: the Lisp heap is full
+        GOTO    exc4
+        .rept   2
+        .org    BASE + 8 * (# + 5)
+        MOVI2   r0, # + 5
         GOTO    exc
         .endr
         .org    BASE + 8 * 7            ; a device without room
@@ -153,6 +160,17 @@ exc:    STR3    r0, r30, G_EXCN
         GOTO    throw_r0
         .align  2
 exctab: .half   -258, -256, -23, -9, -257, -280, -10, -258, -3, -4, -5, -6, -276, -277, -258, -258, -41, -54, -43, -42, -46
+
+; ---- 4: the word in 'HEAP-FULL makes room ( car cdr -- car cdr ), then RTI makes the CONS again; without one it is an error. r0 .. r29 are not
+; kept: CONS comes between two words
+exc4:   LDR3    r0, r30, G_HEAPFULL
+        CMPI2   r0, 0
+        B       EQ, @no
+        PUSHR   r0
+        CALL    w_execute
+        RTI
+@no:    MOVI2   r0, 4
+        GOTO    exc
 
 ; ---- 7, 14: the store has found no room. The other tasks run, then RTI makes the store again. It may be in the middle of any word, so
 ; r0 .. r29 are kept. With E = 0 no other task may come in between: just again, until the device has room. In a device's handler
@@ -587,10 +605,7 @@ irq_kbd:
         MIN2    r1, r4
         MAX2    r1, r5
         STR3    r1, r30, G_MX
-        MOVR    T, r3                   ; and 9 / 2 * COLS lines
-        LSLI    3
-        ADDR    T, r3
-        LSRI    1
+        LDR3    T, r30, G_HIGH
         DEC
         MOVR    r4, T
         MOVR    T, r2
@@ -815,7 +830,7 @@ scr_putc:
         GOTO    @col
 @nl:    CMPI2   r5, 10
         B       NE, cursor_show
-        ; the cursor one row down; from the text window's last row the window scrolls up; below it row 44 is the end
+        ; the cursor one row down; from the text window's last row the window scrolls up; below it the screen's last row is the end
 @lf:    LDR3    r1, r30, G_ROW
         INCR    r1
         LDR3    r2, r30, G_WTOP
@@ -823,7 +838,8 @@ scr_putc:
         ADD2    r2, r3
         CMP2    r1, r2
         B       EQ, @scroll
-        CMPI2   r1, ROWS
+        LDR3    r3, r30, G_ROWS
+        CMP2    r1, r3
         B       HS, cursor_show
         STR3    r1, r30, G_ROW
         GOTO    cursor_show
@@ -844,7 +860,7 @@ scr_putc:
 ; scr_cls: all rows blank, scr_page: those of the text window; the cursor at its top
 scr_cls:
         MOVI2   r5, 0
-        MOVI2   r3, ROWS
+        LDR3    r3, r30, G_ROWS
         GOTO    scr_blank
 scr_page:
         LDR3    r5, r30, G_WTOP
@@ -861,10 +877,15 @@ scr_blank:
         CALL    set_window
         GOTO    cursor_show
 
-; scr_mode: r5 columns, r3 = 7 for 160, 6 for 80, r4 their font: the table T, pairs of a register and its value; then everything blank. T is dropped
+; scr_mode: r5 columns, r0 rows, r3 = 7 for 160, 6 for 80 columns, r4 their font: the table T, pairs of a register and its value; then everything blank. T is dropped
 scr_mode:
         STR3    r5, r30, G_COLS
         STR3    r3, r30, G_SHIFT
+        STR3    r0, r30, G_ROWS
+        MOV2    r1, r3
+        ADDI2   r1, -3                  ; 16 or 8 lines a row
+        LSL2    r0, r1
+        STR3    r0, r30, G_HIGH
         LDR3    r1, r30, G_COLOURS
         LDA     r2, $F00                ; the font in COLOURS
         OR2     r1, r2
@@ -875,7 +896,7 @@ scr_mode:
         STR3    r1, r30, G_COLOURS
         MOVI2   r1, 0
         STR3    r1, r30, G_WTOP
-        MOVI2   r1, ROWS
+        LDR3    r1, r30, G_ROWS
         STR3    r1, r30, G_WROWS
         CALL    scr_cls
 scr_regs:                               ; ( table -- )
@@ -898,6 +919,9 @@ mode_160:                               ; 1280 x 720, cells of 8 x 16
 mode_80:                                ; 640 x 360, each pixel twice as large, cells of 8 x 8
         .word   V_MODE, $113, V_TBASE, TEXT, V_TSTRIDE, 320, V_TSIZE, 80 | ROWS << 16, V_TSCROLL, 0
         .word   V_TPOS, 0, V_TVIEW, 640 | 360 << 16, V_TCTRL, 1, $FFFF, 0
+mode_60:                                ; 640 x 480 on the cable too, cells of 8 x 8: flo32's screen
+        .word   V_MODE, $100, V_TBASE, TEXT, V_TSTRIDE, 320, V_TSIZE, 80 | 60 << 16, V_TSCROLL, 0
+        .word   V_TPOS, 0, V_TVIEW, 640 | 480 << 16, V_TCTRL, 1, $FFFF, 0
 mode_off:                               ; COLD: the graphics, the sprites and the copper off, the frame interrupt on
         .word   V_GCTRL, $FF0A, V_SCTRL, 0, V_CCTRL, 0, V_BACK, 0, V_TBLINK, 30, V_IRQSTAT, 15, V_IRQCTRL, 2, $FFFF, 0
 
@@ -2041,6 +2065,7 @@ fill:   CMPI2   r1, 0
         .chain  SYSTEM
         GLOBV   w_fheap, "FORTH-HEAP", G_FHEAP
         GLOBV   w_lheap, "LISP-HEAP", G_LHEAP
+        GLOBV   w_heapfull, "'HEAP-FULL", G_HEAPFULL
         GLOBV   w_inwait, "IN-WAIT", G_INWAIT
         GLOBV   w_outwait, "OUT-WAIT", G_OUTWAIT
         GLOBV   w_inhead, "IN-HEAD", G_INHEAD
@@ -2094,19 +2119,30 @@ fill:   CMPI2   r1, 0
         DUP                             ; ( -- 160 | 80 )
         LDR3    T, r30, G_COLS
         RET
+        HEAD    w_rows, "ROWS", 0, 5
+        DUP                             ; ( -- 45 | 60 )
+        LDR3    T, r30, G_ROWS
+        RET
         HEAD    w_160, "160-COLUMNS", 0, 0
         PUSHL   mode_160
         MOVI2   r5, 80
         ADD2    r5, r5
         MOVI2   r4, 8
         MOVI2   r3, 7
+        MOVI2   r0, ROWS
         GOTO    scr_mode
         HEAD    w_80, "80-COLUMNS", 0, 0
         PUSHL   mode_80
+        MOVI2   r0, ROWS
+mode_c80:
         MOVI2   r5, 80
         MOVI2   r4, 0
         MOVI2   r3, 6
         GOTO    scr_mode
+        HEAD    w_60, "60-ROWS", 0, 0  ; 80 columns, 60 rows, 640 x 480 pixels
+        PUSHL   mode_60
+        MOVI2   r0, 60
+        GOTO    mode_c80
         HEAD    w_cls, "CLS", 0, 0
         GOTO    scr_cls
         .chain  FORTH
@@ -2273,7 +2309,8 @@ fill:   CMPI2   r1, 0
         GOTO    scr_page
         HEAD    w_atxy, "AT-XY", 0, 0
         CALL    cursor_hide             ; ( column row -- ): the cursor; outside the screen its edge
-        MOVI2   r2, ROWS - 1
+        LDR3    r2, r30, G_ROWS
+        DECR    r2
         MINU3   r1, T, r2
         STR3    r1, r30, G_ROW
         LDR3    r2, r30, G_COLS

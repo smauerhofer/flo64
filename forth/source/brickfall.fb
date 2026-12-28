@@ -1,0 +1,719 @@
+brickfall.fb: Brickfall on the flo64, in FORTH: falling bricks.
+
+  make blocks FB=source/brickfall.fb FIRST=1600 PORT=COM4
+  on the board:  1600 RECEIVE   then  1600 LOAD   (loads it and starts it)
+
+Seven kinds of bricks of four squares fall into a well 10 wide and 20
+high. Move them, turn them, drop them; a full row goes away. 1, 2, 3 or
+4 rows at once pay 100, 300, 500, 800 points times the level; every 10
+rows the level rises and the bricks fall faster. The game ends when a
+new brick has no room at the top. The bricks come out of a bag of the
+seven kinds (each kind once in every seven); a shadow shows where the
+brick would land. The tune is the Russian folk song Korobeiniki.
+
+The screen mixes text and graphics block by block (each text cell says):
+  - the background is graphics: bands of blue and purple, stars and
+    faint bricks
+  - the well is text: a square of the well is 2 x 2 cells of font 5 (a
+    brick: its paper the brick's colour, its ink the light edge); a
+    move changes only characters, no pixel is drawn
+  - the frame, the panel (NEXT, SCORE, LINES, LEVEL, HIGH SCORE), the
+    keys and the title are text cells over the background
+  - "BRICKFALL", "READY", "PAUSED", "GAME OVER" are big letters (font
+    0's, doubled into font 5)
+
+Keys (held keys, from the keyboard's last report): Left Right or A D
+move, Up, W or X turn, Z turns back, Down or S drop faster, Space drops
+at once, P pauses, M sound on / off, ESC ends. BRICKFALL starts it
+again; its words are in the vocabulary FALLING (ALSO FALLING finds them),
+BRICKFALL itself in FORTH.
+
+These lines, before the first @block, are a comment: they stay on the PC.
+
+@block title="Brickfall" type=app
+// Brickfall: the vocabulary, the constants, the variables
+[DEFINED] BRICKFALL [IF] BRICKFALL \\S [THEN]   // loaded: only started
+DECIMAL
+VOCABULARY FALLING
+[UNDEFINED] FLO32 [IF] 1080 LOAD [THEN]
+ALSO FLO32 ALSO FALLING DEFINITIONS
+
+5 CONSTANT BF                  // font 5: bricks, frame, big letters
+$10 CONSTANT WELL-P   $40 CONSTANT DOT-I   // the well: paper, its dots
+$30 CONSTANT PANEL-P  $4C CONSTANT TOP-P    // the panel, the top band
+
+VARIABLE SEED   VARIABLE QUIT?   VARIABLE PAUSED  VARIABLE MUTE
+VARIABLE SCORE  VARIABLE HI      VARIABLE LINES   VARIABLE LEVEL
+VARIABLE STAGE  VARIABLE WAIT-T  VARIABLE GAME-OVER  VARIABLE DIRTY
+VARIABLE P-WAS  VARIABLE M-WAS   VARIABLE GO-WAS
+VARIABLE TURN-WAS  VARIABLE BACK-WAS  VARIABLE DROP-WAS
+0 HI !  FALSE MUTE !
+VARIABLE PK  VARIABLE PR  VARIABLE PX  VARIABLE PY   // the brick
+VARIABLE NEXT-K  VARIABLE GRAV-T  VARIABLE LOCK-T  VARIABLE RESETS
+VARIABLE DAS-T  VARIABLE DAS-D
+
+: RND ( n -- u )   // a random number 0 .. n-1
+    SEED @ 1103515245 * 12345 + DUP SEED !
+    16 RSHIFT 32767 AND SWAP MOD ;
+: HELD? ( code -- f )   // the key (its USB code) is down now
+    8 2 DO
+      DUP KEYS-HELD I + C@ = IF DROP TRUE UNLOOP EXIT THEN
+    LOOP DROP FALSE ;
+: EDGE? ( f a -- f )   // f now, not at the last look (a: was)
+    OVER SWAP DUP @ >R ! R> 0= AND ;
+: PRESSED? ( code a -- f )  SWAP HELD? SWAP EDGE? ;
+: GO-KEY? ( -- f )  $2C HELD? $28 HELD? OR ;   // Space, Enter
+: DRAIN ( -- )  BEGIN KEY? WHILE KEY DROP REPEAT ;
+: SND ( hz ms -- )  MUTE @ IF 2DROP ELSE TONE THEN ;
+: ]P ( a i -- a' )  CELLS + ;
+: SWAP-CELLS ( a b -- )  2DUP @ SWAP @ ROT ! SWAP ! ;
+@shadow
+The first line guards the app: when BRICKFALL is there already (the app
+is loaded), a second LOAD only starts it (\\S: no more of the LOAD).
+
+Brickfall: block 1600 starts it, LOAD goes on with 1602, 1604, ...
+
+KEYS-HELD  the keyboard's last report: bytes 2 .. 7 the USB codes held
+           now: Right $4F, Left $50, Down $51, Up $52, A $04, D $07,
+           S $16, W $1A, X $1B, Z $1D, Space $2C, Enter $28, P $13,
+           M $10, ESC $29
+BF         font 5 of the font RAM (5 .. 7 are free for programs)
+WELL-P DOT-I  the well's paper (nearly black) and its faint dots
+PANEL-P    the panel's paper (dark grey);  TOP-P the top band's blue:
+           the title's paper, so its cells do not show
+
+SCORE HI LINES LEVEL; STAGE what the game does (STEP), WAIT-T the frames
+of the stage; GAME-OVER ends GAME; DIRTY: the well must be drawn again.
+The *-WAS variables: the keys at the last look (EDGE?).
+PK PR PX PY  the falling brick: its kind 0 .. 6, its turn 0 .. 3, the
+           well's column and row of its 4 x 4 box
+NEXT-K     the next kind;  GRAV-T frames to the next fall;  LOCK-T the
+           frames it lay on something;  RESETS moves that put LOCK-T
+           back to 0 (15 at most: it cannot stay up for ever)
+DAS-T DAS-D  a held Left / Right: frames to the next step, its way
+
+RND HELD? EDGE? PRESSED? GO-KEY? DRAIN SND  as in Lunar Lander: a random
+number, a key held, a key pressed since the last look, Space / Enter,
+the typed characters dropped, a TONE unless the sound is off (M)
+]P         ( a i -- a' ) cell i of a table;  SWAP-CELLS two cells
+
+@block title="Brickfall: text" type=part
+// text cells: 60 rows of 80, a cell = character, font, paper, ink
+VARIABLE PEN    // a text cell's upper three bytes, as PUT writes them
+: PEN! ( ink paper font -- )
+    8 LSHIFT SWAP 16 LSHIFT OR SWAP 24 LSHIFT OR PEN ! ;
+: PUT ( c col row -- )   // character c into the cell, in PEN
+    TEXT-CELL  SWAP 255 AND PEN @ OR  SWAP W! ;
+: PUT-T ( c col row -- )  2DUP T-XY PUT ;    // and the block is text
+VARIABLE TCX  VARIABLE TCY
+: AT ( col row -- )  TCY ! TCX ! ;
+: CH ( c -- )  TCX @ TCY @ PUT-T  1 TCX +! ;
+: TXT ( a n -- )  0 ?DO DUP I + C@ CH LOOP DROP ;
+: BLANKS ( n -- )  0 ?DO BL CH LOOP ;
+: RJ ( a n w -- )  OVER - 0 MAX BLANKS TXT ;   // right-justified
+: NUM ( n -- a n )  S>D <# #S #> ;
+: BOX ( col row w h -- )   // blank cells in PEN, made text
+    0 ?DO
+      2 PICK 2 PICK I + AT  DUP BLANKS
+    LOOP 2DROP DROP ;
+: SAY ( a n row ink -- )   // small text in the well's middle
+    WELL-P 0 PEN!  >R DUP 2/ 40 SWAP - R> AT TXT ;
+@shadow
+A text cell (TEXT-RAM, 60 rows of 80; the text window all 60 rows, not
+scrolled: SETUP) is a cell: byte 0 the character, byte 1 the font, byte
+2 the paper, byte 3 the ink.
+PEN      the cell's bytes 1 .. 3 as PUT writes them
+PEN!     ( ink paper font -- ) set PEN
+PUT      ( c col row -- ) a character into the cell col row
+PUT-T    ( c col row -- ) the same, and that 8 x 8 block shows text
+         (T-XY): over the graphics
+AT CH TXT  the place, a character there (then one to the right; the
+         block made text), a string;  BLANKS ( n -- ) n spaces
+RJ       ( a n w -- ) a string right-justified in w cells
+NUM      ( n -- a n ) n as digits
+BOX      ( col row w h -- ) a box of blank cells in PEN's paper, made
+         text: the panel's boxes
+SAY      ( a n row ink -- ) a string in the middle of the well's row,
+         on the well's paper
+
+@block title="Brickfall: font 5" type=part
+// font 5 is made in GLY, then copied into the font RAM
+CREATE GLY 2048 ALLOT      // 256 characters of 8 bytes
+: GLY-ROW ( c r -- a )  SWAP 8 * + GLY + ;
+: GPIX ( c x y -- )   // pixel x y (0 .. 7) of character c on
+    ROT SWAP GLY-ROW  128 ROT RSHIFT  OVER C@ OR SWAP C! ;
+: BIG-PIX ( b x y -- )   // pixel x y (0 .. 15) of the 4 chars from b
+    >R  DUP 8 / R@ 8 / 2* +  ROT +  SWAP 7 AND  R> 7 AND  GPIX ;
+: BIGSET ( -- a n )  S" BRICKFALGMEOVYDPUS" ;   // the big letters
+: BIG-CODE ( ch -- c )   // its first character (32 ..); 0: none
+    BIGSET 0 DO
+      2DUP I + C@ = IF 2DROP I 4 * 32 + UNLOOP EXIT THEN
+    LOOP 2DROP 0 ;
+VARIABLE BX  VARIABLE BY
+: B4 ( b -- b )   // the 2 x 2 pixels at BX BY of the big letter b
+    DUP BX @ BY @ BIG-PIX     DUP BX @ 1+ BY @ BIG-PIX
+    DUP BX @ BY @ 1+ BIG-PIX  DUP BX @ 1+ BY @ 1+ BIG-PIX ;
+: BIG-LETTER ( ch -- )   // font 0's letter, each pixel 2 x 2
+    DUP BIG-CODE  SWAP 8 * FONT0 +            ( b a )
+    8 0 DO
+      DUP I + C@
+      8 0 DO
+        DUP 128 I RSHIFT AND IF
+          I 2* BX !  J 2* BY !  ROT B4 -ROT
+        THEN
+      LOOP DROP
+    LOOP 2DROP ;
+: BIG-TXT ( a n col row -- )   // big letters in PEN, cells made text
+    AT
+    0 ?DO
+      DUP I + C@ BIG-CODE
+      4 0 DO
+        DUP IF DUP I + ELSE 0 THEN
+        TCX @ I 1 AND +  TCY @ I 2/ +  PUT-T
+      LOOP DROP  2 TCX +!
+    LOOP DROP ;
+: BIG-MSG ( a n row ink -- )   // big letters in the well's middle
+    WELL-P BF PEN!  >R  DUP 40 SWAP -  R> BIG-TXT ;
+@shadow
+Font 5: GLYPHS (the next block) makes it in GLY and copies it into the
+font RAM (FONT-ADDR). Its characters:
+  0          blank (every character not made is)
+  1 2 3 4    a brick: a 16 x 16 square (top left, top right, bottom
+             left, bottom right), its edge and a shine in the ink
+  5 6 7 8    the shadow: the square's outline
+  9          the well's dot (one pixel, top left)
+  10         the frame: an 8 x 8 bevel
+  32 ..      the big letters of BIGSET, 4 characters each
+A 16 x 16 picture is 4 characters: b top left, b + 1 top right, b + 2
+bottom left, b + 3 bottom right.
+
+GLY-ROW  ( c r -- a ) the byte of row r of character c
+GPIX     ( c x y -- ) set pixel x y of character c (bit 7: left)
+BIG-PIX  ( b x y -- ) set pixel x y of the picture from b
+BIGSET   the letters "BRICKFALL", "READY", "PAUSED", "GAME OVER" need
+BIG-CODE ( ch -- c ) the first character of a big letter, 0: none
+B4       ( b -- b ) 2 x 2 pixels of the big letter b at BX BY
+BIG-LETTER ( ch -- ) a letter of font 0 doubled into its 4 characters
+BIG-TXT  ( a n col row -- ) a string in big letters, each 2 cells wide
+         and 2 high, in PEN's colours (font BF); the cells made text
+BIG-MSG  ( a n row ink -- ) big letters in the middle of the well (the
+         well is 20 cells wide: 10 letters fit)
+
+@block title="Brickfall: glyphs" type=part
+// the pictures: strings, a row each; a character not . is a pixel
+VARIABLE 'PLOT    // ( ch x y -- ) what a pixel does
+: ART ( a n y -- )
+    -ROT 0 ?DO
+      DUP I + C@ DUP [CHAR] . = IF DROP
+      ELSE I 3 PICK 'PLOT @ EXECUTE THEN
+    LOOP 2DROP ;
+VARIABLE GB
+: BPLOT ( ch x y -- )  ROT DROP  GB @ -ROT BIG-PIX ;
+: BRICK-ART ( -- )   // characters 1 .. 4
+    S" XXXXXXXXXXXXXXX." 0 ART  S" XX.............." 1 ART
+    S" X.XXX..........." 2 ART  S" X.XX............" 3 ART
+    S" X.X............." 4 ART
+    15 5 DO S" X..............." I ART LOOP ;
+: GHOST-ART ( -- )   // characters 5 .. 8
+    S" .XXXXXXXXXXXXXX." 0 ART  S" .XXXXXXXXXXXXXX." 15 ART
+    15 1 DO S" X..............X" I ART LOOP ;
+: FRAME-CH ( -- )   // character 10
+    8 0 DO  10 I 0 GPIX  10 0 I GPIX  LOOP
+    7 1 DO  10 I 3 GPIX  LOOP ;
+: GLYPHS ( -- )
+    GLY 2048 0 FILL  ['] BPLOT 'PLOT !
+    1 GB ! BRICK-ART   5 GB ! GHOST-ART
+    9 0 0 GPIX  FRAME-CH
+    BIGSET 0 DO DUP I + C@ BIG-LETTER LOOP DROP
+    GLY BF FONT! ;
+@shadow
+A picture is drawn by strings, a row each (ART): every character that
+is not . is a pixel, given to the word in 'PLOT with its column and
+row (as in Lunar Lander).
+
+ART       ( a n y -- ) row y of a picture
+BPLOT     ( ch x y -- ) a pixel of the 16 x 16 picture whose 4
+          characters start at GB
+BRICK-ART the brick: its top row and left column in the ink (the light
+          edge), a shine in the top left corner; the right column and
+          the bottom row stay paper: a dark gap between the squares
+GHOST-ART the shadow's outline, its corners cut
+FRAME-CH  character 10: the top row and the left column, a line in the
+          middle (the frame looks like a rail)
+GLYPHS    ( -- ) font 5: the brick, the shadow, the dot, the frame, the
+          big letters; then GLY into the font RAM
+
+@block title="Brickfall: the bricks" type=part
+// the seven kinds, a 4 x 4 box each: bit 4 r + c the square r c
+CREATE BASE-SHAPES  $00F0 , $0660 , $0072 , $0036 ,
+                    $0063 , $0071 , $0074 ,
+CREATE SHAPES 28 CELLS ALLOT    // kind k, turn r: cell 4 k + r
+: SIZE ( k -- n )  2 < IF 4 ELSE 3 THEN ;
+: ROT-CW ( m n -- m' )   // the box of n x n turned clockwise
+    0  16 0 DO
+      2 PICK 1 I LSHIFT AND IF
+        OVER 1-  I 2 RSHIFT -  I 3 AND 4 * +  1 SWAP LSHIFT OR
+      THEN
+    LOOP NIP NIP ;
+: MAKE-SHAPES ( -- )
+    7 0 DO
+      BASE-SHAPES I ]P @
+      4 0 DO  DUP SHAPES J 4 * I + ]P !  J SIZE ROT-CW  LOOP DROP
+    LOOP ;
+: SHAPE ( k r -- m )  SWAP 4 * + SHAPES SWAP ]P @ ;
+CREATE PAPERS  $89 , $94 , $7E , $77 , $81 , $9B , $83 ,
+CREATE INKS   $E9 , $F4 , $FD , $E7 , $E1 , $EB , $E2 ,
+CREATE BAG 7 CELLS ALLOT   VARIABLE BAG-N   7 BAG-N !
+: REFILL ( -- )   // the seven kinds, shuffled
+    7 0 DO I BAG I ]P ! LOOP
+    7 1 DO  BAG I ]P  BAG I 1+ RND ]P  SWAP-CELLS  LOOP
+    0 BAG-N ! ;
+: NEXT-KIND ( -- k )
+    BAG-N @ 7 = IF REFILL THEN  BAG BAG-N @ ]P @  1 BAG-N +! ;
+@shadow
+A brick is a mask of 16 bits: bit 4 r + c is the square in row r,
+column c of its 4 x 4 box. BASE-SHAPES the kinds, not turned:
+  0 I   $00F0  ....  1 O  $0660  ....   2 T  $0072  .X..
+               XXXX           .XX.              XXX.
+  3 S   $0036  .XX.  4 Z  $0063  XX..   5 J  $0071  X...
+               XX..           .XX.              XXX.
+  6 L   $0074  ..X.
+               XXX.
+SIZE     ( k -- n ) I and O turn in the whole box (4), the others in
+         its top left 3 x 3 (so a T turns round its middle square)
+ROT-CW   ( m n -- m' ) turned clockwise: the square r c goes to the row
+         c, column n - 1 - r
+MAKE-SHAPES ( -- ) SHAPES: the four turns of each kind
+SHAPE    ( k r -- m ) kind k, turn r
+PAPERS INKS  each kind's colour and its light edge: I cyan, O yellow,
+         T purple, S green, Z red, J blue, L orange
+BAG BAG-N  the bag of seven: REFILL shuffles the kinds into it,
+         NEXT-KIND ( -- k ) takes the next one (a new bag when empty):
+         no kind waits longer than 12 bricks
+
+@block title="Brickfall: the well" type=part
+// the well: 10 columns, 22 rows (0 and 1 hidden above the top)
+CREATE WELL 220 ALLOT    // 0 empty, else the kind + 1
+CREATE FULLS 22 ALLOT    // the rows being cleared
+: CELL-A ( x y -- a )  10 * + WELL + ;
+: OPEN? ( x y -- f )   // inside the well and empty
+    OVER 0 10 WITHIN OVER 0 22 WITHIN AND
+    IF CELL-A C@ 0= ELSE 2DROP FALSE THEN ;
+: FITS? ( x y r -- f )   // the brick PK, turn r, in the box at x y
+    PK @ SWAP SHAPE
+    16 0 DO
+      DUP 1 I LSHIFT AND IF
+        2 PICK I 3 AND +  2 PICK I 2 RSHIFT +  OPEN? 0= IF
+          DROP 2DROP FALSE UNLOOP EXIT
+        THEN
+      THEN
+    LOOP DROP 2DROP TRUE ;
+: MOVED ( -- )   // a move or turn: the lock waits again
+    TRUE DIRTY !
+    RESETS @ 15 < IF 0 LOCK-T !  1 RESETS +! THEN ;
+: TRY ( x y r -- f )   // there if it fits
+    >R 2DUP R@ FITS? IF
+      PY ! PX !  R> PR !  MOVED TRUE
+    ELSE 2DROP R> DROP FALSE THEN ;
+: SHIFT ( dx -- )  PX @ +  PY @  PR @ TRY DROP ;
+CREATE KICKS  0 , -1 , 1 , -2 , 2 ,
+: TURN ( d -- )   // turn by d (1 clockwise, -1 back), kicked aside
+    PR @ + 3 AND
+    5 0 DO
+      DUP  KICKS I ]P @ PX @ +  PY @ ROT TRY IF
+        DROP UNLOOP EXIT
+      THEN
+    LOOP DROP ;
+: RESTING? ( -- f )  PX @ PY @ 1+ PR @ FITS? 0= ;
+: GHOST-Y ( -- y )
+    PY @ BEGIN PX @ OVER 1+ PR @ FITS? WHILE 1+ REPEAT ;
+: STAMP ( -- )   // the brick into the well
+    PK @ PR @ SHAPE
+    16 0 DO
+      DUP 1 I LSHIFT AND IF
+        PK @ 1+  PX @ I 3 AND +  PY @ I 2 RSHIFT +  CELL-A C!
+      THEN
+    LOOP DROP ;
+@shadow
+WELL     the well, a byte a square, row by row: 0 empty, else the kind
+         + 1 of the brick that lies there. The rows 0 and 1 are above
+         the top: a new brick starts in them, half hidden
+FULLS    a byte a row: true for the rows that are full (FIND-FULL)
+CELL-A   ( x y -- a ) the square x y
+OPEN?    ( x y -- f ) inside the well and empty
+FITS?    ( x y r -- f ) the brick PK turned r fits with its box at x y
+MOVED    a move or a turn: draw the well again; the brick lying on
+         something waits for the lock again (15 times at most)
+TRY      ( x y r -- f ) the brick goes there and turns so, if it fits
+SHIFT    ( dx -- ) a column left (-1) or right (1)
+KICKS    the places a turn tries: where it is, then 1 left, 1 right,
+         2 left, 2 right (next to a wall or another brick)
+TURN     ( d -- ) a turn clockwise (1) or back (-1), if it fits
+RESTING? ( -- f ) it cannot fall further
+GHOST-Y  ( -- y ) the row it would land in: the shadow's
+STAMP    ( -- ) the brick's squares into the well
+
+@block title="Brickfall: rows" type=part
+// full rows: found, cleared, the rows above them falling down
+: FULL? ( y -- f )
+    10 0 DO
+      I OVER CELL-A C@ 0= IF DROP FALSE UNLOOP EXIT THEN
+    LOOP DROP TRUE ;
+: FIND-FULL ( -- n )   // FULLS marked, their number
+    0  22 0 DO  I FULL? DUP FULLS I + C!  IF 1+ THEN  LOOP ;
+: REMOVE ( y -- )   // row y out, the rows above it down a row
+    WELL  WELL 10 +  ROT 10 *  MOVE  WELL 10 0 FILL ;
+: REMOVE-FULL ( -- )
+    22 0 DO  FULLS I + C@ IF I REMOVE THEN  LOOP  FULLS 22 0 FILL ;
+CREATE SPEEDS  48 , 40 , 33 , 27 , 22 , 18 , 15 , 12 , 10 , 8 ,
+               7 , 6 , 5 , 4 , 4 , 3 , 3 , 2 , 2 , 1 ,
+: SPEED ( -- n )  SPEEDS LEVEL @ 1- 19 MIN ]P @ ;
+CREATE CLEAR-PTS  0 , 100 , 300 , 500 , 800 ,
+@shadow
+FULL?     ( y -- f ) every square of row y has a brick
+FIND-FULL ( -- n ) FULLS marked for the full rows, and their number
+REMOVE    ( y -- ) row y taken out: the rows 0 .. y - 1 move down a
+          row (MOVE copies overlapping memory right), row 0 empty
+REMOVE-FULL ( -- ) every marked row, from the top down (a row taken
+          out moves only the rows above it, so the marks below stay
+          right), then no marks
+SPEEDS    the frames a row at each level 1 .. 20 (and above): 48 at
+          level 1 (0.8 s), 1 from level 20 (60 rows a second)
+SPEED     ( -- n ) the frames a row now
+CLEAR-PTS the points for 0 .. 4 rows at once, times the level
+
+@block title="Brickfall: drawing" type=part
+// the well's squares as text cells: 2 x 2 cells each
+: BRICK-XY ( x y -- col row )  SWAP 2* 30 +  SWAP 2 - 2* 10 + ;
+: QUAD ( c col row -- )   // the characters c .. c + 3 in 2 x 2 cells
+    AT  4 0 DO  DUP I +  TCX @ I 1 AND +  TCY @ I 2/ +  PUT  LOOP
+    DROP ;
+: KIND-PEN ( k -- )
+    DUP INKS SWAP ]P @  SWAP PAPERS SWAP ]P @  BF PEN! ;
+: SOLID-AT ( k col row -- )  ROT KIND-PEN  1 -ROT QUAD ;
+: GHOST-AT ( k col row -- )
+    ROT PAPERS SWAP ]P @ WELL-P BF PEN!  5 -ROT QUAD ;
+: FLASH-AT ( col row -- )  $E0 $F0 BF PEN!  1 -ROT QUAD ;
+: EMPTY-AT ( col row -- )
+    DOT-I WELL-P BF PEN!  AT
+    9 TCX @ TCY @ PUT        0 TCX @ 1+ TCY @ PUT
+    0 TCX @ TCY @ 1+ PUT     0 TCX @ 1+ TCY @ 1+ PUT ;
+VARIABLE 'MARK  VARIABLE MY
+: MARKS ( y xt -- )   // the brick's squares, its box at PX y
+    'MARK !  MY !  PK @ PR @ SHAPE
+    16 0 DO
+      DUP 1 I LSHIFT AND IF
+        PX @ I 3 AND +  MY @ I 2 RSHIFT +
+        DUP 2 < IF 2DROP ELSE
+          PK @ -ROT BRICK-XY  'MARK @ EXECUTE
+        THEN
+      THEN
+    LOOP DROP ;
+: FLASH? ( y -- f )  FULLS + C@  STAGE @ 2 = AND  WAIT-T @ 4 AND AND ;
+: SQUARE ( x y -- )   // one square of the well as it is
+    2DUP CELL-A C@ ?DUP IF
+      1- -ROT  DUP FLASH? IF
+        BRICK-XY FLASH-AT DROP
+      ELSE BRICK-XY SOLID-AT THEN
+    ELSE BRICK-XY EMPTY-AT THEN ;
+: DRAW-WELL ( -- )
+    22 2 DO 10 0 DO I J SQUARE LOOP LOOP
+    STAGE @ 1 = IF
+      GHOST-Y ['] GHOST-AT MARKS   PY @ ['] SOLID-AT MARKS
+    THEN ;
+@shadow
+The well's square x y (y 2 .. 21) is 2 x 2 text cells from the column
+30 + 2 x, the row 10 + 2 (y - 2): the well takes the columns 30 .. 49,
+the rows 10 .. 49.
+BRICK-XY ( x y -- col row ) the square's top left cell
+QUAD     ( c col row -- ) the characters c, c + 1, c + 2, c + 3 of
+         PEN's font into the 4 cells
+KIND-PEN ( k -- ) PEN: kind k's colours, font 5
+SOLID-AT ( k col row -- ) a brick of kind k
+GHOST-AT ( k col row -- ) the shadow's outline in kind k's colour
+FLASH-AT ( col row -- ) a white brick (a full row blinking)
+EMPTY-AT ( col row -- ) an empty square: its dot
+MARKS    ( y xt -- ) xt ( k col row -- ) for each square of the brick,
+         its box at PX y; the hidden rows 0 and 1 left out
+FLASH?   ( y -- f ) row y is full and blinks white now (every 4th frame
+         while the rows are cleared: stage 2)
+SQUARE   ( x y -- ) a square of the well
+DRAW-WELL  all 200 squares, then the shadow and the brick (while it
+         falls); only when DIRTY (FRAME): a frame's moves at once
+
+@block title="Brickfall: the panel" type=part
+// the background, the frame, the boxes, the numbers
+CREATE BANDS  $4C , $5C , $5D , $7D , $7E ,
+: BACKDROP ( -- )   // bands, stars, faint bricks: the graphics
+    5 0 DO  0 I 96 *  640 96  BANDS I ]P @  G-RECT  LOOP
+    120 0 DO  640 RND 480 RND  4 RND 11 + 16 * P!  LOOP
+    40 0 DO
+      620 RND  460 RND  16 16  4 RND $5C +  P-RECT
+    LOOP ;
+: FRAME-AT ( col row -- )  10 -ROT PUT-T ;
+: WELL-FRAME ( -- )
+    $B0 $70 BF PEN!
+    51 9 DO  29 I FRAME-AT  50 I FRAME-AT  LOOP
+    51 29 DO  I 9 FRAME-AT  I 50 FRAME-AT  LOOP
+    50 10 DO 50 30 DO I J T-XY LOOP LOOP ;
+: P-INK ( ink -- )  PANEL-P 0 PEN! ;
+: LABEL ( a n row -- )  58 SWAP AT  $F4 P-INK TXT ;
+: NUMBER-AT ( n row -- )  58 SWAP AT  $F0 P-INK NUM 14 RJ ;
+: SHOW-SCORE ( -- )  SCORE @ 25 NUMBER-AT ;
+: SHOW-LINES ( -- )  LINES @ 30 NUMBER-AT ;
+: SHOW-LEVEL ( -- )  LEVEL @ 35 NUMBER-AT ;
+: SHOW-HI ( -- )     HI @ 40 NUMBER-AT ;
+: ADD-SCORE ( n -- )
+    SCORE +!  SHOW-SCORE  SCORE @ HI @ > IF SCORE @ HI ! SHOW-HI THEN ;
+: KEY-LINE ( a n row -- )  8 SWAP AT  $F0 P-INK TXT ;
+: PANEL ( -- )
+    $F0 PANEL-P 0 PEN!  56 9 18 12 BOX
+    S" NEXT" 10 LABEL
+    56 23 18 4 BOX  S" SCORE" 24 LABEL
+    56 28 18 4 BOX  S" LINES" 29 LABEL
+    56 33 18 4 BOX  S" LEVEL" 34 LABEL
+    56 38 18 4 BOX  S" HIGH SCORE" 39 LABEL
+    6 9 20 17 BOX   S" KEYS" 10 KEY-LINE
+    S" LEFT RIGHT  A D" 12 KEY-LINE   S"    move" 13 KEY-LINE
+    S" UP W X  turn" 15 KEY-LINE
+    S" Z       turn back" 16 KEY-LINE
+    S" DOWN S  faster" 18 KEY-LINE    S" SPACE   drop" 19 KEY-LINE
+    S" P pause" 21 KEY-LINE           S" M sound" 22 KEY-LINE
+    S" ESC quit" 24 KEY-LINE
+    SHOW-SCORE SHOW-LINES SHOW-LEVEL SHOW-HI ;
+: TITLE ( -- )
+    $F4 TOP-P BF PEN!  S" BRICKFALL" 22 3 BIG-TXT
+    $B0 TOP-P 0 PEN!  44 4 AT S" on the flo64" TXT ;
+@shadow
+BACKDROP  the graphics behind it all: five bands of 96 lines (blue to
+          purple), 120 stars, 40 faint brick outlines; text cells hide
+          what is under them
+FRAME-AT WELL-FRAME  the frame round the well (columns 29 and 50, rows
+          9 and 50) in character 10, and the well's cells made text
+P-INK     ( ink -- ) the panel's colours (font 0)
+LABEL NUMBER-AT  ( a n row -- ) ( n row -- ) a box's label, its number
+          right-justified (columns 58 .. 71)
+SHOW-SCORE SHOW-LINES SHOW-LEVEL SHOW-HI  the numbers;  ADD-SCORE
+          ( n -- ) points and the high score
+KEY-LINE  ( a n row -- ) a line of the keys' box
+PANEL     the boxes: NEXT (rows 9 .. 20), SCORE, LINES, LEVEL, HIGH
+          SCORE on the right; the keys on the left
+TITLE     "BRICKFALL" in big letters over the top band (its cells'
+          paper the band's blue), "on the flo64" beside it
+
+@block title="Brickfall: next, sound" type=part
+// the next brick in its box; the tune and the sounds
+: NEXT-AT ( k col row -- )   // a square of the next brick
+    ROT KIND-PEN  1 -ROT QUAD ;
+VARIABLE NK
+: DRAW-NEXT ( -- )
+    $F0 PANEL-P 0 PEN!  61 12 8 8 BOX
+    NEXT-K @ DUP SIZE 3 = IF 1 2 ELSE DUP IF 0 0 ELSE 0 1 THEN THEN
+    ( k dc dr )  ROT DUP NK !  0 SHAPE                 ( dc dr m )
+    16 0 DO
+      DUP 1 I LSHIFT AND IF
+        NK @  I 3 AND 2* 61 + 4 PICK +  I 2 RSHIFT 2* 12 + 4 PICK +
+        NEXT-AT
+      THEN
+    LOOP DROP 2DROP ;
+CREATE MELODY   // Korobeiniki: hz, frames (12 an eighth)
+    659 , 24 , 494 , 12 , 523 , 12 , 587 , 24 , 523 , 12 , 494 , 12 ,
+    440 , 24 , 440 , 12 , 523 , 12 , 659 , 24 , 587 , 12 , 523 , 12 ,
+    494 , 36 , 523 , 12 , 587 , 24 , 659 , 24 ,
+    523 , 24 , 440 , 24 , 440 , 24 , 0 , 24 ,
+    0 , 12 , 587 , 24 , 698 , 12 , 880 , 24 , 784 , 12 , 698 , 12 ,
+    659 , 36 , 523 , 12 , 659 , 24 , 587 , 12 , 523 , 12 ,
+    494 , 24 , 494 , 12 , 523 , 12 , 587 , 24 , 659 , 24 ,
+    523 , 24 , 440 , 24 , 440 , 24 , 0 , 24 ,  0 , 0 ,
+VARIABLE MPOS  VARIABLE NOTE-T  VARIABLE SFX-T
+: MUSIC? ( -- f )  MUTE @ 0=  STAGE @ 1 3 WITHIN AND ;
+: MUSIC-STEP ( -- )   // once a frame: the tune's next note when due
+    SFX-T @ IF -1 SFX-T +! THEN
+    MUSIC? 0= IF EXIT THEN
+    NOTE-T @ IF -1 NOTE-T +! EXIT THEN
+    MPOS @ CELL+ @ 0= IF MELODY MPOS ! THEN
+    MPOS @ @ ?DUP IF
+      MPOS @ CELL+ @ 16 * 30 -  SFX-T @ 0= IF SND ELSE 2DROP THEN
+    THEN
+    MPOS @ CELL+ @ 1- NOTE-T !  2 CELLS MPOS +! ;
+: SFX ( hz ms -- )  DUP 16 / 1+ SFX-T !  SND ;
+@shadow
+NEXT-AT   ( k col row -- ) a square of the next brick
+DRAW-NEXT the box's middle (columns 61 .. 68, rows 12 .. 19) blank,
+          then the next brick, not turned, in the middle of it: a 3 x 3
+          kind a cell to the right and 2 down, the I a cell down, the
+          O as it is (dc dr: the cells it is moved)
+MELODY    the tune: pairs of cells, a frequency (0 a rest) and its
+          frames (60 a second); 0 0 ends it, then it starts again. The
+          Russian folk song Korobeiniki (1861), the well-known tune of
+          falling bricks: E B C D C B A ...
+MPOS NOTE-T  the next note, the frames left of this one
+SFX-T     frames a sound effect has the speaker: the tune goes on in
+          silence meanwhile (no note started)
+MUSIC?    ( -- f ) the tune plays while bricks fall or rows clear
+MUSIC-STEP  each frame: a note when due, 30 ms shorter than its time
+          (the notes are heard apart)
+SFX       ( hz ms -- ) a sound effect over the tune
+
+@block title="Brickfall: playing" type=part
+// a new brick, the keys, falling, the lock, the rows cleared
+: SPAWN ( -- f )   // the next brick at the top; false: no room
+    NEXT-K @ PK !  NEXT-KIND NEXT-K !  0 PR !  3 PX !
+    PK @ 1 = IF 0 ELSE 1 THEN PY !
+    0 LOCK-T !  0 RESETS !  SPEED GRAV-T !  TRUE DIRTY !  DRAW-NEXT
+    PX @ PY @ PR @ FITS? ;
+: LEFT? ( -- f )   $50 HELD? $04 HELD? OR ;
+: RIGHT? ( -- f )  $4F HELD? $07 HELD? OR ;
+: SOFT? ( -- f )   $51 HELD? $16 HELD? OR ;
+: SHIFT-KEYS ( -- )   // a step at once, after 12 frames every 2nd
+    LEFT? IF -1 ELSE RIGHT? IF 1 ELSE 0 THEN THEN
+    DUP 0= IF DAS-D ! EXIT THEN
+    DUP DAS-D @ <> IF DUP DAS-D !  12 DAS-T !  SHIFT EXIT THEN
+    -1 DAS-T +!  DAS-T @ 0> IF DROP EXIT THEN  2 DAS-T !  SHIFT ;
+: TURN-KEYS ( -- )
+    $52 HELD? $1A HELD? OR $1B HELD? OR  TURN-WAS EDGE? IF 1 TURN THEN
+    $1D BACK-WAS PRESSED? IF -1 TURN THEN ;
+VARIABLE CLEARED
+: LOCK ( -- )   // the brick lies: into the well, the rows checked
+    STAMP  TRUE DIRTY !  110 40 SFX
+    FIND-FULL DUP CLEARED !  IF
+      CLEARED @ 4 = IF 1047 400 ELSE 784 150 THEN SFX
+      2 STAGE !  0 WAIT-T !
+    ELSE 5 STAGE ! THEN ;
+: HARD-DROP ( -- )
+    GHOST-Y DUP PY @ - 2* ADD-SCORE  PY !  LOCK ;
+: FALL ( -- )   // gravity: a row down, or the lock waits
+    -1 GRAV-T +!  GRAV-T @ 0> IF EXIT THEN
+    SPEED  SOFT? IF 2 MIN THEN  GRAV-T !
+    RESTING? IF EXIT THEN
+    1 PY +!  0 LOCK-T !  0 RESETS !  TRUE DIRTY !
+    SOFT? IF 1 ADD-SCORE THEN ;
+@shadow
+SPAWN     ( -- f ) the next brick becomes the falling one (column 3,
+          row 1: its lower part is in the well's top row; the O row 0),
+          a new next; false: it does not fit, the well is full
+LEFT? RIGHT? SOFT?  ( -- f ) Left / A, Right / D, Down / S held
+SHIFT-KEYS  Left / Right: a column at once; held, after 12 frames a
+          column every 2nd frame (DAS-D the way, DAS-T the frames)
+TURN-KEYS Up, W or X turn clockwise, Z back: once a press
+CLEARED   the rows the last brick filled
+LOCK      the brick into the well, a thud; full rows: a sound (four:
+          a higher, longer one), stage 2 (they blink, then go); none:
+          stage 5 (the next brick)
+HARD-DROP Space: down to the shadow at once, 2 points a row, locked
+FALL      a row down every SPEED frames (2 at most while Down / S is
+          held: 1 point a row); lying on something it does not move
+
+@block title="Brickfall: stages" type=part
+// a frame of the game by its stage
+: LEVEL-UP? ( -- )
+    LINES @ 10 / 1+ DUP LEVEL @ > IF
+      LEVEL !  SHOW-LEVEL  1319 200 SFX
+    ELSE DROP THEN ;
+: GAME-END ( -- )
+    3 STAGE !  0 WAIT-T !  DRAW-WELL  FALSE DIRTY !
+    S" GAME OVER" 28 $D1 BIG-MSG  392 600 SFX ;
+: NEXT-BRICK ( -- )  SPAWN IF 1 STAGE ! ELSE GAME-END THEN ;
+: CLEAR-DONE ( -- )   // the blinking rows go, the points
+    REMOVE-FULL  CLEAR-PTS CLEARED @ ]P @ LEVEL @ * ADD-SCORE
+    CLEARED @ LINES +!  SHOW-LINES  LEVEL-UP?  NEXT-BRICK ;
+: FALL-STEP ( -- )   // stage 1
+    SHIFT-KEYS TURN-KEYS
+    $2C DROP-WAS PRESSED? IF HARD-DROP EXIT THEN
+    FALL
+    RESTING? IF  1 LOCK-T +!  LOCK-T @ 30 > IF LOCK THEN  THEN ;
+: STEP ( -- )
+    1 WAIT-T +!
+    STAGE @ CASE
+      0 OF WAIT-T @ 90 > IF NEXT-BRICK THEN ENDOF
+      1 OF FALL-STEP ENDOF
+      2 OF WAIT-T @ 3 AND 0= IF TRUE DIRTY ! THEN
+           WAIT-T @ 24 > IF CLEAR-DONE THEN ENDOF
+      3 OF WAIT-T @ 240 > IF TRUE GAME-OVER ! THEN ENDOF
+      5 OF NEXT-BRICK ENDOF
+    ENDCASE ;
+@shadow
+The stages (STAGE), WAIT-T the frames of the stage:
+  0 ready     READY in the well, 1.5 seconds; then the first brick
+  1 falling   FALL-STEP each frame
+  2 clearing  the full rows blink 24 frames, then go
+  3 game over GAME OVER, 4 seconds, then GAME ends
+  5 locked    no full row: the next brick (the frame after the lock)
+LEVEL-UP? a level every 10 rows (level 1 at 0 rows), with a sound
+GAME-END  stage 3, the well drawn (DIRTY off: the next FRAME does not
+          draw it over the message), GAME OVER over it
+NEXT-BRICK  a new brick, or the game is over
+CLEAR-DONE  the full rows out, the points (CLEAR-PTS x the level), the
+          rows counted, the level; the next brick
+FALL-STEP the keys (Space drops at once), gravity; a brick lying on
+          something more than 30 frames is locked (a move or a turn
+          gives it 30 more, 15 times)
+STEP      by the stage
+
+@block title="Brickfall: the game" type=part
+// the keys, the frame, a game, the start: BRICKFALL
+: CONTROLS ( -- )   // ESC, P and M; the typed characters dropped
+    DRAIN  $29 HELD? IF TRUE QUIT? ! THEN
+    $13 P-WAS PRESSED? IF
+      PAUSED @ 0= DUP PAUSED !
+      IF S" PAUSED" 28 $F4 BIG-MSG ELSE TRUE DIRTY ! THEN
+    THEN
+    $10 M-WAS PRESSED? IF MUTE @ 0= MUTE ! THEN ;
+: FRAME ( -- )
+    FRAME-WAIT  CONTROLS
+    PAUSED @ 0= IF
+      STEP MUSIC-STEP
+      DIRTY @ IF DRAW-WELL FALSE DIRTY ! THEN
+    THEN ;
+: CLEAR-WELL ( -- )  WELL 220 0 FILL  FULLS 22 0 FILL ;
+: NEW-GAME ( -- )
+    FRAMES @ SEED !  0 SCORE !  0 LINES !  1 LEVEL !
+    FALSE GAME-OVER !  FALSE PAUSED !  7 BAG-N !  NEXT-KIND NEXT-K !
+    CLEAR-WELL  SHOW-SCORE SHOW-LINES SHOW-LEVEL  DRAW-NEXT
+    0 STAGE !  0 WAIT-T !  DRAW-WELL  FALSE DIRTY !
+    S" READY" 28 $E7 BIG-MSG
+    MELODY MPOS !  0 NOTE-T !  0 SFX-T !  TRUE TURN-WAS !
+    TRUE DROP-WAS !  TRUE BACK-WAS !  0 DAS-D ! ;
+: GAME ( -- )
+    NEW-GAME
+    BEGIN FRAME  GAME-OVER @ QUIT? @ OR UNTIL
+    SOUND-OFF ;
+: ATTRACT ( -- f )   // true: Space or Enter, a game; false: ESC
+    QUIT? @ IF FALSE EXIT THEN
+    S" PRESS SPACE TO PLAY" 34 $F4 SAY  TRUE GO-WAS !
+    BEGIN FRAME-WAIT DRAIN
+      $29 HELD? IF FALSE EXIT THEN
+      GO-KEY? GO-WAS EDGE? IF TRUE EXIT THEN
+    AGAIN ;
+: SETUP ( -- )
+    SPRITES-OFF MOUSE-OFF  0 60 TEXT-WINDOW CLS  GRAPHIC
+    GLYPHS MAKE-SHAPES  FRAMES @ SEED !
+    FALSE QUIT? !  FALSE PAUSED !  0 SCORE !  0 LINES !  1 LEVEL !
+    BACKDROP WELL-FRAME PANEL TITLE
+    CLEAR-WELL  4 STAGE !  DRAW-WELL ;
+: (BRICKFALL) ( -- )  SETUP  BEGIN ATTRACT WHILE GAME REPEAT ;
+: END-GAME ( -- )  SOUND-OFF DRAIN  TEXT 0 60 TEXT-WINDOW CLS ;
+
+FORTH-WORDLIST SET-CURRENT      // BRICKFALL into FORTH
+: BRICKFALL ( -- )   // the game; ESC ends it, the screen text again
+    SCREEN32  ['] (BRICKFALL) CATCH  END-GAME  SCREEN-BACK  THROW ;
+ONLY FORTH DEFINITIONS
+BRICKFALL
+@shadow
+CONTROLS  every frame: ESC ends, P pauses (PAUSED over the well; again:
+          the well drawn again, the game goes on), M switches the sound
+          off and on; the characters the keys typed are dropped
+FRAME     wait for the frame, one step of the game, the tune, the well
+          drawn when it changed
+CLEAR-WELL  an empty well, no full rows
+NEW-GAME  the score 0, level 1, a new bag, an empty well, READY (stage
+          0), the tune from its start. The *-WAS start true: a key held
+          from the menu (Space!) must be let go before it acts
+GAME      frames until the game is over (or ESC)
+ATTRACT   ( -- f ) "PRESS SPACE TO PLAY" over the well
+SETUP     the screen: graphics, then the text cells over it (the frame,
+          the well, the panel, the title), font 5, the bricks' turns
+END-GAME  no sound, the screen all text, blank
+BRICKFALL in FORTH: the game, round and round; whatever happens (an
+          error too) the screen is text after it. The block's last line
+          starts it: 1600 LOAD loads the game and runs it.

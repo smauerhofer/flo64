@@ -10,8 +10,8 @@
     0 G-MODE                                    no graphics
 
 The screen has three layers: the **text** (as ever), the **graphics** where the characters let them through, and the **sprites** in front of both.
-x counts from the left, y from the top. 160 columns: 1280 x 720 pixels; 80 columns: 640 x 360. After `80-COLUMNS` or `160-COLUMNS`
-do `G-MODE` again.
+x counts from the left, y from the top. 160 columns: 1280 x 720 pixels; 80 columns: 640 x 360; `60-ROWS`:
+640 x 480, flo32's screen. After each of these words do `G-MODE` again.
 
 ## The screen
 

@@ -1,0 +1,739 @@
+invaders.fb: Space Invaders on the flo64, in FORTH.
+
+  make blocks FB=source/invaders.fb FIRST=1100 PORT=COM4
+  on the board:  1100 RECEIVE   then  1100 LOAD   (loads it and starts it)
+
+The screen: the field on the left, graphics, 448 x 480 pixels (the 8 x 8
+blocks of columns 0 .. 55): the original's 224 pixels wide, 240 high, each
+pixel 2 x 2. On the right the columns 56 .. 79 are text: the score, the
+hi-score, the lives, the wave, the table of points and the keys.
+
+The invaders and the shields are pixels of the field (the original drew
+them into its frame buffer as well: one invader moves a frame, which gives
+the march its ripple); the cannon, its shot, the bombs and the UFO are
+sprites, 16 x 16 with S-X2 S-Y2: one pattern pixel is one field pixel.
+
+Keys (the USB keyboard: held keys are read from the keyboard's last
+report): Left / Right or A / D move, Up or W fires, P pauses, M sound on /
+off, ESC ends. INVADERS starts it again; its words are in the vocabulary
+INVADE (ALSO INVADE finds them), INVADERS itself in FORTH.
+
+These lines, before the first @block, are a comment: they stay on the PC.
+
+@block title="Space Invaders" type=app
+// Space Invaders: the vocabulary, the constants, the variables
+[DEFINED] INVADERS [IF] INVADERS \\S [THEN]   // loaded: only started
+DECIMAL
+VOCABULARY INVADE
+[UNDEFINED] FLO32 [IF] 1080 LOAD [THEN]
+ALSO FLO32 ALSO INVADE DEFINITIONS
+
+$F0 CONSTANT INV-C     $88 CONSTANT SHIELD-C    $D6 CONSTANT GROUND-C
+$B0 CONSTANT EXPL-C   $30 CONSTANT PP         // PP: the panel's paper
+
+VARIABLE SEED   VARIABLE QUIT?   VARIABLE PAUSED   VARIABLE MUTE
+VARIABLE SCORE  VARIABLE HI      VARIABLE LIVES    VARIABLE WAVE
+VARIABLE BONUS  VARIABLE GAME-OVER  VARIABLE SHOTS VARIABLE DYING
+VARIABLE CLEAR-T  VARIABLE INVADED
+VARIABLE PX                                       // the cannon
+VARIABLE SHOT?  VARIABLE SX  VARIABLE SY          // its shot
+VARIABLE REFX  VARIABLE REFY  VARIABLE RDX        // the rack
+VARIABLE CUR  VARIABLE ANIM  VARIABLE DOWN?  VARIABLE NLEFT
+VARIABLE EXPL-T  VARIABLE EX  VARIABLE EY         // an explosion
+VARIABLE UFO?  VARIABLE UX  VARIABLE UDX  VARIABLE UFO-T
+VARIABLE UFO-BOOM  VARIABLE UFO-PTS?  VARIABLE POP-T  VARIABLE POP-COL
+VARIABLE BI  VARIABLE BOMB-T  VARIABLE BTYPE  VARIABLE MARCH-N
+VARIABLE FIRE-WAS  VARIABLE P-WAS  VARIABLE M-WAS
+0 HI !  FALSE MUTE !  0 POP-T !  0 POP-COL !
+
+CREATE ALIVE 55 ALLOT  ALIGN                      // the rack
+CREATE IX 55 CELLS ALLOT   CREATE IY 55 CELLS ALLOT
+CREATE BX 3 CELLS ALLOT    CREATE BY 3 CELLS ALLOT    // the bombs
+CREATE BT 3 CELLS ALLOT    CREATE BON 3 CELLS ALLOT
+
+: RND ( n -- u )   // a random number 0 .. n-1
+    SEED @ 1103515245 * 12345 + DUP SEED !
+    15 RSHIFT 65535 AND SWAP MOD ;
+: HELD? ( code -- f )   // the key (its USB code) is down now
+    8 2 DO
+      DUP KEYS-HELD I + C@ = IF DROP TRUE UNLOOP EXIT THEN
+    LOOP DROP FALSE ;
+: EDGE? ( f a -- f )   // f now, not at the last look (a: was)
+    OVER SWAP DUP @ >R ! R> 0= AND ;
+: PRESSED? ( code a -- f )  SWAP HELD? SWAP EDGE? ;
+: FIRE-KEY? ( -- f )  $52 HELD? $1A HELD? OR ;   // Up, W
+: DRAIN ( -- )  BEGIN KEY? WHILE KEY DROP REPEAT ;
+: SND ( hz ms -- )  MUTE @ IF 2DROP ELSE TONE THEN ;
+@shadow
+The first line guards the app: when INVADERS is there already (the app
+is loaded), a second LOAD only starts it (\\S: no more of the LOAD).
+
+Space Invaders: block 1100 starts it, LOAD goes on with 1102, 1104, ...
+
+The colours of the field tell what a shot hits: INV-C (white) an
+invader, SHIELD-C (green) a shield, GROUND-C (light green) the ground,
+EXPL-C (light grey) an explosion, which shots pass. PP: the panel's
+paper (dark grey).
+
+KEYS-HELD  the keyboard's last report, kept by the kernel's keyboard
+           handler (DRIVERS + D_PREV, memmap.inc): byte 0 the modifiers,
+           bytes 2 .. 7 the USB codes of the keys held down now. KEY
+           only gives a character when a key goes down; a game needs to
+           know which keys are held: Left $50, Right $4F, A $04, D $07,
+           Up $52, W $1A, P $13, M $10, ESC $29.
+
+The variables: SCORE HI LIVES WAVE; BONUS: the extra life at 1500 was
+given; SHOTS the shots fired (the UFO's points depend on it); DYING the
+frames of the cannon's explosion left; CLEAR-T the pause after a wave;
+INVADED the rack reached the cannon's row.
+
+ALIVE  a byte for each of the 55 invaders: 1 alive. Invader n: column
+       n MOD 11, row n / 11 (row 0 the bottom row)
+IX IY  where each invader was drawn last (the top left of its cell of
+       16 x 8 field pixels)
+BX BY BT BON  the three bombs: place, type (0 .. 2), flying
+
+RND       ( n -- u ) a random number (a linear congruential generator,
+          seeded from FRAMES by NEW-GAME)
+HELD?     ( code -- f ) the key is held down now
+EDGE?     ( f a -- f ) f is true now and was not at the last look (a: a
+          variable, the state before)
+FIRE-KEY? ( -- f ) Up or W is held
+PRESSED?  ( code a -- f ) the key went down since the last PRESSED? of
+          that key (a: a variable, the key's state before)
+DRAIN     ( -- ) the characters the keys typed are dropped (the input
+          queue would fill up)
+SND       ( hz ms -- ) a TONE, unless the sound is off (M)
+
+@block title="Space Invaders: field" type=part
+// the field: 224 x 240 field pixels, each 2 x 2 screen pixels (x 0 ..
+// 447); the invaders' images pre-scaled, 32 x 16 bytes each, in the
+// screen's spare memory, for the blitter
+SPARE-RAM CONSTANT IMGS                  // 7 images: 3584 bytes
+: LADDR ( x y -- a )  1280 * SWAP 2* + PIXEL-RAM + ;
+: LP@ ( x y -- c )  BLIT-WAIT LADDR C@ ;
+: LP! ( x y c -- )   // a field pixel: 2 x 2 screen pixels
+    BLIT-WAIT -ROT LADDR  2DUP C!  2DUP 1+ C!  640 +  2DUP C!  1+ C! ;
+: ON-FIELD? ( x y -- f )  240 U< SWAP 224 U< AND ;
+: LBOX ( x y w h c -- )   // a filled box of field pixels
+    >R 2SWAP 2* SWAP 2* SWAP 2SWAP 2* SWAP 2* SWAP R> G-RECT ;
+: IMG-SHOW ( k x y -- )   // image k into the cell of 16 x 8 at x y
+    LADDR SWAP 512 * IMGS + SWAP  32 16 32 640 BLIT ;
+: WIPE ( x y -- )   // the cell of 16 x 8 at x y black
+    LADDR 32 16 640 0 BFILL ;
+
+VARIABLE IK  VARIABLE IOFF  VARIABLE PC   // image, column, colour
+: IPIX ( col row -- )   // a pixel of image IK, 2 x 2 bytes
+    64 * SWAP 2* + IK @ 512 * IMGS + +
+    PC @ OVER C!  PC @ OVER 1+ C!  32 +
+    PC @ OVER C!  PC @ SWAP 1+ C! ;
+: IROW ( a n row -- )   // '#' of the string: row of image IK
+    -ROT 0 ?DO
+      DUP I + C@ [CHAR] # = IF I IOFF @ + 2 PICK IPIX THEN
+    LOOP 2DROP ;
+: IMAGE ( k off c -- )   // image k blank; IROW draws from column off
+    PC ! IOFF !  BLIT-WAIT  DUP IK !  512 * IMGS + 512 0 FILL ;
+@shadow
+The field is the original's screen turned upright, 224 x 240 (the
+original 256 high: the score rows are on the panel now). A field pixel
+x y is the screen's 2x 2y .. 2x+1 2y+1, at PIXEL-RAM + 1280 y + 2 x.
+
+LADDR    ( x y -- a ) the top left byte of field pixel x y
+LP@ LP!  a field pixel's colour, read and written (the four bytes),
+         after BLIT-WAIT (the blitter may be drawing there)
+ON-FIELD? ( x y -- f ) x y is on the field
+LBOX     ( x y w h c -- ) a box of field pixels (G-RECT, doubled)
+IMG-SHOW ( k x y -- ) image k into the cell at x y: 16 screen lines of
+         32 bytes, the blitter copies them (BLIT; IMGS is SPARE-RAM)
+         while the game goes on. The images have 2 blank pixels
+         left and right, so an invader moved 2 pixels sideways
+         overwrites its old place: no erasing needed
+WIPE     ( x y -- ) a cell black (BFILL), before an invader steps down
+
+IMGS     7 images of a cell, pre-scaled (512 bytes: 16 lines of 32):
+         0 1 the squid's two frames, 2 3 the crab's, 4 5 the
+         octopus's, 6 the explosion
+IPIX     ( col row -- ) a pixel of image IK in the colour PC
+IROW     ( a n row -- ) a row of image IK from a string: # a pixel
+IMAGE    ( k off c -- ) start image k: blank, the colour c, its strings
+         from column off (to centre it in the 16 columns)
+
+@block title="Space Invaders: squid, crab" type=part
+// the invaders' images: the squid (30 points), the crab (20 points)
+: SQUIDS ( -- )
+    0 4 INV-C IMAGE
+    S" ...##..." 0 IROW  S" ..####.." 1 IROW  S" .######." 2 IROW
+    S" ##.##.##" 3 IROW  S" ########" 4 IROW  S" ..#..#.." 5 IROW
+    S" .#.##.#." 6 IROW  S" #.#..#.#" 7 IROW
+    1 4 INV-C IMAGE
+    S" ...##..." 0 IROW  S" ..####.." 1 IROW  S" .######." 2 IROW
+    S" ##.##.##" 3 IROW  S" ########" 4 IROW  S" .#.##.#." 5 IROW
+    S" #......#" 6 IROW  S" .#....#." 7 IROW ;
+: CRABS ( -- )
+    2 2 INV-C IMAGE
+    S" ..#.....#.." 0 IROW  S" ...#...#..." 1 IROW
+    S" ..#######.." 2 IROW  S" .##.###.##." 3 IROW
+    S" ###########" 4 IROW  S" #.#######.#" 5 IROW
+    S" #.#.....#.#" 6 IROW  S" ...##.##..." 7 IROW
+    3 2 INV-C IMAGE
+    S" ..#.....#.." 0 IROW  S" #..#...#..#" 1 IROW
+    S" #.#######.#" 2 IROW  S" ###.###.###" 3 IROW
+    S" ###########" 4 IROW  S" .#########." 5 IROW
+    S" ..#.....#.." 6 IROW  S" .#.......#." 7 IROW ;
+@shadow
+SQUIDS   images 0 and 1: the squid, 8 pixels wide, columns 4 .. 11 of
+         its cell; the top row of the rack, 30 points
+CRABS    images 2 and 3: the crab, 11 wide, columns 2 .. 12; the two
+         middle rows, 20 points
+
+The two frames of each change at every step of the rack (ANIM).
+
+@block title="Space Invaders: octopus, boom" type=part
+// the octopus (10 points), the explosion of an invader
+: OCTOPI ( -- )
+    4 2 INV-C IMAGE
+    S" ....####...." 0 IROW  S" .##########." 1 IROW
+    S" ############" 2 IROW  S" ###..##..###" 3 IROW
+    S" ############" 4 IROW  S" ...##..##..." 5 IROW
+    S" ..##.##.##.." 6 IROW  S" ##........##" 7 IROW
+    5 2 INV-C IMAGE
+    S" ....####...." 0 IROW  S" .##########." 1 IROW
+    S" ############" 2 IROW  S" ###..##..###" 3 IROW
+    S" ############" 4 IROW  S" ..###..###.." 5 IROW
+    S" .##..##..##." 6 IROW  S" ..##....##.." 7 IROW ;
+: BOOM ( -- )
+    6 1 EXPL-C IMAGE
+    S" ....#...#...." 0 IROW  S" .#...#.#...#." 1 IROW
+    S" ..#.......#.." 2 IROW  S" ...#.....#..." 3 IROW
+    S" ##.........##" 4 IROW  S" ...#.....#..." 5 IROW
+    S" ..#..#.#..#.." 6 IROW  S" .#..#...#..#." 7 IROW ;
+: IMAGES ( -- )  SQUIDS CRABS OCTOPI BOOM ;
+@shadow
+OCTOPI   images 4 and 5: the octopus, 12 wide, columns 2 .. 13; the
+         two bottom rows, 10 points
+BOOM     image 6: an invader's explosion, 13 wide, in EXPL-C (light
+         grey): it stays 16 frames, the rack waits meanwhile, as in the
+         original; shots fly through it
+IMAGES   all seven images (SETUP)
+
+@block title="Space Invaders: patterns 1" type=part
+// the sprites' patterns: the cannon and its explosion
+: PAT ( p c -- )  PC !  DUP IK !  0 SWAP PATTERN-FILL ;
+: PROW ( a n row -- )   // '#' of the string: row of pattern IK
+    -ROT 16 MIN 0 ?DO
+      DUP I + C@ [CHAR] # = IF PC @ I 3 PICK IK @ PATTERN-PIXEL! THEN
+    LOOP 2DROP ;
+: CANNON ( -- )
+    0 SHIELD-C PAT
+    S" ......#......" 0 PROW  S" .....###....." 1 PROW
+    S" .....###....." 2 PROW  S" .###########." 3 PROW
+    S" #############" 4 PROW  S" #############" 5 PROW
+    S" #############" 6 PROW  S" #############" 7 PROW ;
+: BURSTS ( -- )   // the cannon hit: two pictures in turn
+    1 SHIELD-C PAT
+    S" ....#....#...." 0 PROW  S" ..#....#......" 1 PROW
+    S" .....#..#.#..." 2 PROW  S" ...##.###....." 3 PROW
+    S" ..#########..." 4 PROW  S" .###########.." 5 PROW
+    S" #############." 6 PROW  S" #############." 7 PROW
+    2 SHIELD-C PAT
+    S" #.....#.....#." 0 PROW  S" ...#......#..." 1 PROW
+    S" .#...##.#....." 2 PROW  S" ....######.#.." 3 PROW
+    S" ..##########.." 4 PROW  S" .############." 5 PROW
+    S" #############." 6 PROW  S" #############." 7 PROW ;
+@shadow
+The sprites use the patterns 0 .. 23 (the mouse's arrow is 31):
+0 the cannon, 1 2 its explosion, 3 the UFO, 4 its explosion, 5
+the shot, 6 7 8 the squid, crab and octopus (the panel's table),
+12 .. 23 the bombs: 3 types of 4 frames.
+
+PAT      ( p c -- ) start pattern p: transparent, PROW draws in c
+PROW     ( a n row -- ) a row of pattern IK from a string: # a pixel
+CANNON   pattern 0: the cannon, 13 x 8, green
+BURSTS   patterns 1 and 2: the cannon's explosion (DIE-STEP shows
+         them in turn, 8 frames each)
+
+@block title="Space Invaders: patterns 2" type=part
+// the UFO, the shot, the icons, the bombs
+: UFOS ( -- )
+    3 $D1 PAT
+    S" .....######....." 0 PROW  S" ...##########..." 1 PROW
+    S" ..############.." 2 PROW  S" .##.##.##.##.##." 3 PROW
+    S" ################" 4 PROW  S" ..###..##..###.." 5 PROW
+    S" ...#........#..." 6 PROW
+    4 $D1 PAT
+    S" #..#..#..#..#..#" 0 PROW  S" .#...#....#...#." 1 PROW
+    S" ..#.########.#.." 2 PROW  S" #..##########..#" 3 PROW
+    S" ..#.########.#.." 4 PROW  S" .#...#....#...#." 5 PROW
+    S" #..#..#..#..#..#" 6 PROW ;
+: SHOT-PAT ( -- )  5 $F0 PAT  4 0 DO $F0 0 I 5 PATTERN-PIXEL! LOOP ;
+: ICON-PAT ( k p -- )   // image k (its first frame) as pattern p
+    0 OVER PATTERN-FILL  SWAP 512 * IMGS + SWAP
+    8 0 DO 16 0 DO
+      OVER J 64 * I 2* + + C@  I J 3 PICK PATTERN-PIXEL!
+    LOOP LOOP 2DROP ;
+
+CREATE ZIG  0 C, 1 C, 2 C, 1 C,  ALIGN
+VARIABLE BP
+: BPIX ( c r -- )  $F0 -ROT BP @ PATTERN-PIXEL! ;
+: SQUIGGLY ( f -- )  DUP 12 + BP !  0 BP @ PATTERN-FILL
+    7 0 DO DUP I + 3 AND ZIG + C@ I BPIX LOOP DROP ;
+: PLUNGER ( f -- )  DUP 16 + BP !  0 BP @ PATTERN-FILL
+    7 0 DO 1 I BPIX LOOP  2* >R 0 R@ BPIX 2 R> BPIX ;
+: ROLLING ( f -- )  DUP 20 + BP !  0 BP @ PATTERN-FILL
+    7 0 DO 1 I BPIX LOOP  DUP 2 AND SWAP 1 AND 2* 1+ BPIX ;
+: PATTERNS ( -- )
+    CANNON BURSTS UFOS SHOT-PAT
+    0 6 ICON-PAT  2 7 ICON-PAT  4 8 ICON-PAT
+    4 0 DO I SQUIGGLY I PLUNGER I ROLLING LOOP ;
+@shadow
+UFOS     pattern 3 the UFO (light red, 16 x 7), 4 its explosion
+SHOT-PAT pattern 5: the cannon's shot, 1 x 4, white
+ICON-PAT ( k p -- ) image k as pattern p: every second byte of every
+         second line, back to field pixels (the icons on the panel)
+
+The bombs: 3 x 7 pixels, white, 4 frames each, a frame every 4 frames
+(BOMB-MOVE): pattern 12 + 4 type + frame.
+ZIG      the squiggly bomb's columns, row by row
+BPIX     ( c r -- ) a pixel of the bomb's pattern BP
+SQUIGGLY ( f -- ) type 0, patterns 12 .. 15: a zigzag that moves down
+PLUNGER  ( f -- ) type 1, 16 .. 19: a bar with a cross bar that moves
+ROLLING  ( f -- ) type 2, 20 .. 23: a bar with a knob that turns
+PATTERNS all the patterns (SETUP: they are made again at each start,
+         another program may have used them)
+
+@block title="Space Invaders: panel" type=part
+// the panel: text in the columns 56 .. 79
+VARIABLE TX  VARIABLE TY  VARIABLE TI  VARIABLE TP
+: INK ( ink paper -- )  TP ! TI ! ;
+: AT ( col row -- )  TY ! TX ! ;
+: CH ( c -- )  TY @ TX @ TI @ TP @ T!  1 TX +! ;
+: TXT ( a n -- )  0 ?DO DUP I + C@ CH LOOP DROP ;
+: CTR ( a n row -- )  OVER 2/ 68 SWAP - SWAP AT TXT ;
+: BLANK-ROW ( row -- )  56 SWAP AT  $F0 PP INK  24 0 DO BL CH LOOP ;
+: NUM ( n w -- a n )  >R S>D <# R> 0 ?DO # LOOP #> ;
+: MSG ( a n -- )  57 BLANK-ROW  $E4 PP INK  57 CTR ;
+: SHOW-SCORE ( -- )  $D6 PP INK  SCORE @ 5 NUM 10 CTR ;
+: SHOW-HI ( -- )     $D6 PP INK  HI @ 5 NUM 15 CTR ;
+: SHOW-LIVES ( -- )  $D6 PP INK  LIVES @ 1 NUM 20 CTR ;
+: SHOW-WAVE ( -- )   $D6 PP INK  WAVE @ 2 NUM 25 CTR ;
+: SHOW-ALL ( -- )  SHOW-SCORE SHOW-HI SHOW-LIVES SHOW-WAVE ;
+: PANEL ( -- )
+    60 0 DO I BLANK-ROW LOOP
+    $E4 PP INK   S" SPACE  INVADERS" 2 CTR
+    $70 PP INK  S" on the flo64" 4 CTR
+    $F0 PP INK   S" SCORE" 8 CTR  S" HI-SCORE" 13 CTR
+    S" LIVES" 18 CTR  S" WAVE" 23 CTR
+    $E9 PP INK   S" SCORE ADVANCE TABLE" 29 CTR
+    $F0 PP INK   62 32 AT S" = ? MYSTERY" TXT
+    62 35 AT S" = 30 POINTS" TXT  62 38 AT S" = 20 POINTS" TXT
+    62 41 AT S" = 10 POINTS" TXT
+    $B0 PP INK  58 45 AT S" <- -> A D   MOVE" TXT
+    58 47 AT S" UP  W       FIRE" TXT
+    58 49 AT S" P           PAUSE" TXT
+    58 51 AT S" M           SOUND" TXT
+    58 53 AT S" ESC         QUIT" TXT ;
+: BIG ( x y p n -- )  DUP >R SPRITE  S-X2 S-Y2 OR R> SPRITE-SET ;
+: ICONS ( -- )   // the table's pictures: sprites 7 .. 10
+    456 252 3 7 BIG  456 276 6 8 BIG
+    456 300 7 9 BIG  456 324 8 10 BIG ;
+@shadow
+The panel is 24 columns of text blocks (T-COL 56 .. 79), white on dark
+grey; its middle is column 68.
+INK AT CH TXT  the colours, the place, a character (T!), a string
+CTR      ( a n row -- ) a string centred in the panel
+BLANK-ROW ( row -- ) a row of the panel blank (spaces on PP)
+NUM      ( n w -- a n ) n in w digits, with leading 0s
+MSG      ( a n -- ) the message row (57), in yellow
+SHOW-SCORE SHOW-HI SHOW-LIVES SHOW-WAVE  a number of the panel again
+PANEL    the whole panel: the title, the labels, the table of points,
+         the keys
+BIG      ( x y p n -- ) sprite n: pattern p at x y (screen pixels),
+         twice as wide and high: a pattern pixel is a field pixel
+ICONS    the UFO, the squid, the crab and the octopus beside their
+         points: sprites over the text
+
+@block title="Space Invaders: shields, rack" type=part
+// the shields, the ground, the rack drawn
+: SROW ( a n x y -- )   // '#' of the string: shield pixels at x y
+    2SWAP 0 ?DO
+      DUP I + C@ [CHAR] # = IF 2 PICK I + 2 PICK SHIELD-C LP! THEN
+    LOOP DROP 2DROP ;
+: SR ( x y r a n -- x y )  2>R OVER + >R OVER R> 2R> 2SWAP SROW ;
+: SHIELD ( x y -- )   // 22 x 16
+    0 S" ....##############...." SR  1 S" ...################..." SR
+    2 S" ..##################.." SR  3 S" .####################." SR
+    12 4 DO I S" ######################" SR LOOP
+    12 S" #######........#######" SR  13 S" ######..........######" SR
+    14 S" #####............#####" SR  15 S" #####............#####" SR
+    2DROP ;
+: SHIELDS ( -- )  4 0 DO I 45 * 32 + 184 SHIELD LOOP ;
+: GROUND ( -- )  0 228 224 1 GROUND-C LBOX ;
+
+: ITYPE ( n -- t )   // 0 squid, 1 crab, 2 octopus
+    11 / DUP 4 = IF DROP 0 ELSE 2 < IF 2 ELSE 1 THEN THEN ;
+: IX@ ( n -- x )  CELLS IX + @ ;
+: IY@ ( n -- y )  CELLS IY + @ ;
+: PLACE ( n -- )   // invader n drawn where the rack has it now
+    >R  REFX @ R@ 11 MOD 16 * +  REFY @ R@ 11 / 16 * -
+    2DUP R@ CELLS IY + !  R@ CELLS IX + !
+    R@ ITYPE 2* ANIM @ +  -ROT IMG-SHOW  R> DROP ;
+: DRAW-RACK ( -- )  55 0 DO I PLACE LOOP ;
+@shadow
+SROW     ( a n x y -- ) a row of a shield from a string: # a pixel
+SR       ( x y r a n -- x y ) row r of the shield at x y
+SHIELD   ( x y -- ) a shield, 22 x 16, its arch underneath
+SHIELDS  the four, at x 32 77 122 167, y 184 (as in the original)
+GROUND   the line under the cannon, y 228; bombs make holes in it
+
+The rack: 5 rows of 11, a cell of 16 x 8 each, 16 apart both ways.
+REFX REFY where the rack is: the cell of invader 0 (the bottom row, at
+the left); invader n is at REFX + 16 (n MOD 11), REFY - 16 (n / 11).
+ITYPE    ( n -- t ) its type: the top row squids, then two rows of
+         crabs, two of octopi
+IX@ IY@  ( n -- x y ) where invader n was drawn last
+PLACE    ( n -- ) invader n drawn where the rack is now (its IX IY)
+DRAW-RACK  all 55 at once (a new wave)
+
+@block title="Space Invaders: hits" type=part
+// the score, an invader hit, a shield eaten
+CREATE SPLAT  $89 C, $20 C, $7E C, $FF C, $FF C, $7E C, $24 C, $91 C,
+ALIGN
+: ERODE ( x y -- )   // a splat of 8 x 8 out of the shield pixels
+    8 0 DO 8 0 DO
+      SPLAT J + C@ 128 I RSHIFT AND IF
+        OVER I + OVER J +  2DUP ON-FIELD? IF
+          2DUP LP@ SHIELD-C = IF 0 LP! ELSE 2DROP THEN
+        ELSE 2DROP THEN
+      THEN
+    LOOP LOOP 2DROP ;
+: ADD-SCORE ( n -- )
+    SCORE +!  SHOW-SCORE
+    BONUS @ 0= SCORE @ 1500 < 0= AND IF
+      TRUE BONUS !  1 LIVES +!  SHOW-LIVES
+    THEN ;
+: KILL ( n -- )   // invader n shot: its points, its explosion
+    0 OVER ALIVE + C!  -1 NLEFT +!
+    DUP ITYPE 3 SWAP - 10 * ADD-SCORE
+    DUP IX@ EX !  IY@ EY !  6 EX @ EY @ IMG-SHOW
+    16 EXPL-T !  400 60 SND ;
+: HIT-INV ( x y -- )   // the invader at x y, if one is there
+    55 0 DO
+      I ALIVE + C@ IF
+        OVER I IX@ - 16 U<  OVER I IY@ - 8 U< AND IF
+          2DROP I KILL UNLOOP EXIT
+        THEN
+      THEN
+    LOOP 2DROP ;
+: EXPL-STEP ( -- )   // the explosion goes after 16 frames
+    -1 EXPL-T +!  EXPL-T @ 0= IF EX @ EY @ WIPE THEN ;
+@shadow
+SPLAT    the splat a shot or a bomb leaves in a shield: 8 rows of 8
+         bits, bit 7 the left column
+ERODE    ( x y -- ) the splat's pixels at x y (its top left) black, but
+         only those of a shield: nothing else is eaten
+ADD-SCORE ( n -- ) n points; at 1500 an extra cannon (once)
+KILL     ( n -- ) invader n is dead: 10, 20 or 30 points, its cell the
+         explosion (image 6), EXPL-T 16 frames: the rack waits
+HIT-INV  ( x y -- ) a shot hit a white pixel at x y: the invader whose
+         cell holds it (from IX IY, where it really is now: the rack
+         moves one invader a frame, so they are not all in step)
+EXPL-STEP  counts the explosion down; at 0 its cell is black again
+
+@block title="Space Invaders: the march" type=part
+// the rack: one invader a frame, as the original
+: COL-ALIVE? ( c -- f )
+    FALSE SWAP 55 SWAP DO I ALIVE + C@ OR 11 +LOOP 0<> ;
+: MINC ( -- c )  11 0 DO I COL-ALIVE? IF I UNLOOP EXIT THEN LOOP 0 ;
+: MAXC ( -- c )
+    0 10 DO I COL-ALIVE? IF I UNLOOP EXIT THEN -1 +LOOP 0 ;
+: MINROW ( -- r )
+    55 0 DO I ALIVE + C@ IF I 11 / UNLOOP EXIT THEN LOOP 0 ;
+: LOWEST ( c -- n | -1 )   // the lowest invader alive in column c
+    55 SWAP DO I ALIVE + C@ IF I UNLOOP EXIT THEN 11 +LOOP -1 ;
+CREATE NOTES  98 , 87 , 78 , 73 ,
+: MARCH ( -- )   // the four notes of the march, one a step
+    MARCH-N @ 1+ 3 AND DUP MARCH-N !  CELLS NOTES + @ 80 SND ;
+: NEXT-ALIVE ( -- f )   // CUR on the next invader alive
+    BEGIN CUR @ 55 < WHILE
+      CUR @ ALIVE + C@ IF TRUE EXIT THEN  1 CUR +!
+    REPEAT FALSE ;
+: DRAW-CUR ( -- )
+    CUR @  DOWN? @ IF DUP IX@ OVER IY@ WIPE THEN  PLACE  1 CUR +! ;
+: TURN? ( -- f )   // the rack is at an edge
+    RDX @ 0> IF MAXC 16 * REFX @ + 16 + RDX @ + 216 >
+    ELSE MINC 16 * REFX @ + RDX @ + 6 < THEN ;
+: NEW-CYCLE ( -- )   // all have moved: the rack's next step
+    0 CUR !  ANIM @ 1 XOR ANIM !  FALSE DOWN? !  MARCH
+    TURN? IF
+      RDX @ NEGATE RDX !  8 REFY +!  TRUE DOWN? !
+      REFY @ MINROW 16 * - 8 + 212 > IF TRUE INVADED ! THEN
+    ELSE RDX @ REFX +! THEN ;
+: RACK-STEP ( -- )
+    NLEFT @ 0= IF EXIT THEN
+    NEXT-ALIVE IF DRAW-CUR ELSE NEW-CYCLE THEN ;
+@shadow
+COL-ALIVE? ( c -- f ) column c has an invader alive
+MINC MAXC  ( -- c ) the leftmost, the rightmost column alive
+MINROW     ( -- r ) the lowest row alive
+LOWEST     ( c -- n | -1 ) the bottom invader of column c (it drops
+           the bombs), -1: the column is empty
+MARCH      the march: four low notes, one at each step of the rack
+
+The march: the original moves one invader each frame (60 a second);
+when all have moved, the rack takes its next step. 55 invaders: a step
+a second; the fewer are left, the faster they go, by themselves.
+NEXT-ALIVE ( -- f ) CUR on the next invader alive (false: all done)
+DRAW-CUR   invader CUR to the rack's place (down: its old cell wiped)
+TURN?      ( -- f ) the next step would cross the edge (6 .. 216)
+NEW-CYCLE  the next step: 2 pixels sideways, or at an edge 8 down and
+           the other way; the frames change (ANIM). A rack whose lowest
+           row reaches the cannon's (212): INVADED, the game is over
+RACK-STEP  once a frame (not while an invader explodes)
+
+@block title="Space Invaders: cannon, shot" type=part
+// the cannon (sprite 1), its shot (sprite 2)
+: END-SHOT ( -- )  FALSE SHOT? !  2 SPRITE-OFF ;
+: PLAYER-STEP ( -- )
+    $50 HELD? $04 HELD? OR IF -1 PX +! THEN     // Left, A
+    $4F HELD? $07 HELD? OR IF  1 PX +! THEN     // Right, D
+    PX @ 8 MAX 203 MIN PX !  PX @ 2* 424 1 SPRITE-XY ;
+: FIRE ( -- )   // Up or W: a shot, when none is flying
+    FIRE-KEY? FIRE-WAS EDGE?  SHOT? @ 0= AND IF
+      PX @ 6 + SX !  208 SY !  TRUE SHOT? !  1 SHOTS +!
+      SX @ 2* SY @ 2* 5 2 BIG  1600 40 SND
+    THEN ;
+: SHOT-HIT? ( y -- f )   // the shot's tip at row y: a hit?
+    SX @ OVER LP@
+    DUP INV-C = IF DROP SX @ SWAP HIT-INV TRUE EXIT THEN
+    SHIELD-C = IF SX @ 3 - SWAP 7 - ERODE TRUE EXIT THEN
+    DROP FALSE ;
+@shadow
+The cannon: PX its left edge (field pixels 8 .. 203), y 212; sprite 1
+at 2 PX, 424 (pattern 0, S-X2 S-Y2).
+END-SHOT   the shot is gone
+PLAYER-STEP  Left / A, Right / D: a pixel a frame
+FIRE       Up or W (once per press: EDGE?) when no shot flies: a shot
+           from the cannon's tip, sprite 2
+SHOT-HIT?  ( y -- f ) the field pixel the shot's tip goes into: white
+           an invader (HIT-INV), green a shield (ERODE above the tip);
+           black or the explosions' grey: on it goes
+
+@block title="Space Invaders: UFO" type=part
+// the UFO (sprite 6) and its points
+CREATE UFO-PTS  100 , 50 , 50 , 100 , 150 , 100 , 100 , 50 , 300 ,
+    100 , 100 , 100 , 50 , 150 , 100 ,
+: POP-OFF ( -- )  3 0 DO POP-COL @ I + 4 G-XY LOOP  0 POP-T ! ;
+: POP ( n -- )   // the points where the UFO was: 3 text cells
+    POP-OFF  UX @ 4 / 1+ 0 MAX 52 MIN POP-COL !
+    3 NUM  $D1 0 INK  POP-COL @ 4 AT TXT
+    3 0 DO POP-COL @ I + 4 T-XY LOOP  90 POP-T ! ;
+: POP-STEP ( -- )
+    POP-T @ IF -1 POP-T +!  POP-T @ 0= IF POP-OFF THEN THEN ;
+: UFO-GONE ( -- )  FALSE UFO? !  0 UFO-BOOM !  6 SPRITE-OFF
+    1200 UFO-T ! ;
+: UFO-START ( -- )   // from the right after an odd number of shots
+    SHOTS @ 1 AND IF 224 -1 ELSE -16 1 THEN  UDX ! UX !
+    TRUE UFO? !  UX @ 2* 32 3 6 BIG ;
+: UFO-KILL ( -- )
+    SHOTS @ 15 MOD CELLS UFO-PTS + @  DUP ADD-SCORE  UFO-PTS? !
+    4 6 SPRITE-PATTERN  30 UFO-BOOM !  1000 200 SND ;
+: UFO-STEP ( -- )
+    UFO? @ 0= IF
+      -1 UFO-T +!  UFO-T @ 1 < NLEFT @ 7 > AND IF UFO-START THEN
+      EXIT
+    THEN
+    UFO-BOOM @ IF
+      -1 UFO-BOOM +!  UFO-BOOM @ 0= IF UFO-PTS? @ POP UFO-GONE THEN
+      EXIT
+    THEN
+    UDX @ UX +!  UX @ -16 < UX @ 224 > OR IF UFO-GONE EXIT THEN
+    UX @ 2* 32 6 SPRITE-XY ;
+: UFO-HIT? ( -- f )
+    UFO? @ UFO-BOOM @ 0= AND 0= IF FALSE EXIT THEN
+    SX @ UX @ - 16 U<  SY @ 16 - 8 U< AND ;
+: SHOT-STEP ( -- )   // the shot 4 pixels up, a pixel at a time
+    SHOT? @ 0= IF EXIT THEN
+    4 0 DO
+      SY @ 1- DUP SY !
+      DUP 8 < IF DROP END-SHOT UNLOOP EXIT THEN
+      SHOT-HIT? IF END-SHOT UNLOOP EXIT THEN
+    LOOP
+    UFO-HIT? IF UFO-KILL END-SHOT EXIT THEN
+    SX @ 2* SY @ 2* 2 SPRITE-XY ;
+@shadow
+UFO-PTS  the UFO's points by the number of shots fired, MOD 15 (as the
+         original's table: 50 .. 300)
+POP      ( n -- ) the points shown where the UFO was hit: 3 cells of the
+         field's row 4 become text blocks (T-XY) with the number in red,
+         when the UFO's explosion is over;
+         90 frames later POP-OFF makes them graphics again (G-XY): the
+         pixels under them were kept, nothing is redrawn
+UFO-GONE   the UFO away; the next one in 1200 frames (20 s)
+UFO-START  across the top (y 16), a pixel a frame, from the left or
+           the right; only while 8 invaders or more are left
+UFO-KILL   its points (UFO-PTS? keeps them for POP), its explosion
+           (pattern 4) for 30 frames
+UFO-STEP   once a frame
+UFO-HIT?   ( -- f ) the shot is in the UFO (a box: the UFO is a sprite)
+SHOT-STEP  4 pixels a frame, each looked at (SHOT-HIT?); at the top
+           (y 8) it ends; then the UFO
+
+@block title="Space Invaders: bombs" type=part
+// the bombs: sprites 3 .. 5, BI the one being moved
+: BA ( a -- a' )  BI @ CELLS + ;
+: BOMB-END ( -- )  FALSE BON BA !  BI @ 3 + SPRITE-OFF ;
+: BOMBS-CLEAR ( -- )  3 0 DO I BI ! BOMB-END LOOP ;
+: HITS-PLAYER? ( x y -- f )  212 - 8 U<  SWAP PX @ - 13 U< AND ;
+: PLAYER-HIT ( -- )  100 DYING !  BOMBS-CLEAR END-SHOT UFO-GONE
+    1 1 SPRITE-PATTERN  120 500 SND ;
+: BOMB-DOWN ( -- f )   // bomb BI a pixel down; f: it is gone
+    1 BY BA +!  BX BA @ 1+  BY BA @ 6 +                ( x yb )
+    DUP 231 > IF 2DROP TRUE EXIT THEN
+    2DUP HITS-PLAYER? IF 2DROP PLAYER-HIT TRUE EXIT THEN
+    2DUP LP@ DUP SHIELD-C = IF DROP SWAP 3 - SWAP ERODE TRUE EXIT THEN
+    GROUND-C = IF 0 LP! TRUE EXIT THEN
+    2DROP FALSE ;
+: BOMB-SHOT? ( -- f )   // bomb BI and the shot met
+    SHOT? @ 0= IF FALSE EXIT THEN
+    SX @ BX BA @ - 3 U<  SY @ BY BA @ - 3 + 10 U< AND ;
+: BOMB-SPEED ( -- n )  NLEFT @ 9 < IF 2 ELSE 1 THEN ;
+: BOMB-MOVE ( -- )
+    BOMB-SPEED 0 DO BOMB-DOWN IF BOMB-END UNLOOP EXIT THEN LOOP
+    BOMB-SHOT? IF BOMB-END END-SHOT EXIT THEN
+    FRAMES @ 2/ 2/ 3 AND  BT BA @ 4 * + 12 +  BI @ 3 + SPRITE-PATTERN
+    BX BA @ 2*  BY BA @ 2*  BI @ 3 + SPRITE-XY ;
+: BOMB-NEW ( -- )   // from the bottom invader of a column
+    BTYPE @ 1+ 3 MOD BTYPE !
+    BTYPE @ 0= IF PX @ 6 + REFX @ - 16 / ELSE 11 RND THEN
+    DUP 11 U< 0= IF DROP 11 RND THEN
+    LOWEST DUP 0< IF DROP EXIT THEN
+    DUP IX@ 7 + BX BA !  IY@ 8 + BY BA !  BTYPE @ BT BA !
+    TRUE BON BA !
+    BX BA @ 2*  BY BA @ 2*  BTYPE @ 4 * 12 +  BI @ 3 + BIG ;
+: RELOAD ( -- n )  48 SCORE @ 200 / - 12 MAX ;
+: BOMBS-STEP ( -- )
+    3 0 DO I BI !  BON BA @ IF BOMB-MOVE THEN LOOP
+    DYING @ IF EXIT THEN
+    -1 BOMB-T +!  BOMB-T @ 0> IF EXIT THEN  RELOAD BOMB-T !
+    3 0 DO I BI !  BON BA @ 0= IF BOMB-NEW UNLOOP EXIT THEN LOOP ;
+@shadow
+BA       ( a -- a' ) bomb BI's cell of the array a (BX BY BT BON)
+BOMB-END   bomb BI gone;  BOMBS-CLEAR all three
+HITS-PLAYER? ( x y -- f ) the pixel x y is in the cannon (13 x 8)
+PLAYER-HIT   the cannon is hit: DYING 100 frames, the bombs, the shot
+             and the UFO gone
+BOMB-DOWN  ( -- f ) a pixel down; its bottom pixel looks at the field:
+           a shield (ERODE below), the ground (a hole), the cannon
+BOMB-SHOT? ( -- f ) the shot flew into bomb BI: both are gone
+BOMB-SPEED a pixel a frame, 2 when 8 invaders or fewer are left
+BOMB-MOVE  bomb BI on, its frame, its sprite
+BOMB-NEW   a bomb from the bottom invader of a column: the squiggly
+           one (type 0) aims at the column above the cannon, the others
+           at random columns
+RELOAD     the frames between two bombs: 48, fewer as the score grows
+BOMBS-STEP the three bombs on; a new one when it is time and one of
+           the three is free
+
+@block title="Space Invaders: dying, waves" type=part
+// the cannon's end, a new wave, a frame of the game
+: DIE-STEP ( -- )   // the cannon explodes, then the next one
+    -1 DYING +!  DYING @ 3 RSHIFT 1 AND 1+ 1 SPRITE-PATTERN
+    DYING @ IF EXIT THEN
+    -1 LIVES +!  SHOW-LIVES
+    LIVES @ 1 < IF TRUE GAME-OVER !  1 SPRITE-OFF EXIT THEN
+    8 PX !  0 1 SPRITE-PATTERN ;
+: NEW-WAVE ( -- )
+    0 0 448 480 0 G-RECT  SHIELDS GROUND
+    ALIVE 55 1 FILL  55 NLEFT !  24 REFX !  2 RDX !
+    WAVE @ 1- 6 MIN 8 * 104 + REFY !
+    0 CUR !  0 ANIM !  FALSE DOWN? !  0 EXPL-T !  FALSE INVADED !
+    DRAW-RACK  BOMBS-CLEAR END-SHOT UFO-GONE POP-OFF
+    48 BOMB-T !  SHOW-WAVE ;
+: WAVE-STEP ( -- )   // the rack is gone: a moment, then the next
+    1 CLEAR-T +!  CLEAR-T @ 90 > IF
+      0 CLEAR-T !  1 WAVE +!  NEW-WAVE
+    THEN ;
+: PLAY-STEP ( -- )   // one frame of the game
+    POP-STEP
+    INVADED @ IF FALSE INVADED !  1 LIVES !  PLAYER-HIT THEN
+    DYING @ IF DIE-STEP EXIT THEN
+    NLEFT @ 0= EXPL-T @ 0= AND IF WAVE-STEP EXIT THEN
+    PLAYER-STEP FIRE SHOT-STEP BOMBS-STEP UFO-STEP
+    EXPL-T @ IF EXPL-STEP ELSE RACK-STEP THEN ;
+@shadow
+DIE-STEP  the cannon's explosion (patterns 1 2, 8 frames each); when
+          it is over: a cannon less; none left: the game is over, else
+          the next one at the left
+NEW-WAVE  the field black, the shields and the ground again, 55
+          invaders: each wave starts 8 pixels lower (up to 6 waves),
+          as in the original
+WAVE-STEP the pause of 90 frames between two waves
+PLAY-STEP one frame: the points shown, the rack landed (the last
+          cannon dies), the cannon dying, a wave over, or else the
+          cannon, its shot, the bombs, the UFO and the rack (or the
+          explosion it waits for)
+
+@block title="Space Invaders: the game" type=part
+// the keys, the frame, a game, the start: INVADERS
+: CONTROLS ( -- )   // ESC, P and M; the typed characters dropped
+    DRAIN  $29 HELD? IF TRUE QUIT? ! THEN
+    $13 P-WAS PRESSED? IF
+      PAUSED @ 0= DUP PAUSED !  IF S" PAUSED" ELSE S" " THEN MSG
+    THEN
+    $10 M-WAS PRESSED? IF MUTE @ 0= MUTE ! THEN ;
+: FRAME ( -- )   // no HOLD: the table is copied at line 522
+    FRAME-WAIT  CONTROLS  PAUSED @ 0= IF PLAY-STEP THEN ;
+: NEW-GAME ( -- )
+    FRAMES @ SEED !  0 SCORE !  3 LIVES !  1 WAVE !  0 SHOTS !
+    FALSE BONUS !  FALSE GAME-OVER !  0 DYING !  FALSE PAUSED !
+    0 CLEAR-T !  8 PX !  TRUE FIRE-WAS !
+    NEW-WAVE SHOW-ALL  PX @ 2* 424 0 1 BIG  S" " MSG ;
+: GAME ( -- )
+    NEW-GAME
+    BEGIN FRAME  GAME-OVER @ QUIT? @ OR UNTIL
+    SCORE @ HI @ MAX HI !  SHOW-HI  SOUND-OFF
+    QUIT? @ IF EXIT THEN
+    S" GAME  OVER" MSG  180 0 DO FRAME-WAIT DRAIN LOOP ;
+: ATTRACT ( -- f )   // true: Up or W, a game; false: ESC
+    QUIT? @ IF FALSE EXIT THEN
+    S" PRESS UP OR W TO PLAY" MSG  TRUE FIRE-WAS !
+    BEGIN FRAME-WAIT DRAIN
+      $29 HELD? IF FALSE EXIT THEN
+      FIRE-KEY? FIRE-WAS EDGE? IF TRUE EXIT THEN
+    AGAIN ;
+: SETUP ( -- )
+    SPRITES-OFF MOUSE-OFF  0 60 TEXT-WINDOW CLS  GRAPHIC
+    80 56 DO I T-COL LOOP  PANEL  IMAGES PATTERNS ICONS
+    FALSE QUIT? !  FALSE PAUSED !  0 POP-COL !  0 POP-T !
+    1 WAVE !  0 SCORE !  3 LIVES !  NEW-WAVE SHOW-ALL ;
+: (INVADERS) ( -- )  SETUP  BEGIN ATTRACT WHILE GAME REPEAT ;
+: END-GAME ( -- )  SPRITES-OFF SOUND-OFF DRAIN
+    TEXT 0 60 TEXT-WINDOW CLS ;
+
+FORTH-WORDLIST SET-CURRENT      // INVADERS into FORTH
+: INVADERS ( -- )   // the game; ESC ends it, the screen text again
+    SCREEN32  ['] (INVADERS) CATCH  END-GAME  SCREEN-BACK  THROW ;
+ONLY FORTH DEFINITIONS
+INVADERS
+@shadow
+CONTROLS  every frame: ESC ends, P pauses (and goes on), M switches
+          the sound off and on; the characters the keys typed into the
+          input queue are dropped (DRAIN)
+FRAME     wait for the frame (FRAME-WAIT: the vertical blank), one step
+          of the game; its sprites change as it goes (a sprite moved
+          after line 522 shows a frame later).
+          The sprite table is copied at line 522, 1.3 ms after the
+          frame interrupt, and only while HOLD is 0: a step held
+          between SPRITES-HOLD and SPRITES-SHOW that grows longer would
+          miss the copy in every frame (the sprites freeze while the
+          game goes on). No HOLD here
+NEW-GAME  3 cannons, wave 1, the score 0, the cannon at the left
+GAME      frames until the game is over (or ESC); then the hi-score,
+          "GAME OVER" for 3 seconds
+ATTRACT   ( -- f ) "PRESS UP OR W TO PLAY" (the field of wave 1 behind)
+SETUP     the screen: graphics, the columns 56 .. 79 text (T-COL), the
+          panel; the images, the patterns, the icons
+END-GAME  no sprites, no sound, the screen all text, blank
+INVADERS  in FORTH: the game, round and round; whatever happens (an
+          error too) the screen is text after it. The block's last line
+          starts it: 1100 LOAD loads the game and runs it.

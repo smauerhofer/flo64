@@ -52,6 +52,12 @@ S" 32768 LIT16," BAD   S" $1000000 LITX24," BAD   S" HERE 200 + JSRS," BAD   S" 
 S" LINE, HERE 32 + UNEXT," BAD   S" LINE, NE HERE 1- CJMPL," BAD   S" NE HERE 3000 + CBR," BAD   S" R1 HERE 200 + NEXT2," BAD   S" ST HERE NEXT2," BAD
 S" PC PSP R1 ADD3," TRY WRONG +!   S" R1 PC R2 LDR3," TRY WRONG +!   S" R1 PSP R2 STR3," TRY WRONG +!   S" R1 PC PSP ADD3," TRY WRONG +!
 T{ DEPTH D0 - -> 0 }T
+// ---------------------------------------------------------------- the Lisp heap: a CONS without room, exception 4
+CODE PAIR ( x y -- p ) CONS, END-INLINE   CODE HP! ( a -- ) L T MOVR, DROP, END-INLINE   CODE HP@ ( -- a ) DUP, T L MOVR, END-INLINE   CODE HLIM! ( a -- ) HLIM T MOVR, DROP, END-INLINE
+T{ 0 HLIM! $11 HP! S" 4 8 PAIR" TRY -> -257 }T
+: MAKE-ROOM ( x y -- x' y' )  1 HITS +! LISP-HEAP @ DUP 1+ HP! 17 + HLIM! SWAP 4 + SWAP PAUSE ;
+T{ 0 HITS ! ' MAKE-ROOM 'HEAP-FULL !  4 8 PAIR 12 16 PAIR HITS @ HP@ LISP-HEAP @ - 2 PICK 1- 2@ -> LISP-HEAP @ 1+ LISP-HEAP @ 17 + 1 33 16 12 }T
+T{ 20 24 PAIR LISP-HEAP @ - HITS @ LISP-HEAP @ 2@ 0 'HEAP-FULL ! 0 HLIM! -> 1 2 24 24 }T
 // ---------------------------------------------------------------- for asmcheck.fs
 HERE 65536 + -32 AND CONSTANT AREA   VARIABLE DP1
 : X ( n -- )  HERE DP1 ! AREA + DP ! ;   // code goes to AREA + n

@@ -2,7 +2,6 @@
 // cursor, the characters, scrolling, PAGE, CLS and AT-XY are in forth.s. In the image as text; COLD compiles it behind tasks.fs.
 
 SYSTEM-WORDLIST CURRENT !
-45 CONSTANT ROWS
 $70100000 CONSTANT VIDEO   // the video unit's registers, 32 bits each (../display/video.md)
 : VIDEO@ ( off -- x )  VIDEO + W@ ;
 : VIDEO! ( x off -- )  VIDEO + W! ;

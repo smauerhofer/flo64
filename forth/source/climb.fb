@@ -1,0 +1,1063 @@
+climb.fb: Barrel Climb on the flo64, in FORTH: a girders-and-barrels
+arcade game, in the way of invaders.fb.
+
+  make blocks FB=source/climb.fb FIRST=1200 PORT=COM4
+  on the board:  1200 RECEIVE   then  1200 LOAD   (loads it and starts it)
+
+The screen: the field on the left, graphics, 448 x 480 pixels (the 8 x 8
+blocks of columns 0 .. 55): 224 pixels wide, 240 high, each pixel 2 x 2.
+On the right the columns 56 .. 79 are text: the score, the hi-score, the
+lives, the round, the bonus, the points and the keys.
+
+Seven sloping girders and their ladders are pixels of the field, drawn
+once; the hero, the golem, the barrels, the fireballs, the hammers and
+the friend are sprites, 16 x 16 with S-X2 S-Y2: one pattern pixel is one
+field pixel. The golem at the top throws barrels; they roll down the
+girders, drop off their ends and now and then down a ladder, and the
+last girder brings them to the oil drum, which then burns and lets out
+fireballs. The hero climbs from the drum to the friend at the top.
+
+Keys (the USB keyboard: held keys are read from the keyboard's last
+report): Left / Right or A / D walk, Up / Down or W / S climb, Space
+jumps, P pauses, M sound on / off, ESC ends. CLIMB starts it again; its
+words are in the vocabulary CLIMBER (ALSO CLIMBER finds them), CLIMB
+itself in FORTH.
+
+These lines, before the first @block, are a comment: they stay on the PC.
+
+@block title="Barrel Climb" type=app
+// Barrel Climb: the vocabulary, the constants, the variables
+[DEFINED] CLIMB [IF] CLIMB \\S [THEN]     // loaded: only started
+DECIMAL
+VOCABULARY CLIMBER
+[UNDEFINED] FLO32 [IF] 1080 LOAD [THEN]
+ALSO FLO32 ALSO CLIMBER DEFINITIONS
+
+$AF CONSTANT GIRDER-C   $A9 CONSTANT LADDER-C   $30 CONSTANT PP
+0 CONSTANT M-WALK   1 CONSTANT M-LADDER   2 CONSTANT M-AIR
+
+VARIABLE SEED   VARIABLE QUIT?    VARIABLE PAUSED   VARIABLE MUTE
+VARIABLE SCORE  VARIABLE HI       VARIABLE LIVES    VARIABLE ROUND
+VARIABLE BONUS  VARIABLE BONUS-T  VARIABLE EXTRA    VARIABLE GAME-OVER
+VARIABLE DYING  VARIABLE WON-T    VARIABLE GOL-T    VARIABLE IN-DRUM
+VARIABLE FIRE?  VARIABLE HAMMER-T VARIABLE BURST-T  VARIABLE JUMP-N
+VARIABLE JUMP-WAS  VARIABLE JUMP-NOW  VARIABLE P-WAS  VARIABLE M-WAS
+VARIABLE HX  VARIABLE HY  VARIABLE HG  VARIABLE HDIR  VARIABLE HMODE
+VARIABLE HY16  VARIABLE HVY  VARIABLE HVX  VARIABLE HPEAK
+VARIABLE HANIM  VARIABLE HLAD  VARIABLE JUMPING
+0 HI !  FALSE MUTE !
+
+: RND ( n -- u )   // a random number 0 .. n-1
+    SEED @ 1103515245 * 12345 + DUP SEED !
+    15 RSHIFT 65535 AND SWAP MOD ;
+: HELD? ( code -- f )   // the key (its USB code) is down now
+    8 2 DO
+      DUP KEYS-HELD I + C@ = IF DROP TRUE UNLOOP EXIT THEN
+    LOOP DROP FALSE ;
+: EDGE? ( f a -- f )   // f now, not at the last look (a: was)
+    OVER SWAP DUP @ >R ! R> 0= AND ;
+: PRESSED? ( code a -- f )  SWAP HELD? SWAP EDGE? ;
+: DRAIN ( -- )  BEGIN KEY? WHILE KEY DROP REPEAT ;
+: SND ( hz ms -- )  MUTE @ IF 2DROP ELSE TONE THEN ;
+: LEFT? ( -- f )   $50 HELD? $04 HELD? OR ;     // Left, A
+: RIGHT? ( -- f )  $4F HELD? $07 HELD? OR ;     // Right, D
+: UP? ( -- f )     $52 HELD? $1A HELD? OR ;     // Up, W
+: DOWN? ( -- f )   $51 HELD? $16 HELD? OR ;     // Down, S
+: JUMP? ( -- f )   $2C HELD? ;                  // Space
+: DX ( -- -1|0|1 )  0 LEFT? IF 1- THEN  RIGHT? IF 1+ THEN ;
+@shadow
+The first line guards the app: when CLIMB is there already (the app
+is loaded), a second LOAD only starts it (\\S: no more of the LOAD).
+
+Barrel Climb: block 1200 starts it, LOAD goes on with 1202, 1204, ...
+
+GIRDER-C LADDER-C  the colours of the girders (red) and the ladders
+           (cyan); PP the panel's paper (dark grey)
+KEYS-HELD  the keyboard's last report, kept by the kernel's keyboard
+           handler: bytes 2 .. 7 the USB codes of the keys held down
+           now. Left $50, Right $4F, Up $52, Down $51, A $04, D $07,
+           W $1A, S $16, Space $2C, P $13, M $10, ESC $29.
+M-WALK M-LADDER M-AIR  the hero's modes (HMODE): on a girder, on a
+           ladder, jumping or falling
+
+The variables: SCORE HI LIVES ROUND; BONUS the bonus that counts down
+(BONUS-T its frames), EXTRA: the extra life at 10000 was given; DYING
+the frames of the hero's end left; WON-T those of a round won; GOL-T
+the golem's clock; IN-DRUM the barrels the drum took; FIRE? the drum
+burns; HAMMER-T the frames the hammer is left; BURST-T those of a hit;
+JUMP-N the jumps so far (a barrel scores once a jump).
+The hero: HX its left edge (its middle HX + 8), HY its feet (the top
+row of the girder it stands on), HG the girder (-1: in the air), HDIR
+-1 left 1 right, HMODE; HY16 HVY HPEAK in the air: y and speed in 16ths
+of a pixel, the highest point; HVX sideways; HANIM counts the steps;
+HLAD the ladder climbed; JUMPING a jump, not a fall.
+
+RND HELD? EDGE? PRESSED? DRAIN SND  as in invaders.fb
+LEFT? RIGHT? UP? DOWN? JUMP?  ( -- f ) the keys held
+DX       ( -- -1|0|1 ) left, none, right
+@block title="Barrel Climb: girders" type=part
+// the field: 224 x 240 field pixels, each 2 x 2 screen pixels; where
+// the girders and the ladders are
+: LADDR ( x y -- a )  1280 * SWAP 2* + PIXEL-RAM + ;
+: LP! ( x y c -- )   // a field pixel: 2 x 2 screen pixels
+    BLIT-WAIT -ROT LADDR  2DUP C!  2DUP 1+ C!  640 +  2DUP C!  1+ C! ;
+: LBOX ( x y w h c -- )   // a filled box of field pixels
+    >R 2SWAP 2* SWAP 2* SWAP 2SWAP 2* SWAP 2* SWAP R> G-RECT ;
+
+CREATE GIRDERS   // xl xr y0 d xs: the top at x is y0 + d max(x,xs)/16
+      0 ,  223 ,  239 ,  -1 ,  112 ,     // 0 the bottom, the drum
+      0 ,  207 ,  189 ,   1 ,    0 ,
+     16 ,  223 ,  167 ,  -1 ,    0 ,
+      0 ,  207 ,  117 ,   1 ,    0 ,
+     16 ,  223 ,   95 ,  -1 ,    0 ,
+      0 ,  191 ,   48 ,   1 ,   96 ,     // 5 the golem's
+     88 ,  135 ,   26 ,   0 ,    0 ,     // 6 the friend's
+: G@ ( g k -- n )  SWAP 5 * + CELLS GIRDERS + @ ;
+: SURF ( x g -- y )   // the girder's top row at x
+    >R  R@ 4 G@ MAX 16 /  R@ 3 G@ *  R> 2 G@ + ;
+: ON-G? ( x g -- f )  >R  R@ 0 G@  R> 1 G@ 1+  WITHIN ;
+
+CREATE LADDERS   // x (its left rail), the girder below, broken
+     80 , 0 , 1 ,  184 , 0 , 0 ,   32 , 1 , 0 ,  112 , 1 , 1 ,
+     72 , 2 , 1 ,  176 , 2 , 0 ,   32 , 3 , 0 ,  120 , 3 , 1 ,
+     64 , 4 , 1 ,  168 , 4 , 0 ,  120 , 5 , 0 ,
+11 CONSTANT #LADDERS
+: L@ ( l k -- n )  SWAP 3 * + CELLS LADDERS + @ ;
+: LMID ( l -- x )  0 L@ 4 + ;
+: LBOT ( l -- y )  DUP LMID SWAP 1 L@ SURF ;
+: LTOP ( l -- y )  DUP LMID SWAP 1 L@ 1+ SURF ;
+: FIND-LAD ( x g -- l | -1 )   // a whole ladder up from g near x
+    #LADDERS 0 DO
+      I 1 L@ OVER =  I 2 L@ 0= AND  2 PICK I LMID - ABS 4 < AND
+      IF 2DROP I UNLOOP EXIT THEN
+    LOOP 2DROP -1 ;
+: FLAD ( x g -- l | -1 )   // a whole ladder up from g, right at x
+    #LADDERS 0 DO
+      I 1 L@ OVER =  I 2 L@ 0= AND  2 PICK I LMID = AND
+      IF 2DROP I UNLOOP EXIT THEN
+    LOOP 2DROP -1 ;
+: BLAD ( x g -- l | -1 )   // any ladder down from g, right at x
+    1- #LADDERS 0 DO
+      I 1 L@ OVER =  2 PICK I LMID = AND
+      IF 2DROP I UNLOOP EXIT THEN
+    LOOP 2DROP -1 ;
+@shadow
+LADDR LP! LBOX  as in invaders.fb: a field pixel x y is the screen's
+         2x 2y .. 2x+1 2y+1
+GIRDERS  the seven girders, five cells each: xl xr from where to where,
+         y0 d xs the slope: one pixel every 16 columns, d -1 up to the
+         right, 1 down, 0 flat; from xs on (the bottom girder is flat
+         left of 112, the golem's left of 96). The barrels roll down
+         the slope: d is the way they go.
+G@       ( g k -- n ) cell k of girder g
+SURF     ( x g -- y ) the top row of girder g at x: what stands on it
+         has its feet there (its lowest row y - 1)
+ON-G?    ( x g -- f ) x is over girder g
+
+LADDERS  eleven ladders, three cells each: x their left rail (8 wide),
+         the girder at their foot (the top: the next one), broken (1:
+         a gap in the middle; the hero can't climb it, barrels roll
+         down it)
+L@       ( l k -- n ) cell k of ladder l
+LMID     ( l -- x ) its middle;  LBOT LTOP ( l -- y ) its foot, its top
+FIND-LAD ( x g -- l | -1 ) a whole ladder up from girder g, its middle
+         within 3 of x (the hero)
+FLAD     ( x g -- l | -1 ) the same, its middle at x (the fireballs)
+BLAD     ( x g -- l | -1 ) any ladder from girder g down, its middle at
+         x (the barrels)
+@block title="Barrel Climb: field" type=part
+// the field drawn: the girders, the ladders, the drum, the barrels
+: GCOL ( x g -- )   // a column of girder g: two rails, a zigzag
+    OVER SWAP SURF                                    ( x y )
+    2DUP GIRDER-C LP!  2DUP 6 + GIRDER-C LP!
+    6 1 DO
+      OVER 7 AND DUP I =  SWAP 8 I - = OR
+      IF 2DUP I + GIRDER-C LP! THEN
+    LOOP 2DROP ;
+: GIRDER ( g -- )  DUP 1 G@ 1+ OVER 0 G@ DO I OVER GCOL LOOP DROP ;
+
+VARIABLE LX0  VARIABLE LT  VARIABLE LB  VARIABLE LBRK
+: LROW ( x y -- )   // a row of a ladder: the rails, every 4th a rung
+    2DUP LADDER-C LP!  OVER 7 + OVER LADDER-C LP!
+    DUP 3 AND 0= IF SWAP 1+ SWAP 6 1 LADDER-C LBOX ELSE 2DROP THEN ;
+: LADDER ( l -- )
+    DUP 0 L@ LX0 !  DUP LTOP 7 + LT !  DUP LBOT LB !  2 L@ LBRK !
+    LB @ LT @ ?DO
+      LBRK @ 0=  I LT @ 5 + <  OR  I LB @ 7 - >  OR
+      IF LX0 @ I LROW THEN
+    LOOP ;
+: DRUM ( -- )   // the oil drum, at the bottom left
+    4 216 16 16 $AB LBOX  4 217 16 1 $F0 LBOX  4 230 16 1 $F0 LBOX
+    7 221 10 6 $AC LBOX ;
+: STACK ( -- )   // the golem's barrels: four, standing
+    2 0 DO 2 0 DO
+      I 10 * 3 +  J 10 * 34 +  9 10 $63 LBOX
+      I 10 * 3 +  J 10 * 36 +  9 1 $53 LBOX
+      I 10 * 3 +  J 10 * 41 +  9 1 $53 LBOX
+    LOOP LOOP ;
+: FIELD ( -- )
+    0 0 448 480 0 G-RECT
+    #LADDERS 0 DO I LADDER LOOP  7 0 DO I GIRDER LOOP  DRUM STACK ;
+@shadow
+GCOL     ( x g -- ) a column of a girder, 7 high from its top: the top
+         and bottom rails, between them a zigzag (x MOD 8)
+GIRDER   ( g -- ) girder g, column by column
+
+LX0 LT LB LBRK  the ladder being drawn: its x, from where to where, a
+         broken one
+LROW     ( x y -- ) a row of a ladder 8 wide: two rails, a rung every
+         4 rows
+LADDER   ( l -- ) ladder l, from under the girder at its top to the one
+         at its foot; a broken one only its top 5 and bottom 7 rows
+DRUM     the oil drum, blue, at x 4 .. 19 on the bottom girder; the
+         barrels end in it, its flame is sprite 9
+STACK    the golem's barrels at the left of the top girder (drawn, they
+         don't move)
+FIELD    the field black, the ladders, the girders over their ends,
+         the drum, the stack: once, by SETUP; nothing breaks them
+@block title="Barrel Climb: pictures" type=part
+// the sprites' patterns: a colour for each letter of the pictures
+CREATE CMAP 128 ALLOT   CMAP 128 0 FILL
+: CM ( colour "c" -- )  CHAR CMAP + C! ;
+$A1 CM R  $A3 CM O  $A4 CM Y  $F0 CM W  $0F CM K  $AB CM B  $B0 CM L
+$50 CM D  $80 CM M  $87 CM G  $63 CM N  $53 CM n  $55 CM g
+VARIABLE PN
+: PAT ( p -- )  DUP PN !  0 SWAP PATTERN-FILL ;
+: ROW ( a n r -- )   // row r of pattern PN from a string
+    -ROT 16 MIN 0 ?DO
+      DUP I + C@ 127 AND CMAP + C@
+      ?DUP IF I 3 PICK PN @ PATTERN-PIXEL! THEN
+    LOOP 2DROP ;
+@shadow
+The patterns are pictures of 16 x 16: each letter of a string is a
+pixel in its colour (of the palette: $VH, the brightness V, the hue
+H), a dot is transparent.
+CMAP     a colour for each character (0: transparent)
+CM       ( colour "c" -- ) the colour of the letter c:
+         R red  O orange  Y yellow  W white  K black (16: 0 is
+         transparent)  B blue  L light grey  D dark grey  M grey (the
+         golem)  G green  N brown (the barrels)  n dark brown  g moss
+PAT      ( p -- ) start pattern p, all transparent
+ROW      ( a n r -- ) row r of pattern PN from the string
+
+The patterns 0 .. 24 (the mouse's arrow is 31):
+0 1 the hero walking, 2 jumping, 3 climbing (seen from behind, mirrored
+in turn), 4 down; 5 .. 8 the barrel rolling, 9 on a ladder (and held
+by the golem); 10 the hammer up, 11 down in front; 12 .. 15 the golem:
+its left top and bottom halves, standing still and lifting a barrel
+(the right halves are the same, mirrored: S-HFLIP); 16 17 the friend;
+18 19 a fireball; 20 21 the drum's flame; 22 23 a hit; 24 the heart.
+@block title="Barrel Climb: hero" type=part
+// the hero: a little robot
+: HERO-PATS ( -- )   // the hero: walking (2), jumping, climbing, down
+    0 PAT
+    S" .....YYYYYY....." 0 ROW  S" ....YYYYYYYY...." 1 ROW
+    S" ....YYYYBBBB...." 2 ROW  S" ....YYYYBWBB...." 3 ROW
+    S" ....YYYYYYYY...." 4 ROW  S" .....YYYYYY....." 5 ROW
+    S" .......LL......." 6 ROW  S" .....OOOOOO....." 7 ROW
+    S" ....LOOOOOOL...." 8 ROW  S" ....LOOWWOOL...." 9 ROW
+    S" ....L.OOOO.L...." 10 ROW  S" ......OOOO......" 11 ROW
+    S" ......L..L......" 12 ROW  S" ......L..L......" 13 ROW
+    S" .....DD..DD....." 14 ROW  S" .....DDD.DDD...." 15 ROW
+    1 PAT
+    S" .....YYYYYY....." 0 ROW  S" ....YYYYYYYY...." 1 ROW
+    S" ....YYYYBBBB...." 2 ROW  S" ....YYYYBWBB...." 3 ROW
+    S" ....YYYYYYYY...." 4 ROW  S" .....YYYYYY....." 5 ROW
+    S" .......LL......." 6 ROW  S" .....OOOOOO....." 7 ROW
+    S" ....LOOOOOO.L..." 8 ROW  S" ...L.OOWWOO.L..." 9 ROW
+    S" ......OOOO......" 10 ROW  S" ......OOOO......" 11 ROW
+    S" .....L....L....." 12 ROW  S" ....L......L...." 13 ROW
+    S" ...DD......DD..." 14 ROW  S" ...DDD.....DDD.." 15 ROW
+    2 PAT
+    S" .....YYYYYY....." 0 ROW  S" ....YYYYYYYY...." 1 ROW
+    S" ....YYYYBBBB...." 2 ROW  S" ....YYYYBWBB...." 3 ROW
+    S" ....YYYYYYYY...." 4 ROW  S" ...L.YYYYYY.L..." 5 ROW
+    S" ...L...LL...L..." 6 ROW  S" ....LOOOOOOL...." 7 ROW
+    S" .....OOOOOO....." 8 ROW  S" .....OOWWOO....." 9 ROW
+    S" .....OOOOOO....." 10 ROW  S" .....L....L....." 11 ROW
+    S" ....L......L...." 12 ROW  S" ....DDD..DDD...." 13 ROW
+    3 PAT
+    S" .....YYYYYY....." 0 ROW  S" ....YYYYYYYY...." 1 ROW
+    S" ....YYYYYYYY...." 2 ROW  S" ...LYYYYYYYY...." 3 ROW
+    S" ...LYYYYYYYY...." 4 ROW  S" ...L.YYYYYY....." 5 ROW
+    S" ...L...LL......." 6 ROW  S" ....LOOOOOO....." 7 ROW
+    S" .....OOOOOOL...." 8 ROW  S" .....OOOOOOL...." 9 ROW
+    S" .....OOOOOOL...." 10 ROW  S" ......OOOO......" 11 ROW
+    S" ......L..L......" 12 ROW  S" ......L...L....." 13 ROW
+    S" .....DD...DD...." 14 ROW  S" .....DD........." 15 ROW
+    4 PAT
+    S" ..W...W........." 8 ROW  S" ...YYYY....W...." 9 ROW
+    S" ..YYYYYY........" 10 ROW  S" .YBBYYYYOOOOOLDD" 11 ROW
+    S" .YWBYYYLOOWWOO.." 12 ROW  S" .YBBYYYYOOOOOLDD" 13 ROW
+    S" ..YYYYYY....L..." 14 ROW  S" ...YYYY........." 15 ROW ;
+@shadow
+HERO-PATS   patterns 0 .. 4: the hero, a little robot (yellow helmet,
+            blue visor, orange body), looking right (S-HFLIP: left):
+            0 1 walking, 2 jumping, 3 climbing (seen from behind), 4
+            down
+@block title="Barrel Climb: barrel" type=part
+// the barrel, the hammer
+: BARREL-PATS ( -- )   // the barrel: rolling (4 turns), on a ladder
+    5 PAT
+    S" .....nnnnnn....." 6 ROW  S" ....nnNOONnn...." 7 ROW
+    S" ...nNNNOONNNn..." 8 ROW  S" ..nnNNNOONNNnn.." 9 ROW
+    S" ..nOOOOOOOOOOn.." 10 ROW  S" ..nOOOOOOOOOOn.." 11 ROW
+    S" ..nnNNNOONNNnn.." 12 ROW  S" ...nNNNOONNNn..." 13 ROW
+    S" ....nnNOONnn...." 14 ROW  S" .....nnnnnn....." 15 ROW
+    6 PAT
+    S" .....nnnnnn....." 6 ROW  S" ....nnNNNOnn...." 7 ROW
+    S" ...nNNNNOONNn..." 8 ROW  S" ..nnOONNOONNnn.." 9 ROW
+    S" ..nNNOOOONNNNn.." 10 ROW  S" ..nNNNNOOOONNn.." 11 ROW
+    S" ..nnNNOONNOOnn.." 12 ROW  S" ...nNNOONNNNn..." 13 ROW
+    S" ....nnONNNnn...." 14 ROW  S" .....nnnnnn....." 15 ROW
+    7 PAT
+    S" .....nnnnnn....." 6 ROW  S" ....nnNNNNnn...." 7 ROW
+    S" ...nOONNNNOOn..." 8 ROW  S" ..nnNOONNOONnn.." 9 ROW
+    S" ..nNNNOOOONNNn.." 10 ROW  S" ..nNNNOOOONNNn.." 11 ROW
+    S" ..nnNOONNOONnn.." 12 ROW  S" ...nOONNNNOOn..." 13 ROW
+    S" ....nnNNNNnn...." 14 ROW  S" .....nnnnnn....." 15 ROW
+    8 PAT
+    S" .....nnnnnn....." 6 ROW  S" ....nnONNNnn...." 7 ROW
+    S" ...nNNOONNNNn..." 8 ROW  S" ..nnNNOONNOOnn.." 9 ROW
+    S" ..nNNNNOOOONNn.." 10 ROW  S" ..nNNOOOONNNNn.." 11 ROW
+    S" ..nnOONNOONNnn.." 12 ROW  S" ...nNNNNOONNn..." 13 ROW
+    S" ....nnNNNOnn...." 14 ROW  S" .....nnnnnn....." 15 ROW
+    9 PAT
+    S" ...nnnnnnnnnn..." 6 ROW  S" ..nNNNNNNNNNNn.." 7 ROW
+    S" ..nOOOOOOOOOOn.." 8 ROW  S" ..nNNNNNNNNNNn.." 9 ROW
+    S" ..nNNNNNNNNNNn.." 10 ROW  S" ..nNNNNNNNNNNn.." 11 ROW
+    S" ..nNNNNNNNNNNn.." 12 ROW  S" ..nOOOOOOOOOOn.." 13 ROW
+    S" ..nNNNNNNNNNNn.." 14 ROW  S" ...nnnnnnnnnn..." 15 ROW ;
+: TOOL-PATS ( -- )   // the hammer: up, down in front
+    10 PAT
+    S" ...nnnnnnnnnn..." 8 ROW  S" ...nNNNNNNNNn..." 9 ROW
+    S" ...nNNNNNNNNn..." 10 ROW  S" ...nnnnnnnnnn..." 11 ROW
+    S" .......LL......." 12 ROW  S" .......LL......." 13 ROW
+    S" .......LL......." 14 ROW  S" .......LL......." 15 ROW
+    11 PAT
+    S" ..........nnnn.." 6 ROW  S" ..........nNNn.." 7 ROW
+    S" ..LLLLLLLLnNNn.." 8 ROW  S" ..LLLLLLLLnNNn.." 9 ROW
+    S" ..........nNNn.." 10 ROW  S" ..........nnnn.." 11 ROW ;
+@shadow
+BARREL-PATS patterns 5 .. 8: the barrel rolling, a round end whose
+            cross turns an eighth a frame (rolling left: S-HFLIP turns
+            it the other way); 9 seen from the side, on a ladder
+TOOL-PATS   patterns 10 11: the hammer, raised (above the hero), and
+            down (in front of it, 8 pixels on)
+@block title="Barrel Climb: golem pics" type=part
+// the golem: a giant of stone
+: GOLEM-PATS ( -- )   // the golem's left halves: still, lifting
+    12 PAT
+    S" ..........MMMMMM" 2 ROW  S" .........MMMMMMM" 3 ROW
+    S" .........MDDDMMM" 4 ROW  S" .........MYYDMMM" 5 ROW
+    S" .........MMMMMMM" 6 ROW  S" .........MMDDDDD" 7 ROW
+    S" ......MMMMMMMMMM" 8 ROW  S" ....MMMMMMMMMMMM" 9 ROW
+    S" ...MMMMMDMMMMMMM" 10 ROW  S" ..MMMMMMDMMMMDMM" 11 ROW
+    S" ..MMM.MMMMMMMMMM" 12 ROW  S" .MMM..MMMMMMMMMM" 13 ROW
+    S" .MMM..MMMMMgMMMM" 14 ROW  S" .MMM..MMMMMMMMMM" 15 ROW
+    13 PAT
+    S" .MMM..MMMMDMMMMM" 0 ROW  S" MMMM..MMMMMMMMMM" 1 ROW
+    S" MMMM..MMMMMMMMMM" 2 ROW  S" MMMM..MMMMMMMDMM" 3 ROW
+    S" MMMM...MMMMMMMMM" 4 ROW  S" MDDM...MMMMMMMMM" 5 ROW
+    S" MMMM...MMMgMMMMM" 6 ROW  S" MMM....MMMMMMMMM" 7 ROW
+    S" .......MMMMMMMMM" 8 ROW  S" .......MMMMMMMMM" 9 ROW
+    S" .......MMMMMMMMM" 10 ROW  S" ........MMMMMMMM" 11 ROW
+    S" ........MMMM...." 12 ROW  S" .......MMMMM...." 13 ROW
+    S" .......MMMMM...." 14 ROW  S" ......DDDDDD...." 15 ROW
+    14 PAT
+    S" ...MM..........." 0 ROW  S" ..MMMM.........." 1 ROW
+    S" ..MMMM....MMMMMM" 2 ROW  S" ...MMM...MMMMMMM" 3 ROW
+    S" ...MMM...MDDDMMM" 4 ROW  S" ....MMM..MYYDMMM" 5 ROW
+    S" ....MMM..MMMMMMM" 6 ROW  S" .....MMM.MMDDDDD" 7 ROW
+    S" ......MMMMMMMMMM" 8 ROW  S" .......MMMMMMMMM" 9 ROW
+    S" ........MMMMMMMM" 10 ROW  S" ........MMMDMMMM" 11 ROW
+    S" ........MMMMMMMM" 12 ROW  S" ........MMMMMMMM" 13 ROW
+    S" ........MMMMMgMM" 14 ROW  S" ........MMMMMMMM" 15 ROW
+    15 PAT
+    S" ........MMMMMDMM" 0 ROW  S" ........MMMMMMMM" 1 ROW
+    S" ........MMMMMMMM" 2 ROW  S" ........MMMMMMMM" 3 ROW
+    S" ........MMMMMMMM" 4 ROW  S" ........MMMgMMMM" 5 ROW
+    S" ........MMMMMMMM" 6 ROW  S" ........MMMMMMMM" 7 ROW
+    S" .......MMMMMMMMM" 8 ROW  S" .......MMMMMMMMM" 9 ROW
+    S" .......MMMMMMMMM" 10 ROW  S" ........MMMMMMMM" 11 ROW
+    S" ........MMMM...." 12 ROW  S" .......MMMMM...." 13 ROW
+    S" .......MMMMM...." 14 ROW  S" ......DDDDDD...." 15 ROW ;
+@shadow
+GOLEM-PATS  patterns 12 13: the golem's left top and bottom halves,
+            standing; 14 15 lifting a barrel over its head. The golem
+            is 32 x 32: sprites 3 4 above, 5 6 below, the right ones
+            mirrored.
+@block title="Barrel Climb: friend, fire" type=part
+// the friend, the fire
+: FRIEND-PATS ( -- )   // the friend up on top, waving
+    16 PAT
+    S" .......R........" 1 ROW  S" .......L........" 2 ROW
+    S" .....GGGGG......" 3 ROW  S" ....GGGGGGG....." 4 ROW
+    S" ....GWKGWKG....." 5 ROW  S" ....GGGGGGG....." 6 ROW
+    S" ....GGKKKGG....." 7 ROW  S" .....GGGGG......" 8 ROW
+    S" ...L.GGGGG.L...." 9 ROW  S" ....LGGGGGL....." 10 ROW
+    S" .....GGGGG......" 11 ROW  S" .....GGGGG......" 12 ROW
+    S" .....L...L......" 13 ROW  S" .....L...L......" 14 ROW
+    S" ....DD...DD....." 15 ROW
+    17 PAT
+    S" .......R........" 1 ROW  S" .......L........" 2 ROW
+    S" .....GGGGG......" 3 ROW  S" ....GGGGGGG....." 4 ROW
+    S" ....GWKGWKG....." 5 ROW  S" ....GGGGGGG....." 6 ROW
+    S" ...LGGKKKGGL...." 7 ROW  S" ...L.GGGGG.L...." 8 ROW
+    S" .....GGGGG......" 9 ROW  S" .....GGGGG......" 10 ROW
+    S" .....GGGGG......" 11 ROW  S" .....GGGGG......" 12 ROW
+    S" .....L...L......" 13 ROW  S" .....L...L......" 14 ROW
+    S" ....DD...DD....." 15 ROW ;
+: FIRE-PATS ( -- )   // the fireball (2), the drum's flame (2)
+    18 PAT
+    S" ......Y........." 4 ROW  S" .....YOY..Y....." 5 ROW
+    S" ....YOOOY.O....." 6 ROW  S" ...YOORRO.OY...." 7 ROW
+    S" ...YORRRROOY...." 8 ROW  S" ..YORRRRRROY...." 9 ROW
+    S" ..YORWKRWKOY...." 10 ROW  S" ..YORRRRRROY...." 11 ROW
+    S" ..YOORRRROOY...." 12 ROW  S" ...YOOOOOOY....." 13 ROW
+    S" ....YYYYYY......" 14 ROW
+    19 PAT
+    S" ....Y......Y...." 4 ROW  S" ....OY..Y.YO...." 5 ROW
+    S" ...YOOY.OYOO...." 6 ROW  S" ...YOORROORY...." 7 ROW
+    S" ...YORRRROOY...." 8 ROW  S" ..YORRRRRROY...." 9 ROW
+    S" ..YORWKRWKOY...." 10 ROW  S" ..YORRRRRROY...." 11 ROW
+    S" ..YOORRRROOY...." 12 ROW  S" ...YOOOOOOY....." 13 ROW
+    S" ....YYYYYY......" 14 ROW
+    20 PAT
+    S" ......Y....Y...." 6 ROW  S" .....YO...YO...." 7 ROW
+    S" ....YOOY.YOOY..." 8 ROW  S" ....YORO.YOOY..." 9 ROW
+    S" ....YOOROOOY...." 10 ROW  S" ...YOORRRROOY..." 11 ROW
+    S" ...YORRRRRROY..." 12 ROW  S" ...YOORRRROOY..." 13 ROW
+    S" ....YOOOOOOY...." 14 ROW  S" ......YYYY......" 15 ROW
+    21 PAT
+    S" ...Y......Y....." 6 ROW  S" ...OY....YO..Y.." 7 ROW
+    S" ...YOY..YOOY.O.." 8 ROW  S" ....YOOYYORO.O.." 9 ROW
+    S" ....YOOROOOY...." 10 ROW  S" ...YOORRRROOY..." 11 ROW
+    S" ...YORRRRRROY..." 12 ROW  S" ...YOORRRROOY..." 13 ROW
+    S" ....YOOOOOOY...." 14 ROW  S" ......YYYY......" 15 ROW ;
+@shadow
+FRIEND-PATS patterns 16 17: the friend at the top, a small green robot,
+            its arms down and up
+FIRE-PATS   patterns 18 19: a fireball (its two flickers), 20 21: the
+            flame over the drum
+@block title="Barrel Climb: hits" type=part
+// the hits, the heart; all the patterns
+: MISC-PATS ( -- )   // the hammer's hit (2), the heart
+    22 PAT
+    S" .......W........" 5 ROW  S" ...W...W...W...." 6 ROW
+    S" ....W..Y..W....." 7 ROW  S" .....WYYYW......" 8 ROW
+    S" ..WWWYYYYYWWW..." 9 ROW  S" .....WYYYW......" 10 ROW
+    S" ....W..Y..W....." 11 ROW  S" ...W...W...W...." 12 ROW
+    S" .......W........" 13 ROW
+    23 PAT
+    S" ..W.........W..." 3 ROW  S" ...W...Y...W...." 4 ROW
+    S" .....Y.....Y...." 6 ROW  S" ..Y....WW....Y.." 8 ROW
+    S" .......WW......." 9 ROW  S" .....Y.....Y...." 11 ROW
+    S" ...W...Y...W...." 13 ROW  S" ..W.........W..." 14 ROW
+    24 PAT
+    S" ....RR...RR....." 8 ROW  S" ...RRRR.RRRR...." 9 ROW
+    S" ...RRRRRRRRR...." 10 ROW  S" ...RRRRRRRRR...." 11 ROW
+    S" ....RRRRRRR....." 12 ROW  S" .....RRRRR......" 13 ROW
+    S" ......RRR......." 14 ROW  S" .......R........" 15 ROW ;
+: PATTERNS ( -- )
+    HERO-PATS BARREL-PATS TOOL-PATS GOLEM-PATS FRIEND-PATS FIRE-PATS
+    MISC-PATS ;
+@shadow
+MISC-PATS   patterns 22 23: a barrel or a fireball hit by the hammer,
+            two pictures in turn; 24 the heart when the hero is up
+PATTERNS    all the patterns (SETUP: they are made again at each start,
+            another program may have used them)
+@block title="Barrel Climb: panel" type=part
+// the panel: text in the columns 56 .. 79
+VARIABLE TX  VARIABLE TY  VARIABLE TI  VARIABLE TP
+: INK ( ink paper -- )  TP ! TI ! ;
+: AT ( col row -- )  TY ! TX ! ;
+: CH ( c -- )  TY @ TX @ TI @ TP @ T!  1 TX +! ;
+: TXT ( a n -- )  0 ?DO DUP I + C@ CH LOOP DROP ;
+: CTR ( a n row -- )  OVER 2/ 68 SWAP - SWAP AT TXT ;
+: BLANK-ROW ( row -- )  56 SWAP AT  $F0 PP INK  24 0 DO BL CH LOOP ;
+: NUM ( n w -- a n )  >R S>D <# R> 0 ?DO # LOOP #> ;
+: MSG ( a n -- )  57 BLANK-ROW  $E4 PP INK  57 CTR ;
+: SHOW-SCORE ( -- )  $D6 PP INK  SCORE @ 6 NUM 10 CTR ;
+: SHOW-HI ( -- )     $D6 PP INK  HI @ 6 NUM 15 CTR ;
+: SHOW-LIVES ( -- )  $D6 PP INK  LIVES @ 1 NUM 20 CTR ;
+: SHOW-ROUND ( -- )  $D6 PP INK  ROUND @ 2 NUM 25 CTR ;
+: SHOW-BONUS ( -- )
+    BONUS @ 1000 < IF $D1 ELSE $D6 THEN PP INK  BONUS @ 4 NUM 30 CTR ;
+: SHOW-ALL ( -- )
+    SHOW-SCORE SHOW-HI SHOW-LIVES SHOW-ROUND SHOW-BONUS ;
+: PANEL ( -- )
+    60 0 DO I BLANK-ROW LOOP
+    $E4 PP INK   S" BARREL  CLIMB" 2 CTR
+    $70 PP INK  S" on the flo64" 4 CTR
+    $F0 PP INK   S" SCORE" 8 CTR  S" HI-SCORE" 13 CTR
+    S" LIVES" 18 CTR  S" ROUND" 23 CTR  S" BONUS" 28 CTR
+    $E9 PP INK   S" POINTS" 34 CTR
+    $F0 PP INK   58 36 AT S" BARREL JUMPED   100" TXT
+    58 38 AT S" BARREL SMASHED  300+" TXT
+    58 40 AT S" FIRE SMASHED    500" TXT
+    $B0 PP INK  58 44 AT S" <- -> A D   WALK" TXT
+    58 46 AT S" UP DN W S   CLIMB" TXT
+    58 48 AT S" SPACE       JUMP" TXT
+    58 50 AT S" P           PAUSE" TXT
+    58 52 AT S" M           SOUND" TXT
+    58 54 AT S" ESC         QUIT" TXT ;
+@shadow
+The panel is 24 columns of text blocks (T-COL 56 .. 79), white on dark
+grey; its middle is column 68. As in invaders.fb:
+INK AT CH TXT  the colours, the place, a character (T!), a string
+CTR      ( a n row -- ) a string centred in the panel
+BLANK-ROW ( row -- ) a row of the panel blank
+NUM      ( n w -- a n ) n in w digits, with leading 0s
+MSG      ( a n -- ) the message row (57), in yellow
+SHOW-SCORE SHOW-HI SHOW-LIVES SHOW-ROUND  a number of the panel again
+SHOW-BONUS  the bonus, light red under 1000
+PANEL    the whole panel: the title, the labels, the points, the keys
+@block title="Barrel Climb: sprites" type=part
+// sprites in field pixels; the points shown, the score
+: LOOK ( p flip -- look )
+    IF S-HFLIP OR THEN  S-ON OR S-X2 OR S-Y2 OR ;
+: PUT ( x y look n -- )   // sprite n: look, its top left at x y
+    TUCK SPRITE-LOOK!  >R 2* SWAP 2* SWAP R> SPRITE-XY ;
+: NEAR? ( a b d -- f )  >R - ABS R> < ;
+VARIABLE POP-T  VARIABLE POP-COL  VARIABLE POP-ROW
+: (POP-OFF) ( -- )
+    3 0 DO POP-COL @ I + POP-ROW @ G-XY LOOP  0 POP-T ! ;
+: POP-OFF ( -- )  POP-T @ IF (POP-OFF) THEN ;
+: POP ( n x y -- )   // n (3 digits) at field pixel x y, for a second
+    POP-OFF  4 / 0 MAX 59 MIN POP-ROW !  4 / 0 MAX 52 MIN POP-COL !
+    3 NUM  $E4 0 INK  POP-COL @ POP-ROW @ AT TXT
+    3 0 DO POP-COL @ I + POP-ROW @ T-XY LOOP  60 POP-T ! ;
+: POP-STEP ( -- )
+    POP-T @ IF -1 POP-T +!  POP-T @ 0= IF (POP-OFF) THEN THEN ;
+: ADD-SCORE ( n -- )
+    SCORE +!  SHOW-SCORE
+    EXTRA @ 0= SCORE @ 10000 < 0= AND IF
+      TRUE EXTRA !  1 LIVES +!  SHOW-LIVES  1200 200 SND
+    THEN ;
+: POINTS ( n x y -- )  2>R DUP ADD-SCORE 2R> POP ;
+: BURST ( x y -- )  22 0 LOOK 24 PUT  24 BURST-T ! ;
+: BURST-STEP ( -- )
+    BURST-T @ 0= IF EXIT THEN
+    -1 BURST-T +!  BURST-T @ 0= IF 24 SPRITE-OFF EXIT THEN
+    BURST-T @ 2 RSHIFT 1 AND 22 + 24 SPRITE-PATTERN ;
+@shadow
+The sprites: 1 the hero, 2 its hammer, 3 .. 6 the golem, 7 the barrel
+it holds, 8 the friend, 9 the drum's flame, 10 .. 17 the barrels, 18 19
+the hammers to pick up, 20 .. 23 the fireballs, 24 a hit, 25 the heart.
+LOOK     ( p flip -- look ) pattern p shown, twice as wide and high,
+         mirrored when flip
+PUT      ( x y look n -- ) sprite n with that look at field pixel x y
+         (its top left: screen pixel 2x 2y)
+NEAR?    ( a b d -- f ) a and b are less than d apart: two things touch
+         when their middles are NEAR? both ways
+
+POP      ( n x y -- ) the points where they were won: 3 cells of the
+         field become text blocks (T-XY) with the number in yellow;
+         60 frames later POP-OFF makes them graphics again (G-XY): the
+         pixels under them were kept, nothing is redrawn
+ADD-SCORE ( n -- ) n points; at 10000 an extra life (once)
+POINTS   ( n x y -- ) ADD-SCORE and POP
+BURST    ( x y -- ) a hit at x y (sprite 24), for 24 frames
+@block title="Barrel Climb: hero" type=part
+// the hero (sprite 1): walking, falling, landing
+: HERO-LOOK ( -- look )
+    HMODE @ M-LADDER = IF 3 HANIM @ 2 RSHIFT 1 AND LOOK EXIT THEN
+    HMODE @ M-AIR = IF 2 ELSE HANIM @ 2 RSHIFT 1 AND THEN
+    HDIR @ 0< LOOK ;
+: SHOW-HERO ( -- )  HX @ HY @ 16 - HERO-LOOK 1 PUT ;
+: STAND ( g -- )   // on girder g, where it is
+    DUP HG !  M-WALK HMODE !  HX @ 8 + SWAP SURF HY ! ;
+: TAKE-OFF ( vy -- )   // into the air: a jump (vy < 0) or a fall
+    HVY !  M-AIR HMODE !  HY @ 16 * HY16 !  HY @ HPEAK !  -1 HG ! ;
+: HERO-DIE ( -- )
+    DYING @ IF EXIT THEN
+    150 DYING !  0 HAMMER-T !  2 SPRITE-OFF  150 600 SND ;
+: WALK-STEP ( -- )
+    DX ?DUP 0= IF EXIT THEN
+    DUP HDIR !  HX @ + 0 MAX 208 MIN HX !  1 HANIM +!
+    HANIM @ 7 AND 0= IF 220 15 SND THEN
+    HX @ 8 + HG @ 2DUP ON-G? IF SURF HY ! ELSE
+      2DROP  0 HVX !  FALSE JUMPING !  0 TAKE-OFF
+    THEN ;
+: LAND? ( x old new -- g | -1 )   // the girder whose top is passed
+    7 0 DO
+      2 PICK I ON-G? IF
+        2 PICK I SURF  >R  OVER R@ <=  OVER R> >=  AND
+        IF DROP 2DROP I UNLOOP EXIT THEN
+      THEN
+    LOOP DROP 2DROP -1 ;
+: LANDED ( g -- )
+    STAND  0 HVX !  HY @ HPEAK @ - 22 > IF HERO-DIE THEN ;
+: AIR-STEP ( -- )   // a jump or a fall: 16ths of a pixel
+    HVX @ HX +!  HX @ 0 MAX 208 MIN HX !
+    HY @  HVY @ HY16 +!  HVY @ 3 + 64 MIN HVY !
+    HY16 @ 4 RSHIFT HY !  HY @ HPEAK @ MIN HPEAK !         ( old )
+    HX @ 8 + SWAP HY @  2DUP < IF LAND? ELSE DROP 2DROP -1 THEN
+    DUP 0< IF DROP HY @ 236 > IF HERO-DIE THEN ELSE LANDED THEN ;
+@shadow
+HERO-LOOK ( -- look ) the hero's pattern: on a ladder 3, mirrored every
+         4 pixels it climbs; in the air 2; walking 0 and 1 in turn,
+         every 4 pixels; looking left: mirrored
+SHOW-HERO  sprite 1 where the hero is (its feet at HY)
+STAND    ( g -- ) the hero on girder g, its feet on the girder's top
+TAKE-OFF ( vy -- ) into the air with the speed vy (16ths of a pixel a
+         frame): -42 a jump, 0 walking off a girder's end
+HERO-DIE the end of the hero: DYING 150 frames (DIE-STEP)
+WALK-STEP  Left / A, Right / D: a pixel a frame, along the slope; past
+         the girder's end it falls
+LAND?    ( x old new -- g | -1 ) the girder at x whose top lies between
+         the rows old and new (falling from old to new)
+LANDED   ( g -- ) on girder g again; fallen more than 22 pixels from
+         the highest point: the end (a jump is 18 high)
+AIR-STEP a frame in the air: sideways HVX, down HVY, which grows by 3
+         (the gravity) up to 4 pixels a frame
+@block title="Barrel Climb: hero 2" type=part
+// the hero: the ladders, the jump, a frame of it
+: ON-LADDER ( l y -- )   // onto ladder l, its feet at y
+    HY !  DUP HLAD !  LMID 8 - HX !  M-LADDER HMODE !  0 HANIM ! ;
+: LADDER-STEP ( -- )   // half a pixel a frame, up or down
+    FRAMES @ 1 AND IF EXIT THEN
+    0 UP? IF 1- THEN  DOWN? IF 1+ THEN  ?DUP 0= IF EXIT THEN
+    HY +!  1 HANIM +!  HANIM @ 3 AND 0= IF 330 10 SND THEN
+    HY @ HLAD @ LTOP > 0= IF HLAD @ 1 L@ 1+ STAND EXIT THEN
+    HY @ HLAD @ LBOT < 0= IF HLAD @ 1 L@ STAND THEN ;
+: START-JUMP ( -- )
+    DX HVX !  TRUE JUMPING !  1 JUMP-N +!  -42 TAKE-OFF  440 40 SND ;
+: HERO-STEP ( -- )
+    JUMP? JUMP-WAS EDGE? JUMP-NOW !
+    HMODE @ M-LADDER = IF LADDER-STEP EXIT THEN
+    HMODE @ M-AIR = IF AIR-STEP EXIT THEN
+    HAMMER-T @ 0= IF
+      UP? IF
+        HX @ 8 + HG @ FIND-LAD
+        DUP 0< 0= IF DUP LBOT ON-LADDER EXIT THEN DROP
+      THEN
+      DOWN? IF
+        HX @ 8 + HG @ 1- FIND-LAD
+        DUP 0< 0= IF DUP LTOP ON-LADDER EXIT THEN DROP
+      THEN
+      JUMP-NOW @ IF START-JUMP EXIT THEN
+    THEN
+    WALK-STEP ;
+@shadow
+ON-LADDER ( l y -- ) the hero on ladder l, in its middle, its feet at y
+LADDER-STEP  Up / W, Down / S on a ladder: a pixel every second frame;
+         at its top the hero stands on the girder above, at its foot
+         on the one below
+START-JUMP  Space: up with -42 (18 pixels high, 28 frames), sideways
+         the way Left / Right are held (or straight up)
+HERO-STEP  a frame of the hero: on a ladder, in the air, or on a
+         girder: Up at the foot of a whole ladder climbs it, Down at
+         its top climbs down, Space jumps (once a press: EDGE?), Left
+         and Right walk. With the hammer it only walks.
+@block title="Barrel Climb: hammers" type=part
+// the hammers: two to pick up (sprites 18 19), then ten seconds
+CREATE ITEMS   160 , 1 ,   24 , 4 ,         // x, the girder
+CREATE ITEM-ON 2 CELLS ALLOT
+: IT@ ( i k -- n )  SWAP 2* + CELLS ITEMS + @ ;
+: ITEM-Y ( i -- y )  DUP 0 IT@ 8 + SWAP 1 IT@ SURF 34 - ;
+: ITEMS-SHOW ( -- )
+    2 0 DO
+      I 0 IT@  I ITEM-Y  10 0 LOOK  I 18 + PUT
+      TRUE I CELLS ITEM-ON + !
+    LOOP ;
+: ITEMS-STEP ( -- )   // the hero touches a hammer: it is his
+    HAMMER-T @ IF EXIT THEN
+    2 0 DO
+      I CELLS ITEM-ON + @ IF
+        HX @ I 0 IT@ 9 NEAR?  HY @ 8 -  I ITEM-Y 11 +  11 NEAR? AND
+        IF FALSE I CELLS ITEM-ON + !  I 18 + SPRITE-OFF
+          600 HAMMER-T !  880 100 SND  UNLOOP EXIT
+        THEN
+      THEN
+    LOOP ;
+: HAMMER-LOOK ( -- x y look )
+    FRAMES @ 3 RSHIFT 1 AND IF                // down, in front
+      HX @ HDIR @ 0< IF 8 - ELSE 8 + THEN  HY @ 16 -  11 HDIR @ 0< LOOK
+    ELSE HX @  HY @ 32 -  10 0 LOOK THEN ;
+: HAMMER-STEP ( -- )
+    HAMMER-T @ 0= IF EXIT THEN
+    -1 HAMMER-T +!  HAMMER-T @ 0= IF 2 SPRITE-OFF EXIT THEN
+    HAMMER-LOOK 2 PUT
+    FRAMES @ 7 AND 0= IF 100 20 SND THEN ;
+: SMASH? ( x y -- f )   // a thing at x y (its middle) under the hammer
+    HAMMER-T @ 0= IF 2DROP FALSE EXIT THEN
+    HY @ 12 - 15 NEAR?  SWAP  HX @ 8 + HDIR @ 10 * +  16 NEAR?  AND ;
+@shadow
+ITEMS    where the two hammers hang: x (left edge), the girder under
+         them; ITEM-ON: still there
+IT@      ( i k -- n ) cell k of hammer i
+ITEM-Y   ( i -- y ) the top of its sprite: 34 above the girder, its
+         handle ends 19 above it: a jump reaches it, walking doesn't
+ITEMS-SHOW  both hammers there again (a new life)
+ITEMS-STEP  the hero touches one: HAMMER-T 600 frames (10 seconds)
+HAMMER-LOOK ( -- x y look ) the hammer: up over the hero's head and
+         down in front of it, 8 frames each
+HAMMER-STEP  the hammer counts down, swings (sprite 2), thumps
+SMASH?   ( x y -- f ) the middle of a barrel or a fireball is within
+         reach: 15 pixels up and down, 16 either side of a point 10
+         in front of the hero
+@block title="Barrel Climb: fireballs" type=part
+// the fireballs: sprites 20 .. 23, out of the drum
+4 CONSTANT #F
+CREATE FXA #F CELLS ALLOT   CREATE FYA #F CELLS ALLOT
+CREATE FGA #F CELLS ALLOT   CREATE FDA #F CELLS ALLOT
+CREATE FMA #F CELLS ALLOT   CREATE FLA #F CELLS ALLOT
+VARIABLE FI
+: F ( a -- a' )  FI @ CELLS + ;
+: FIRE-OFF ( -- )  0 FMA F !  FI @ 20 + SPRITE-OFF ;
+: FIRES-OFF ( -- )  #F 0 DO I FI ! FIRE-OFF LOOP ;
+: NEW-FIRE ( -- )   // out of the drum, to the right
+    ROUND @ 1+ #F MIN 0 DO
+      I CELLS FMA + @ 0= IF
+        I FI !  20 FXA F !  0 FGA F !  28 0 SURF FYA F !  1 FDA F !
+        1 FMA F !  UNLOOP EXIT
+      THEN
+    LOOP ;
+: TURN ( -- )  FDA F @ NEGATE FDA F ! ;
+: FWALK ( -- )   // along its girder; up or down a ladder now and then
+    64 RND 0= IF TURN THEN
+    HG @ FGA F @ = 16 RND 0= AND IF
+      HX @ FXA F @ < IF -1 ELSE 1 THEN FDA F !
+    THEN
+    FDA F @ FXA F +!
+    FXA F @ 8 + FGA F @ ON-G? 0=  FXA F @ 0 209 WITHIN 0= OR
+    IF TURN  FDA F @ 2* FXA F +! THEN
+    FXA F @ 8 + FGA F @ SURF FYA F !
+    FGA F @ 4 < IF
+      FXA F @ 8 + FGA F @ FLAD  DUP 0< 0= IF
+        HY @ FYA F @ 8 - <  2 RND 0= AND  6 RND 0= OR
+        IF FLA F !  2 FMA F !  EXIT THEN
+      THEN DROP
+    THEN
+    FGA F @ IF
+      FXA F @ 8 + FGA F @ 1- FLAD  DUP 0< 0= IF
+        HY @ FYA F @ 8 + >  2 RND 0= AND  6 RND 0= OR
+        IF FLA F !  3 FMA F !  EXIT THEN
+      THEN DROP
+    THEN ;
+@shadow
+#F       up to 4 fireballs; in round n up to n + 1
+FXA FYA FGA FDA  each one's x (left edge), y (its feet), girder, way
+FMA      1 on a girder, 2 up a ladder, 3 down one (0: none);  FLA the
+         ladder
+FI F     the fireball being moved;  F ( a -- a' ) its cell of an array
+FIRE-OFF FIRES-OFF  one, all gone
+NEW-FIRE a fireball out of the drum (the drum got a barrel), if there
+         is room
+TURN     the other way
+FWALK    a pixel along its girder: now and then it turns, on the
+         hero's girder it turns to him; at a girder's end it turns.
+         At a whole ladder's foot it climbs, mostly when the hero is
+         higher; at a ladder's top it climbs down, mostly when the hero
+         is lower. Fireballs keep to the girders 0 .. 4.
+@block title="Barrel Climb: fireballs 2" type=part
+// the fireballs: climbing, shown, touched
+: FCLIMB ( -- )
+    FMA F @ 2 = IF -1 ELSE 1 THEN FYA F +!
+    FYA F @ FLA F @ LTOP > 0= IF
+      FLA F @ DUP LTOP FYA F !  1 L@ 1+ FGA F !  1 FMA F !  EXIT
+    THEN
+    FYA F @ FLA F @ LBOT < 0= IF
+      FLA F @ DUP LBOT FYA F !  1 L@ FGA F !  1 FMA F !
+    THEN ;
+: FSHOW ( -- )
+    FXA F @  FYA F @ 16 -  FRAMES @ 3 RSHIFT 1 AND 18 +  FDA F @ 0<
+    LOOK  FI @ 20 + PUT ;
+: FHIT ( -- )   // the hammer smashes it, or it burns the hero
+    FXA F @ 8 +  FYA F @ 6 -                    ( x y: its middle )
+    2DUP SMASH? IF
+      FIRE-OFF  2DUP 8 - SWAP 8 - SWAP BURST
+      500 -ROT 20 - SWAP 6 - SWAP POINTS  400 80 SND  EXIT
+    THEN
+    HY @ 8 - 10 NEAR?  SWAP HX @ 8 + 7 NEAR?  AND IF HERO-DIE THEN ;
+: FSPEED? ( -- f )  ROUND @ 2 >  FRAMES @ 1 AND 0=  OR ;
+: FIRES-STEP ( -- )
+    #F 0 DO I FI !
+      FMA F @ IF
+        FSPEED? IF FMA F @ 1 = IF FWALK ELSE FCLIMB THEN THEN
+        FMA F @ IF FSHOW FHIT THEN
+      THEN
+    LOOP ;
+@shadow
+FCLIMB   a pixel up or down its ladder; at the top or the foot it is on
+         that girder
+FSHOW    its sprite: pattern 18 and 19 in turn, 8 frames each
+FHIT     its middle within the hammer's reach (SMASH?): gone, 500
+         points; within 7 sideways and 10 up and down of the hero's
+         middle: the hero's end
+FSPEED?  ( -- f ) the fireballs move every second frame, from round 3
+         on every frame
+FIRES-STEP  a frame of the fireballs
+@block title="Barrel Climb: barrels" type=part
+// the barrels: sprites 10 .. 17, BI the one being moved
+8 CONSTANT #B
+CREATE BXA #B CELLS ALLOT  CREATE BYA #B CELLS ALLOT   // x, feet
+CREATE BGA #B CELLS ALLOT  CREATE BDA #B CELLS ALLOT   // girder, way
+CREATE BMA #B CELLS ALLOT  CREATE BLA #B CELLS ALLOT   // mode, ladder
+CREATE BFA #B CELLS ALLOT  CREATE BVA #B CELLS ALLOT   // y 16ths, vy
+CREATE BHA #B CELLS ALLOT  CREATE BSA #B CELLS ALLOT   // hop, jumped
+VARIABLE BI
+: B ( a -- a' )  BI @ CELLS + ;
+: BARREL-OFF ( -- )  0 BMA B !  BI @ 10 + SPRITE-OFF ;
+: BARRELS-OFF ( -- )  #B 0 DO I BI ! BARREL-OFF LOOP ;
+: FREE-BARREL ( -- i | -1 )
+    ROUND @ 3 + #B MIN 0 DO
+      I CELLS BMA + @ 0= IF I UNLOOP EXIT THEN
+    LOOP -1 ;
+: THROW ( i -- )   // barrel i from the golem, rolling to the right
+    BI !  48 BXA B !  56 5 SURF BYA B !  5 BGA B !  1 BDA B !
+    1 BMA B !  0 BHA B !  0 BSA B ! ;
+: BSHOW ( -- )
+    BXA B @  BYA B @ 16 -
+    BMA B @ 2 = IF 9 0 ELSE BXA B @ 2 RSHIFT 3 AND 5 +  BDA B @ 0< THEN
+    LOOK  BI @ 10 + PUT ;
+: INTO-DRUM ( -- )   // the drum burns; a fireball every third barrel
+    BARREL-OFF  1 IN-DRUM +!  220 100 SND
+    FIRE? @ 0=  IN-DRUM @ 3 MOD 0= OR IF TRUE FIRE? ! NEW-FIRE THEN ;
+: TO-DROP ( -- )  3 BMA B !  0 BVA B !  BYA B @ 16 * BFA B ! ;
+: TAKE? ( -- f )   // down this ladder? more so when the hero is lower
+    HY @ BYA B @ >  100 RND  ROUND @ 10 * 20 + 60 MIN  <  AND ;
+: ROLL1 ( -- )   // a pixel on along its girder
+    BDA B @ BXA B +!
+    BXA B @ 8 +  BGA B @  2DUP ON-G? 0= IF 2DROP TO-DROP EXIT THEN
+    2DUP SURF BYA B !
+    OVER 22 < OVER 0= AND IF 2DROP INTO-DRUM EXIT THEN
+    BLAD  DUP 0< IF DROP EXIT THEN
+    TAKE? IF BLA B !  2 BMA B ! ELSE DROP THEN ;
+@shadow
+#B       up to 8 barrels; in round n up to n + 3 at a time
+BXA BYA  each one's x (left edge) and y (its feet: the girder's top)
+BGA BDA  the girder it rolls on, the way (-1 left, 1 right)
+BMA      1 rolling, 2 down a ladder, 3 dropping off a girder's end (0:
+         none);  BLA the ladder;  BFA BVA y and its speed in 16ths of a
+         pixel when it drops;  BHA it has hopped;  BSA the jump
+         (JUMP-N)
+         that scored it
+BI B     the barrel being moved;  B ( a -- a' ) its cell of an array
+BARREL-OFF BARRELS-OFF  one, all gone
+FREE-BARREL ( -- i | -1 ) a barrel not in play
+THROW    ( i -- ) barrel i rolls from the golem's feet
+BSHOW    its sprite: rolling 5 .. 8 (the turn by x), on a ladder 9
+INTO-DRUM  it rolled into the drum (x < 22 on the bottom girder): the
+         drum burns, the first barrel and every third lets a fireball
+         out
+TO-DROP  over a girder's end: it drops
+TAKE?    ( -- f ) at a ladder: the hero lower, and by chance: 30 % in
+         round 1, 10 % more each round, 60 % at most
+ROLL1    a pixel on: past the end it drops, at the drum it ends, at a
+         ladder going down it may take it
+@block title="Barrel Climb: barrels 2" type=part
+// the barrels: dropping, ladders, hits
+: DROP-STEP ( -- )   // falling off a girder's end; a hop, then on
+    FRAMES @ 1 AND IF BDA B @ BXA B +! THEN
+    BXA B @ 0 MAX 208 MIN BXA B !
+    BYA B @  BVA B @ BFA B +!  BVA B @ 3 + 48 MIN BVA B !
+    BFA B @ 4 RSHIFT DUP BYA B !                        ( old new )
+    2DUP < IF BXA B @ 8 + -ROT LAND? ELSE 2DROP -1 THEN
+    DUP 0< IF DROP EXIT THEN
+    DUP BGA B !  BXA B @ 8 + SWAP SURF BYA B !
+    BHA B @ IF
+      0 BHA B !  1 BMA B !  BGA B @ 3 G@ BDA B !
+    ELSE
+      1 BHA B !  -20 BVA B !  BYA B @ 16 * BFA B !  250 20 SND
+    THEN ;
+: LAD-STEP ( -- )   // down a ladder, a pixel a frame
+    1 BYA B +!
+    BYA B @ BLA B @ LBOT < IF EXIT THEN
+    BLA B @ DUP LBOT BYA B !  1 L@ DUP BGA B !  3 G@ BDA B !
+    1 BMA B ! ;
+: BSPEED ( -- n )
+    FRAMES @ 3 AND  ROUND @ 1- 3 MIN  < IF 2 ELSE 1 THEN ;
+: BMOVE ( -- )
+    BMA B @ DUP 1 = IF
+      DROP  BSPEED 0 DO ROLL1  BMA B @ 1 <> IF LEAVE THEN LOOP
+    ELSE DUP 2 = IF DROP LAD-STEP ELSE 3 = IF DROP-STEP THEN THEN
+    THEN ;
+: SMASHED ( x y -- )   // the hammer hit it: 300, 500 or 800
+    BARREL-OFF  2DUP 8 - SWAP 8 - SWAP BURST
+    3 RND DUP 1 > IF DROP 800 ELSE IF 500 ELSE 300 THEN THEN
+    -ROT 20 - SWAP 6 - SWAP POINTS  400 80 SND ;
+: BHIT ( -- )   // smashed, jumped over, or the hero's end
+    BXA B @ 8 +  BYA B @ 5 -                    ( x y: its middle )
+    2DUP SMASH? IF SMASHED EXIT THEN
+    2DUP HY @ 8 - 10 NEAR?  SWAP HX @ 8 + 7 NEAR?  AND
+    IF 2DROP HERO-DIE EXIT THEN
+    HMODE @ M-AIR =  JUMPING @ AND  BSA B @ JUMP-N @ <> AND
+    0= IF 2DROP EXIT THEN
+    OVER HX @ 8 + 6 NEAR?  OVER HY @ - 0 24 WITHIN  AND IF
+      JUMP-N @ BSA B !  100 -ROT 20 - SWAP 6 - SWAP POINTS
+      660 40 SND
+    ELSE 2DROP THEN ;
+: BARRELS-STEP ( -- )
+    #B 0 DO I BI !
+      BMA B @ IF BMOVE  BMA B @ IF BSHOW BHIT THEN THEN
+    LOOP ;
+@shadow
+DROP-STEP  a frame of a barrel dropping: half a pixel sideways, down
+         faster and faster (LAND?); on a girder a small hop (-20), then
+         it rolls on, down that girder's slope
+LAD-STEP a pixel down its ladder; at its foot it rolls on
+BSPEED   ( -- n ) the pixels a frame: 1, in round 2 every 4th frame 2,
+         in round 3 every second, from round 4 on 3 frames of 4
+BMOVE    a frame of barrel BI
+SMASHED  ( x y -- ) the hammer hit the barrel at x y: gone, a burst,
+         300, 500 or 800 points
+BHIT     the barrel and the hero: in the hammer's reach smashed; its
+         middle within 7 sideways and 10 up and down of the hero's
+         middle: the hero's end; under the hero in a jump (within 6
+         sideways, up to 24 below its feet): 100 points, once a jump
+BARRELS-STEP  a frame of all the barrels
+@block title="Barrel Climb: golem" type=part
+// the golem (sprites 3 .. 6, 7 its barrel), the flame, the friend
+: GOLEM ( lift -- )   // its four sprites; lift: the arms up
+    IF 14 ELSE 12 THEN  >R
+    24 22 R@ 0 LOOK 3 PUT       40 22 R@ 1 LOOK 4 PUT
+    24 38 R@ 1+ 0 LOOK 5 PUT    40 38 R> 1+ 1 LOOK 6 PUT ;
+: INTERVAL ( -- n )  170 ROUND @ 1- 20 * -  70 MAX ;
+: GOLEM-STEP ( -- )   // lift a barrel, then throw it
+    1 GOL-T +!
+    GOL-T @ INTERVAL 40 - = IF
+      TRUE GOLEM  32 10 9 0 LOOK 7 PUT  THEN
+    GOL-T @ INTERVAL < IF EXIT THEN
+    FREE-BARREL DUP 0< IF DROP INTERVAL 1- GOL-T ! EXIT THEN
+    THROW  0 GOL-T !  FALSE GOLEM  7 SPRITE-OFF  200 60 SND ;
+: FLAME-STEP ( -- )
+    FIRE? @ IF
+      4 200  FRAMES @ 3 RSHIFT 1 AND 20 +  0 LOOK  9 PUT
+    ELSE 9 SPRITE-OFF THEN ;
+: FRIEND-STEP ( -- )
+    96 10  FRAMES @ 5 RSHIFT 1 AND 16 +  0 LOOK  8 PUT ;
+: TIMER-STEP ( -- )   // the bonus: 100 less every 2 seconds
+    1 BONUS-T +!  BONUS-T @ 120 < IF EXIT THEN
+    0 BONUS-T !  BONUS @ 100 - 0 MAX DUP BONUS !  SHOW-BONUS
+    0= IF HERO-DIE THEN ;
+@shadow
+GOLEM    ( lift -- ) the golem at the top left, x 24 .. 55, its feet on
+         the top girder: the left halves (patterns 12 13, lifting 14
+         15) and the same mirrored on the right
+INTERVAL ( -- n ) the frames between two barrels: 170, 20 fewer each
+         round, 70 at least
+GOLEM-STEP  40 frames before a throw it lifts a barrel over its head
+         (sprite 7); then the barrel rolls off, when one is free (else
+         it waits, the barrel up)
+FLAME-STEP  the flame over the drum (sprite 9) once a barrel came in
+FRIEND-STEP the friend at the top (sprite 8), waving
+TIMER-STEP  every 120 frames the bonus 100 less; at 0 the hero's time
+         is up
+@block title="Barrel Climb: rounds" type=part
+// a life, a round won, the hero's end, a frame of the game
+: NEW-LIFE ( -- )   // the hero at the drum, all the rest anew
+    BARRELS-OFF FIRES-OFF POP-OFF
+    2 SPRITE-OFF  7 SPRITE-OFF  24 SPRITE-OFF  25 SPRITE-OFF
+    0 BURST-T !  0 HAMMER-T !  0 DYING !  0 WON-T !
+    28 HX !  1 HDIR !  0 HANIM !  0 STAND  FALSE JUMPING !
+    FALSE FIRE? !  0 IN-DRUM !  5000 BONUS !  0 BONUS-T !
+    INTERVAL 60 - GOL-T !  FALSE GOLEM  ITEMS-SHOW  FLAME-STEP
+    FRIEND-STEP  SHOW-BONUS  SHOW-HERO ;
+: START-WIN ( -- )   // the hero is up with the friend
+    BARRELS-OFF FIRES-OFF  2 SPRITE-OFF  0 HAMMER-T !
+    104 -6 24 0 LOOK 25 PUT
+    BONUS @ ADD-SCORE  180 WON-T !  S" WELL  DONE" MSG  880 300 SND ;
+: WIN-STEP ( -- )
+    -1 WON-T +!  WON-T @ 90 = IF 1175 400 SND THEN
+    WON-T @ IF EXIT THEN
+    1 ROUND +!  SHOW-ROUND  S" " MSG  NEW-LIFE ;
+: DIE-STEP ( -- )   // the hero spins, then lies; then the next one
+    -1 DYING +!
+    DYING @ 60 > IF
+      DYING @ 2 RSHIFT  DUP 1 AND IF S-HFLIP ELSE 0 THEN
+      SWAP 2 AND IF S-VFLIP OR THEN  0 0 LOOK OR
+    ELSE 4 HDIR @ 0< LOOK THEN  1 SPRITE-LOOK!
+    DYING @ IF EXIT THEN
+    -1 LIVES +!  SHOW-LIVES
+    LIVES @ 1 < IF TRUE GAME-OVER ! EXIT THEN
+    NEW-LIFE ;
+: PLAY-STEP ( -- )   // one frame of the game
+    POP-STEP BURST-STEP
+    DYING @ IF DIE-STEP EXIT THEN
+    WON-T @ IF WIN-STEP EXIT THEN
+    HERO-STEP HAMMER-STEP ITEMS-STEP
+    GOLEM-STEP BARRELS-STEP FIRES-STEP FLAME-STEP FRIEND-STEP
+    TIMER-STEP
+    DYING @ 0=  HG @ 6 = AND IF START-WIN THEN
+    SHOW-HERO ;
+@shadow
+NEW-LIFE  the hero at the bottom left, by the drum; no barrels, no
+          fireballs, the drum out, both hammers there, the bonus 5000;
+          the golem throws its first barrel in a second
+START-WIN the hero reached the friend's girder (6): the barrels and
+          fireballs gone, a heart (sprite 25), the bonus to the score
+WIN-STEP  180 frames, then the next round: faster barrels, more of
+          them, thrown more often, faster fireballs
+DIE-STEP  the hero's end: 90 frames it spins (mirrored both ways in
+          turn), 60 it lies (pattern 4); then a life less; none left:
+          the game is over, else NEW-LIFE
+PLAY-STEP one frame: the points shown, the hit, the hero's end, a
+          round won, or else the hero, its hammer, the hammers to pick
+          up, the golem, the barrels, the fireballs, the flame, the
+          friend, the bonus; up on girder 6: the round is won
+@block title="Barrel Climb: the game" type=part
+// the keys, the frame, a game, the start: CLIMB
+: CONTROLS ( -- )   // ESC, P and M; the typed characters dropped
+    DRAIN  $29 HELD? IF TRUE QUIT? ! THEN
+    $13 P-WAS PRESSED? IF
+      PAUSED @ 0= DUP PAUSED !  IF S" PAUSED" ELSE S" " THEN MSG
+    THEN
+    $10 M-WAS PRESSED? IF MUTE @ 0= MUTE ! THEN ;
+: FRAME ( -- )   // no HOLD: the table is copied at line 522
+    FRAME-WAIT  CONTROLS  PAUSED @ 0= IF PLAY-STEP THEN ;
+: NEW-GAME ( -- )
+    FRAMES @ SEED !  0 SCORE !  3 LIVES !  1 ROUND !  FALSE EXTRA !
+    FALSE GAME-OVER !  FALSE PAUSED !  TRUE JUMP-WAS !  0 JUMP-N !
+    NEW-LIFE SHOW-ALL  S" " MSG ;
+: GAME ( -- )
+    NEW-GAME
+    BEGIN FRAME  GAME-OVER @ QUIT? @ OR UNTIL
+    SCORE @ HI @ MAX HI !  SHOW-HI  SOUND-OFF
+    QUIT? @ IF EXIT THEN
+    S" GAME  OVER" MSG  180 0 DO FRAME-WAIT DRAIN LOOP  NEW-LIFE ;
+: ATTRACT ( -- f )   // true: Space, a game; false: ESC
+    QUIT? @ IF FALSE EXIT THEN
+    S" PRESS SPACE TO PLAY" MSG  TRUE JUMP-WAS !
+    BEGIN FRAME-WAIT DRAIN  FRIEND-STEP
+      $29 HELD? IF FALSE EXIT THEN
+      JUMP? JUMP-WAS EDGE? IF TRUE EXIT THEN
+    AGAIN ;
+: SETUP ( -- )
+    SPRITES-OFF MOUSE-OFF  0 60 TEXT-WINDOW CLS  GRAPHIC
+    80 56 DO I T-COL LOOP  PANEL  PATTERNS  FIELD
+    FALSE QUIT? !  FALSE PAUSED !  0 POP-T !  0 JUMP-N !
+    1 ROUND !  0 SCORE !  3 LIVES !  NEW-LIFE SHOW-ALL ;
+: (CLIMB) ( -- )  SETUP  BEGIN ATTRACT WHILE GAME REPEAT ;
+: END-GAME ( -- )  SPRITES-OFF SOUND-OFF DRAIN
+    TEXT 0 60 TEXT-WINDOW CLS ;
+
+FORTH-WORDLIST SET-CURRENT      // CLIMB into FORTH
+: CLIMB ( -- )   // the game; ESC ends it, the screen text again
+    SCREEN32  ['] (CLIMB) CATCH  END-GAME  SCREEN-BACK  THROW ;
+ONLY FORTH DEFINITIONS
+CLIMB
+@shadow
+CONTROLS  every frame: ESC ends, P pauses (and goes on), M switches
+          the sound off and on; the characters the keys typed into the
+          input queue are dropped (DRAIN)
+FRAME     wait for the frame (the vertical blank), one step of the
+          game; its sprites change as it goes (a sprite moved after line
+          522 shows a frame later).
+          The sprite table is copied at line 522, 1.3 ms after the
+          frame interrupt, and only while HOLD is 0: a step held
+          between SPRITES-HOLD and SPRITES-SHOW that grows longer would
+          miss the copy in every frame (the sprites freeze while the
+          game goes on). No HOLD here
+NEW-GAME  3 lives, round 1, the score 0
+GAME      frames until the game is over (or ESC); then the hi-score,
+          "GAME OVER" for 3 seconds
+ATTRACT   ( -- f ) "PRESS SPACE TO PLAY" (the field of round 1 behind)
+SETUP     the screen: graphics, the columns 56 .. 79 text (T-COL), the
+          panel; the patterns, the field
+END-GAME  no sprites, no sound, the screen all text, blank
+CLIMB     in FORTH: the game, round and round; whatever happens (an
+          error too) the screen is text after it. The block's last line
+          starts it: 1200 LOAD loads the game and runs it.

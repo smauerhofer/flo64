@@ -1,0 +1,144 @@
+# app_scheme.txt: what apptest.py types for Scheme, and the answers (as typed.txt). Scheme is at block 1700 here, apptest.scm at 1900
+1700 LOAD
+| *flo64 Scheme, (exit) to leave
+(+ 1 2)
+| 3
+(define (fact n) (if (= n 0) 1 (* n (fact (- n 1)))))
+| fact
+(fact 12)
+| 479001600
+(fact 19)
+| 121645100408832000
+(fact 20)
+| error: integer overflow
+(define (count n) (if (= n 0) 'done (count (- n 1))))
+| count
+(count 3000)
+| done
+(let ((x 3) (y 4)) (list x y (* x y)))
+| (3 4 12)
+(list 2305843009213693951 -2305843009213693952)
+| (2305843009213693951 -2305843009213693952)
+2305843009213693952
+| error: number too big*
+(+ 2305843009213693951 1)
+| error: integer overflow
+(- -2305843009213693952 1)
+| error: integer overflow
+(abs -2305843009213693952)
+| error: integer overflow
+(* 1518500249 1518500249)
+| 2305843006213062001
+(* 1518500250 1518500250)
+| error: integer overflow
+(* -2305843009213693952 1)
+| -2305843009213693952
+(list (quotient -7 2) (remainder -7 2) (modulo -7 2) (quotient 7 -2) (modulo 7 -2))
+| (-3 -1 1 -3 -1)
+'(a . b)
+| (a . b)
+(quote (1 (2 3) "hi" #t () #\\a))
+| (1 (2 3) "hi" #t () #\a)
+(car 5)
+| error: not a pair: 5
+(foo)
+| error: unbound variable: foo
+(vector-ref (vector 1 2 3) 3)
+| error: index out of range*
+(string-append "abc" "defghijklmnopq" "")
+| "abcdefghijklmnopq"
+(list (expt 2 60) (expt -2 61))
+| (1152921504606846976 -2305843009213693952)
+(expt 2 61)
+| error: integer overflow
+(list (bitwise-and -1 255) (arithmetic-shift 1 60) (arithmetic-shift -8 -100) (arithmetic-shift -8 -1))
+| (255 1152921504606846976 -1 -4)
+(arithmetic-shift 1 61)
+| error: integer overflow
+(list (bit-count 255) (bit-count -1) (integer-length 256) (integer-length -2305843009213693952) (first-set-bit 8) (bit-set? 63 -1) (bit-set? 3 8))
+| (8 0 9 61 3 #t #t)
+(list (number->string -2305843009213693952) (number->string 255 16) (string->number "2305843009213693951") (string->number "x"))
+| ("-2305843009213693952" "*" 2305843009213693951 #f)
+(string->number "2305843009213693952")
+| error: number too big*
+(list car fact)
+| (#<primitive car> #<procedure>)
+(define (iol i l) (if (< i 0) l (iol (- i 1) (cons i l))))
+| iol
+(define (iota n) (iol (- n 1) '()))
+| iota
+(list (map square (iota 10)) (assq 'b '((a 1) (b 2))) (equal? (list 1 (vector 3 "x")) (list 1 (vector 3 "x"))) (gcd 12 18) (lcm 4 6))
+| ((0 1 4 9 16 25 36 49 64 81) (b 2) #f 6 12)
+(load 1900)
+| (25 16 9 4 1)
+(load 1900)
+| (25 16 9 4 1)
+(list text last-one)
+| ("one\ntwo" #(a "b"))
+(load 1700)
+| error: not a Scheme block
+(define (deep n) (if (= n 0) 0 (+ 1 (deep (- n 1)))))
+| deep
+(deep 100)
+| 100
+(deep 100000)
+| error: *
+(exit)
+| back in FORTH
+|  ok
+.S ORDER
+| [0] search: FORTH COMPUTER (ROOT)
+| definitions: FORTH  ok
+1900 LOAD
+| a Scheme block
+ALSO SCHEMEV $10000 SCHEME-INIT SPACE-SIZE . 10 GC-TEST
+| 65536 * GCs, all kept
+| heap: * of 65536 bytes used, * GCs
+|  ok
+PREVIOUS SCHEME
+| *flo64 Scheme, (exit) to leave
+(define (iol i l) (if (< i 0) l (iol (- i 1) (cons i l))))
+| iol
+(define (iota n) (iol (- n 1) '()))
+| iota
+(define keep (iota 100))
+| keep
+(define v (make-vector 50 'x))
+| v
+(vector-set! v 49 (list 1 "two" #\\3))
+(define s "a string that is kept")
+| s
+(define (mk n) (if (= n 0) 'ok (begin (iota 30) (string-append s s) (mk (- n 1)))))
+| mk
+(mk 60)
+| ok
+(list (apply + keep) (vector-ref v 49) (vector-ref v 0) s)
+| (4950 (1 "two" #\3) x "a string that is kept")
+(define (double l) (double (append l l)))
+| double
+(double keep)
+| error: out of memory
+(+ 1 1)
+| 2
+(exit)
+| back in FORTH
+|  ok
+.S 1700 LOAD
+| [0] *flo64 Scheme, (exit) to leave
+(apply + keep)
+| 4950
+(exit)
+| back in FORTH
+|  ok
+ALSO SYSTEM ALSO SCHEMEV 0 KEEP ! 43000 T-STRING ALLOC KEEP ! PREVIOUS PREVIOUS SCHEME
+| *flo64 Scheme, (exit) to leave
+(iol 3000 '())
+| error: out of memory
+(apply + keep)
+| 4950
+(exit)
+| back in FORTH
+|  ok
+ONLY FORTH DEFINITIONS .S ORDER
+| [0] search: FORTH COMPUTER (ROOT)
+| definitions: FORTH  ok

@@ -1,0 +1,1189 @@
+firefly.fb: Firefly on the flo64, in FORTH: a maze chase.
+
+  make blocks FB=source/firefly.fb FIRST=1400 PORT=COM4
+  on the board:  1400 RECEIVE   then  1400 LOAD   (loads it and starts it)
+
+A firefly gathers the light seeds of a hedge maze while four spiders hunt
+it. The four lanterns scare the spiders for a while: then the firefly can
+catch them, and their eyes run back to the nest. A bonus (a berry, a
+flower, a mushroom, an acorn) shows twice a level under the nest.
+
+The screen mixes text and graphics block by block (each text cell says
+which its 8 x 8 block shows). The maze is 28 x 31 tiles of 16 x 16 pixels, 2 x 2
+blocks each, in the columns 0 .. 55; the rows 0 and 30 (the outer wall)
+are half tiles, so the maze is 480 pixels high:
+  - a wall tile is graphics: its 4 blocks show the pixels of the hedge,
+    drawn into PIXEL-RAM from the tile and its 8 neighbours (lines 2
+    pixels wide along the paths, round corners)
+  - a path tile is text: its 4 blocks are characters of font 5 (a seed,
+    a lantern that blinks by the hardware's BLINK, or blanks); eating a
+    seed writes 4 blank characters, nothing is drawn
+  - "READY!" and "GAME OVER" are big letters (font 0's, doubled into font
+    4) in the path tiles under the nest
+  - the points of a spider or a bonus are text over the maze: the blocks
+    under them turn text for a moment (T-XY), walls too, and back (G-XY)
+  - the panel (columns 56 .. 79) is text, its firefly icons are font 5
+    characters, its spiders sprites
+The firefly, the spiders (a body and its eyes) and the bonus are sprites,
+16 x 16 patterns shown twice as big (S-X2 S-Y2).
+
+Keys (held keys, from the keyboard's last report): the arrows or W A S D
+steer, Space or Enter starts a game, P pauses, M sound on / off, ESC ends.
+FIREFLY starts it again; its words are in the vocabulary FLY (ALSO FLY
+finds them), FIREFLY itself in FORTH.
+
+These lines, before the first @block, are a comment: they stay on the PC.
+
+@block title="Firefly" type=app
+// Firefly: the vocabulary, the constants, the variables
+[DEFINED] FIREFLY [IF] FIREFLY \\S [THEN]   // loaded: only started
+DECIMAL
+VOCABULARY FLY
+[UNDEFINED] FLO32 [IF] 1080 LOAD [THEN]
+ALSO FLO32 ALSO FLY DEFINITIONS
+
+5 CONSTANT FF-FONT             // font 5: the maze, the big letters
+$9B CONSTANT WALL-C             // the hedge's palette entry (borrowed)
+$005AC828 CONSTANT WALL-RGB    // the hedge: green ($00BBGGRR)
+$00FFFFFF CONSTANT FLASH-RGB   // the hedge when a level is cleared
+$FF CONSTANT DOOR-C   $F4 CONSTANT SEED-C   $B3 CONSTANT LAMP-C
+$B5 CONSTANT GLOW-C   $30 CONSTANT PP      // PP: the panel's paper
+
+VARIABLE SEED   VARIABLE QUIT?   VARIABLE PAUSED  VARIABLE MUTE
+VARIABLE SCORE  VARIABLE HI      VARIABLE LIVES   VARIABLE LEVEL
+VARIABLE ONE-UP VARIABLE STAGE   VARIABLE WAIT-T  VARIABLE GAME-OVER
+VARIABLE P-WAS  VARIABLE M-WAS   VARIABLE GO-WAS
+0 HI !  FALSE MUTE !
+
+: RND ( n -- u )   // a random number 0 .. n-1
+    SEED @ 1103515245 * 12345 + DUP SEED !
+    16 RSHIFT 32767 AND SWAP MOD ;
+: HELD? ( code -- f )   // the key (its USB code) is down now
+    8 2 DO
+      DUP KEYS-HELD I + C@ = IF DROP TRUE UNLOOP EXIT THEN
+    LOOP DROP FALSE ;
+: EDGE? ( f a -- f )   // f now, not at the last look (a: was)
+    OVER SWAP DUP @ >R ! R> 0= AND ;
+: PRESSED? ( code a -- f )  SWAP HELD? SWAP EDGE? ;
+: GO-KEY? ( -- f )  $2C HELD? $28 HELD? OR ;   // Space, Enter
+: DRAIN ( -- )  BEGIN KEY? WHILE KEY DROP REPEAT ;
+: SND ( hz ms -- )  MUTE @ IF 2DROP ELSE TONE THEN ;
+@shadow
+The first line guards the app: when FIREFLY is there already (the app
+is loaded), a second LOAD only starts it (\\S: no more of the LOAD).
+
+Firefly: block 1400 starts it, LOAD goes on with 1402, 1404, ...
+
+KEYS-HELD  the keyboard's last report, kept by the kernel's keyboard
+           handler (DRIVERS + D_PREV): byte 0 the modifiers, bytes 2 ..
+           7 the USB codes of the keys held down now: Right $4F, Left
+           $50, Down $51, Up $52, D $07, A $04, S $16, W $1A, Space
+           $2C, Enter $28, P $13, M $10, ESC $29
+FF-FONT    font 5 of the font RAM (5 .. 7 are free for programs)
+WALL-C     the palette entry the hedge is drawn in; the game sets it to
+           WALL-RGB, flashes it at the end of a level (FLASH-RGB) and
+           gives it back (PAL-START) when it ends
+DOOR-C SEED-C LAMP-C GLOW-C  the nest's door (pink), the seeds (pale
+           yellow), the lanterns (gold), the glow (yellow-green)
+PP         the panel's paper (dark grey)
+
+SCORE HI LIVES LEVEL; ONE-UP: the extra firefly at 10000 was given;
+STAGE: what the game does now (ready, play, caught, ...: STEP); WAIT-T
+the frames the stage has lasted or still lasts; GAME-OVER ends GAME.
+
+RND       ( n -- u ) a random number (seeded from FRAMES by NEW-GAME)
+HELD?     ( code -- f ) the key is held down now
+EDGE?     ( f a -- f ) f is true now and was not at the last look
+PRESSED?  ( code a -- f ) the key went down since the last look
+GO-KEY?   ( -- f ) Space or Enter is held
+DRAIN     ( -- ) the characters the keys typed are dropped
+SND       ( hz ms -- ) a TONE, unless the sound is off (M)
+
+@block title="Firefly: the maze" type=part
+// the maze: 31 rows of 28 tiles, the left half here, the right half
+// its mirror. # hedge, . seed, o lantern, _ path, = the nest's door
+CREATE HALF 434 ALLOT ALIGN   VARIABLE HP   HALF HP !
+: ROW, ( a n -- )  HP @ SWAP MOVE  14 HP +! ;
+S" ##############" ROW,  S" #o....#......." ROW,   //  0  1
+S" #.###.#.######" ROW,  S" #.###.#.######" ROW,   //  2  3
+S" #............." ROW,  S" #.###.###.####" ROW,   //  4  5
+S" #.###.###.####" ROW,  S" #.....###....#" ROW,   //  6  7
+S" #####.###.##.#" ROW,  S" #####.....##.#" ROW,   //  8  9
+S" #####.###.##.#" ROW,  S" #####.###_____" ROW,   // 10 11
+S" #####.###_###=" ROW,  S" #####.###_#___" ROW,   // 12 13
+S" ______..._#___" ROW,  S" #####.###_#___" ROW,   // 14 15
+S" #####.###_####" ROW,  S" #####.###_____" ROW,   // 16 17
+S" #####.###.####" ROW,  S" #............." ROW,   // 18 19
+S" #.###.#.######" ROW,  S" #o..#.#.######" ROW,   // 20 21
+S" ###.#.#......." ROW,  S" ###.#.#.##.###" ROW,   // 22 23
+S" #.....#.##.###" ROW,  S" #.###.....____" ROW,   // 24 25
+S" #.###.##.##.##" ROW,  S" #.....##....##" ROW,   // 26 27
+S" #.###.##.##.##" ROW,  S" #............." ROW,   // 28 29
+S" ##############" ROW,                            // 30
+
+CREATE MAP 868 ALLOT    // 0 path, 1 seed, 2 lantern, 3 hedge, 4 door
+: CODE-OF ( c -- n )
+    CASE [CHAR] . OF 1 ENDOF  [CHAR] o OF 2 ENDOF  [CHAR] _ OF 0 ENDOF
+      [CHAR] = OF 4 ENDOF  3 SWAP
+    ENDCASE ;
+: MAZE ( -- )   // MAP from HALF: all the seeds and lanterns again
+    31 0 DO 14 0 DO
+      J 14 * I + HALF + C@ CODE-OF
+      DUP J 28 * I + MAP + C!  J 28 * 27 + I - MAP + C!
+    LOOP LOOP ;
+: MAP@ ( tx ty -- n )   // off the maze: hedge, the tunnel's row path
+    DUP 31 U< 0= IF 2DROP 3 EXIT THEN
+    OVER 28 U< 0= IF NIP 14 = IF 0 ELSE 3 THEN EXIT THEN
+    28 * + MAP + C@ ;
+: MAP! ( n tx ty -- )  28 * + MAP + C! ;
+: OPEN? ( tx ty -- f )  MAP@ 3 < ;
+VARIABLE SEEDS                    // the seeds and lanterns left
+: COUNT-SEEDS ( -- )
+    0  868 0 DO MAP I + C@ 1 3 WITHIN - LOOP  SEEDS ! ;
+: TILE ( x -- t )  16 + 3 RSHIFT 2 - ;    // floored: x -16 .. 255
+: CENTRE? ( x y -- f )  7 AND 4 =  SWAP 7 AND 4 =  AND ;
+@shadow
+The maze is the game's own (not the arcade's): 28 x 31 tiles, mirrored
+left / right. Row 14 is the tunnel: off the maze's sides it is path,
+so the firefly and the spiders go out on one side and in on the other.
+The nest is the box of rows 12 .. 16, columns 10 .. 17; its door (=)
+the columns 13 14 of row 12. 288 seeds, 4 lanterns.
+
+HALF     the left half: 31 rows of 14 characters (ROW, copies a string)
+MAP      a byte for each tile, row by row: 0 path, 1 seed, 2 lantern,
+         3 hedge, 4 the door (a path only for the nest's scripts)
+CODE-OF  ( c -- n ) the byte of a character of HALF
+MAZE     ( -- ) MAP from HALF (a new level)
+MAP@     ( tx ty -- n ) a tile; off the maze hedge, but path in row 14
+MAP!     ( n tx ty -- ) set a tile
+OPEN?    ( tx ty -- f ) the tile is a path for the firefly and the
+         spiders (the door is not)
+SEEDS    what is left to eat; COUNT-SEEDS counts it
+
+The game's units are the tiles' pixels: a tile is 8 x 8 of them (as
+the arcade's), each 2 x 2 screen pixels. A tile's centre is 8 t + 4.
+TILE     ( x -- t ) the tile of a coordinate (floored: the tunnel goes
+         to x -12)
+CENTRE?  ( x y -- f ) x y is the centre of its tile: there the firefly
+         and the spiders may turn
+
+@block title="Firefly: the hedge" type=part
+// the hedge: lines 2 pixels wide along the paths, round corners. In
+// half pixels of a tile (U V 1 .. 31) a line is 6 .. 8 pixels in
+VARIABLE TX  VARIABLE TY  VARIABLE FL
+VARIABLE W-NEAR  VARIABLE W-LINE
+: PATH? ( dx dy -- f )   // the tile beside TX TY: a path (the door too)
+    TY @ + SWAP TX @ + SWAP MAP@  DUP 3 < SWAP 4 = OR ;
+: F+ ( f bit -- )  AND FL @ OR FL ! ;
+: S? ( bit -- f )  FL @ AND 0<> ;
+: SIDES ( -- )   0 FL !
+    -1 0 PATH? 1 F+   1 0 PATH? 2 F+
+    0 -1 PATH? 4 F+   0 1 PATH? 8 F+ ;
+: CORNERS ( -- )
+    1 S? 4 S? AND 256 F+    2 S? 4 S? AND 512 F+     // round out
+    1 S? 8 S? AND 1024 F+   2 S? 8 S? AND 2048 F+
+    -1 -1 PATH? 1 S? 4 S? OR 0= AND  16 F+           // round in
+     1 -1 PATH? 2 S? 4 S? OR 0= AND  32 F+
+    -1  1 PATH? 1 S? 8 S? OR 0= AND  64 F+
+     1  1 PATH? 2 S? 8 S? OR 0= AND 128 F+ ;
+: NEAR! ( -- )  TRUE W-NEAR ! ;   : LINE! ( -- )  TRUE W-LINE ! ;
+: EDGE ( d -- )   // d half pixels from a path's side
+    DUP 12 < IF DROP NEAR! EXIT THEN  16 < IF LINE! THEN ;
+: CAVE ( a b -- )   // from a path's corner, diagonal
+    DUP * SWAP DUP * +
+    DUP 144 < IF DROP NEAR! EXIT THEN  256 < IF LINE! THEN ;
+: VEX ( a b -- )   // a round corner of radius 4 (its centre 10 in)
+    2DUP 20 < SWAP 20 < AND 0= IF 2DROP EXIT THEN
+    20 - DUP * SWAP 20 - DUP * +
+    DUP 64 > IF DROP NEAR! EXIT THEN  16 > IF LINE! THEN ;
+: WALL? ( U V -- f )   // half pixel U V of tile TX TY is on a line
+    FALSE W-NEAR !  FALSE W-LINE !
+    1 S? IF OVER EDGE THEN          2 S? IF 32 2 PICK - EDGE THEN
+    4 S? IF DUP EDGE THEN           8 S? IF 32 OVER - EDGE THEN
+    16 S? IF 2DUP CAVE THEN         256 S? IF 2DUP VEX THEN
+    32 S? IF 32 2 PICK - OVER CAVE THEN
+    512 S? IF 32 2 PICK - OVER VEX THEN
+    64 S? IF OVER 32 2 PICK - CAVE THEN
+    1024 S? IF OVER 32 2 PICK - VEX THEN
+    128 S? IF 32 2 PICK - 32 2 PICK - CAVE THEN
+    2048 S? IF 32 2 PICK - 32 2 PICK - VEX THEN
+    2DROP  W-LINE @ W-NEAR @ 0= AND ;
+CREATE KINDS 128 CELLS ALLOT  VARIABLE #KINDS   // their FL
+: KIND-PIC ( k -- a )  256 * SPARE-RAM + ;
+: DRAW-KIND ( k -- )   // the pixels of a tile with these sides FL
+    BLIT-WAIT  KIND-PIC 16 0 DO 16 0 DO
+      I 2* 1+  J 2* 1+  WALL? WALL-C AND  OVER C!  1+
+    LOOP LOOP DROP ;
+: KIND ( -- k )   // FL's kind of tile, drawn when it is new
+    #KINDS @ 0 ?DO
+      FL @ I CELLS KINDS + @ = IF I UNLOOP EXIT THEN
+    LOOP  #KINDS @ FL @ OVER CELLS KINDS + !  1 #KINDS +!
+    DUP DRAW-KIND ;
+: WALL-TILE ( tx ty -- )   // a hedge tile's pixels
+    TY ! TX !  SIDES CORNERS  FL @ 0= IF EXIT THEN
+    KIND KIND-PIC  TY @ IF TY @ 16 * 8 - ELSE 128 + 0 THEN
+    640 * TX @ 16 * + PIXEL-RAM +
+    16  TY @ 0= TY @ 30 = OR IF 8 ELSE 16 THEN  16 640 BLIT ;
+@shadow
+The hedge is drawn tile by tile, from what is around it: a pixel is
+on a line when it lies 6 .. 7 pixels (12 .. 15 half pixels) from the
+nearest path, so a wall 2 tiles thick shows as an outline, a wall 1
+tile thick as a bar. A tile's screen pixels: x 16 tx + 0 .. 15, y
+16 ty - 8 + 0 .. 15 (row 0 shows only its lower half, row 30 its
+upper half: 8 + 29 x 16 + 8 = 480 lines).
+
+FL       the tile's neighbours, as bits: 1 2 4 8 a path left, right,
+         above, below; 16 32 64 128 only the corner's diagonal tile is
+         a path (top left, top right, bottom left, bottom right: the
+         line goes round it, in); 256 .. 2048 both sides of a corner
+         are paths (the wall's corner: the line goes round, out)
+PATH?    ( dx dy -- f ) the tile beside TX TY is a path or the door
+F+ S?    set a bit of FL, look at one
+SIDES CORNERS  FL of tile TX TY
+EDGE CAVE VEX  ( .. -- ) the distance to a side, to a corner (in), to
+         the centre of a round corner (out, radius 4): set W-NEAR (too
+         near the path: no line) or W-LINE (on the line)
+WALL?    ( U V -- f ) the half pixel U V (2 u + 1, 2 v + 1) is on a line
+KINDS    the FL of each kind of tile drawn so far, #KINDS of them. The
+         pictures are in SPARE-RAM, 256 bytes each (KIND-PIC): a tile
+         is computed once, then the blitter copies it. SETUP forgets
+         them, as SCREEN32 clears that memory
+WALL-TILE ( tx ty -- ) the tile's pixels in WALL-C, its half in the rows
+         0 and 30; a tile with no path round it stays blank
+
+@block title="Firefly: tiles as text" type=part
+// the paths are text: 4 characters of font 5 in a tile's 4 blocks
+VARIABLE PEN    // a text cell's upper three bytes, as PUT writes them
+: PEN! ( ink paper font -- )
+    8 LSHIFT SWAP 16 LSHIFT OR SWAP 24 LSHIFT OR PEN ! ;
+: BLINKING ( -- )  PEN @ $8000 OR PEN ! ;
+: PUT ( c col row -- )   // character c into the cell, in PEN
+    TEXT-CELL  SWAP 255 AND PEN @ OR  SWAP W! ;
+VARIABLE QC  VARIABLE QR
+: TILE-CELLS ( c tx ty -- )   // c .. c+3 in the tile (c 0: blanks)
+    2* 1- QR !  2* QC !
+    4 0 DO
+      DUP IF DUP I + ELSE 0 THEN
+      QC @ I 1 AND +  QR @ I 2/ +  2DUP T-XY  PUT
+    LOOP DROP ;
+: DOOR-TILE ( tx ty -- )
+    16 * 2 -  SWAP 16 * SWAP  16 3 DOOR-C G-RECT ;
+: DRAW-TILE ( tx ty -- )   // a tile again, as MAP has it
+    2DUP MAP@ CASE
+      0 OF SEED-C 0 FF-FONT PEN!  0 -ROT TILE-CELLS ENDOF
+      1 OF SEED-C 0 FF-FONT PEN!  1 -ROT TILE-CELLS ENDOF
+      2 OF LAMP-C 0 FF-FONT PEN!  BLINKING  5 -ROT TILE-CELLS ENDOF
+      3 OF WALL-TILE ENDOF
+      4 OF DOOR-TILE ENDOF
+      >R 2DROP R>
+    ENDCASE ;
+: DRAW-MAZE ( -- )
+    0 0 448 480 0 G-RECT
+    31 0 DO 28 0 DO I J DRAW-TILE LOOP LOOP ;
+: CELL-AGAIN ( col row -- )   // a block of the maze as it was
+    OVER 2/ OVER 1+ 2/  2DUP MAP@ 3 < IF
+      DRAW-TILE 2DROP
+    ELSE 2DROP G-XY THEN ;
+@shadow
+A text cell (TEXT-RAM, 60 rows of 80, the text window all 60 rows
+and not scrolled: SETUP) is a cell: byte 0 the character, byte 1 the
+font (bit 15 BLINK), byte 2 the paper, byte 3 the ink.
+PEN      the cell's bytes 1 .. 3 as PUT writes them
+PEN!     ( ink paper font -- ) set PEN;  BLINKING: PEN blinks too
+PUT      ( c col row -- ) a character into the text cell col row
+
+A path tile's blocks are the cells 2 tx, 2 tx + 1 of the rows 2 ty - 1
+and 2 ty: font 5's characters 1 .. 4 a seed, 5 .. 8 a lantern (top
+left, top right, bottom left, bottom right; GLYPHS makes them).
+TILE-CELLS ( c tx ty -- ) the 4 characters into the 4 cells, which are
+         made text (T-XY)
+DOOR-TILE ( tx ty -- ) the door: a pink bar, graphics
+DRAW-TILE ( tx ty -- ) the tile as MAP has it: a seed, a lantern (it
+         blinks, the hardware does it), blank path, hedge or door
+DRAW-MAZE ( -- ) the pixels of the maze black, then every tile
+CELL-AGAIN ( col row -- ) a block that showed something else (points,
+         a message) as the maze has it: a path tile again, or a hedge
+         block made graphics again (its pixels were never changed)
+
+@block title="Firefly: font 5" type=part
+// font 5 is made in GLY, then copied into the font RAM
+CREATE GLY 2048 ALLOT      // 256 characters of 8 bytes
+: GLY-ROW ( c r -- a )  SWAP 8 * + GLY + ;
+: GPIX ( c x y -- )   // pixel x y (0 .. 7) of character c on
+    ROT SWAP GLY-ROW  128 ROT RSHIFT  OVER C@ OR SWAP C! ;
+: BIG-PIX ( b x y -- )   // pixel x y (0 .. 15) of the 4 chars from b
+    >R  DUP 8 / R@ 8 / 2* +  ROT +  SWAP 7 AND  R> 7 AND  GPIX ;
+: SEED-GLYPH ( -- )  10 6 DO 10 6 DO 1 I J BIG-PIX LOOP LOOP ;
+: LAMP-GLYPH ( -- )
+    16 0 DO 16 0 DO
+      I 2* 15 - DUP *  J 2* 15 - DUP * +  144 < IF 5 I J BIG-PIX THEN
+    LOOP LOOP ;
+: BIGSET ( -- a n )  S" READY!GMOVFIL" ;   // the big letters
+: BIG-CODE ( ch -- c )   // its first character (32 ..); 0: none
+    BIGSET 0 DO
+      2DUP I + C@ = IF 2DROP I 4 * 32 + UNLOOP EXIT THEN
+    LOOP 2DROP 0 ;
+VARIABLE BX  VARIABLE BY
+: B4 ( b -- b )   // the 2 x 2 pixels at BX BY of the big letter b
+    DUP BX @ BY @ BIG-PIX     DUP BX @ 1+ BY @ BIG-PIX
+    DUP BX @ BY @ 1+ BIG-PIX  DUP BX @ 1+ BY @ 1+ BIG-PIX ;
+: BIG-LETTER ( ch -- )   // font 0's letter, each pixel 2 x 2
+    DUP BIG-CODE  SWAP 8 * FONT0 +            ( b a )
+    8 0 DO
+      DUP I + C@
+      8 0 DO
+        DUP 128 I RSHIFT AND IF
+          I 2* BX !  J 2* BY !  ROT B4 -ROT
+        THEN
+      LOOP DROP
+    LOOP 2DROP ;
+VARIABLE CX  VARIABLE CY
+: BIG-TXT ( a n col row -- )   // big letters in PEN (font 5)
+    CY ! CX !
+    0 ?DO
+      DUP I + C@ BIG-CODE
+      4 0 DO
+        DUP IF DUP I + ELSE 0 THEN  CX @ I 1 AND +  CY @ I 2/ +  PUT
+      LOOP DROP  2 CX +!
+    LOOP DROP ;
+@shadow
+Font 5: GLYPHS (the patterns' block) makes it in GLY and copies it
+into the font RAM (FONT-ADDR). Its characters:
+  0          blank (every character not made is)
+  1 .. 4     a seed: 4 x 4 pixels in the middle of the tile
+  5 .. 8     a lantern: a disc 12 pixels across
+  9 .. 12    the firefly, the panel's icon of a life
+  32 ..      the big letters of BIGSET, 4 characters each
+A 16 x 16 picture is 4 characters: b top left, b + 1 top right, b + 2
+bottom left, b + 3 bottom right (as TILE-CELLS puts them).
+
+GLY-ROW  ( c r -- a ) the byte of row r of character c
+GPIX     ( c x y -- ) set pixel x y of character c (bit 7: left)
+BIG-PIX  ( b x y -- ) set pixel x y of the picture from b
+SEED-GLYPH LAMP-GLYPH  the seed's and the lantern's characters
+BIGSET   the letters "READY!", "GAME OVER" and "FIREFLY" need
+BIG-CODE ( ch -- c ) the first character of a big letter, 0: none (a
+         space: blanks)
+B4       ( b -- b ) 2 x 2 pixels of the big letter b at BX BY
+BIG-LETTER ( ch -- ) a letter of font 0 (read from the font RAM, 8
+         bytes) doubled into its 4 characters
+BIG-TXT  ( a n col row -- ) a string in big letters: each 2 cells wide,
+         2 high, in PEN's colours (its font must be FF-FONT)
+
+@block title="Firefly: pictures 1" type=part
+// the pictures: strings, a row each; a character not . is a pixel
+VARIABLE 'PLOT    // ( ch x y -- ) what a pixel does
+: ART ( a n y -- )
+    -ROT 0 ?DO
+      DUP I + C@ DUP [CHAR] . = IF DROP
+      ELSE I 3 PICK 'PLOT @ EXECUTE THEN
+    LOOP 2DROP ;
+: FLY-A ( -- )   // the firefly to the right, wings up
+    S" ................" 0 ART  S" ................" 1 ART
+    S" ......AA.AA....." 2 ART  S" .....AAAAAAA...." 3 ART
+    S" ....AAAAAAAA...." 4 ART  S" ..GYYAAAAAAA...." 5 ART
+    S" .GYYYYHHHHHKK..." 6 ART  S" GYYYYYHHHHHKKKW." 7 ART
+    S" GYYYYYHHHHHKKKW." 8 ART  S" .GYYYYHHHHHKK..." 9 ART
+    S" ..GYYAAAAAAA...." 10 ART S" ....AAAAAAAA...." 11 ART
+    S" .....AAAAAAA...." 12 ART S" ......AA.AA....." 13 ART ;
+: FLY-B ( -- )   // wings down
+    S" ......AAAAA....." 4 ART  S" ..GYY.AAAAAA...." 5 ART
+    S" .GYYYYHHHHHKK..." 6 ART  S" GYYYYYHHHHHKKKW." 7 ART
+    S" GYYYYYHHHHHKKKW." 8 ART  S" .GYYYYHHHHHKK..." 9 ART
+    S" ..GYY.AAAAAA...." 10 ART S" ......AAAAA....." 11 ART ;
+: SPI-A ( -- )   // a spider, legs out
+    S" ..L..........L.." 0 ART  S" ...L........L..." 1 ART
+    S" L...L......L...L" 2 ART  S" .L...L.BB.L...L." 3 ART
+    S" ..L.LBBBBBBL.L.." 4 ART  S" ...LBBBBBBBBL..." 5 ART
+    S" LLLBBDBBBBDBBLLL" 6 ART  S" ...BBBDDDDBBB..." 7 ART
+    S" ...BBBDDDDBBB..." 8 ART  S" LLLBBDBBBBDBBLLL" 9 ART
+    S" ...LBBBBBBBBL..." 10 ART S" ..L.LBBBBBBL.L.." 11 ART
+    S" .L...L.BB.L...L." 12 ART S" L...L......L...L" 13 ART
+    S" ...L........L..." 14 ART S" ..L..........L.." 15 ART ;
+: SPI-B ( -- )   // legs in
+    S" L..L........L..L" 1 ART  S" .L..L......L..L." 2 ART
+    S" ..L..L.BB.L..L.." 3 ART  S" L..L.BBBBBB.L..L" 4 ART
+    S" .L.LBBBBBBBBL.L." 5 ART  S" ..LBBDBBBBDBBL.." 6 ART
+    S" LLLBBBDDDDBBBLLL" 7 ART  S" LLLBBBDDDDBBBLLL" 8 ART
+    S" ..LBBDBBBBDBBL.." 9 ART  S" .L.LBBBBBBBBL.L." 10 ART
+    S" L..L.BBBBBB.L..L" 11 ART S" ..L..L.BB.L..L.." 12 ART
+    S" .L..L......L..L." 13 ART S" L..L........L..L" 14 ART ;
+: SCARED ( -- )   // a scared spider's face
+    S" .....EE..EE....." 6 ART  S" .....EE..EE....." 7 ART
+    S" ....E.E.E.E.E..." 10 ART S" .....E.E.E.E...." 11 ART ;
+: EYES ( -- )   // the spider's eyes, looking right
+    S" .........WWW...." 3 ART  S" ........WWWKK..." 4 ART
+    S" ........WWWKK..." 5 ART  S" .........WWW...." 6 ART
+    S" .........WWW...." 9 ART  S" ........WWWKK..." 10 ART
+    S" ........WWWKK..." 11 ART S" .........WWW...." 12 ART ;
+@shadow
+A picture is drawn by strings, a row each (ART): every character
+that is not . is a pixel, given to the word in 'PLOT with its column
+and row. So the same picture makes a sprite's pattern (PPLOT: the
+character is a colour) or font characters (GPLOT: any pixel).
+
+ART      ( a n y -- ) row y of a picture
+FLY-A FLY-B  the firefly, its head to the right (K), the wings (A) up
+         and down, the glowing tail (Y G); the body H
+SPI-A SPI-B  a spider: the body B, its marks D, the legs L, two frames
+         of its walk
+SCARED   the face drawn over a scared spider (E)
+EYES     the eyes (W, the pupils K), a pattern of their own: a sprite in
+         front of the body, so the eyes look where the spider goes, and
+         are all that is left of a caught spider
+
+The pictures are the game's own: the firefly, the spiders, the bonus.
+
+@block title="Firefly: pictures 2" type=part
+// the bonus: a berry, a flower, a mushroom, an acorn
+: BERRY ( -- )
+    S" ........NN......" 1 ART  S" ......NNN......." 2 ART
+    S" .......N........" 3 ART  S" ....SSSSSSS....." 4 ART
+    S" ...SSRSSSSSS...." 5 ART  S" ..SSSSSSRSSSS..." 6 ART
+    S" ..SRSSSSSSSSS..." 7 ART  S" ..SSSSSRSSSSS..." 8 ART
+    S" ..SSSSSSSSSRS..." 9 ART  S" ...SSRSSSSSS...." 10 ART
+    S" ....SSSSSRS....." 11 ART S" .....SSSSS......" 12 ART ;
+: FLOWER ( -- )
+    S" .....PP..PP....." 1 ART  S" ....PPPPPPPP...." 2 ART
+    S" ....PPPYYPPP...." 3 ART  S" ..PPPPYYYYPPPP.." 4 ART
+    S" ..PPPPYYYYPPPP.." 5 ART  S" ....PPPYYPPP...." 6 ART
+    S" ....PPPPPPPP...." 7 ART  S" .....PP.NPP....." 8 ART
+    S" ........N......." 9 ART  S" ......NNN.NN...." 10 ART
+    S" .......NNNN....." 11 ART S" ........N......." 12 ART
+    S" ........N......." 13 ART ;
+: SHROOM ( -- )
+    S" .....RRRRRR....." 2 ART  S" ...RRWWRRRRRR..." 3 ART
+    S" ..RRWWWRRRWWRR.." 4 ART  S" .RRRRRRRRRWWRRR." 5 ART
+    S" .RRWWRRRRRRRRRR." 6 ART  S" RRRWWRRRRWWRRRRR" 7 ART
+    S" RRRRRRRRRWWRRRRR" 8 ART  S" .....WWWWWW....." 9 ART
+    S" .....WWWWWW....." 10 ART S" .....WWWWWW....." 11 ART
+    S" .....WWWWWW....." 12 ART S" ......WWWW......" 13 ART ;
+: ACORN ( -- )
+    S" ........H......." 1 ART  S" ........H......." 2 ART
+    S" ....HHHHHHHH...." 3 ART  S" ...HHOHHOHHHH..." 4 ART
+    S" ..HHHHHHHHOHHH.." 5 ART  S" ..OOOOOOOOOOOO.." 6 ART
+    S" ...OOOOOOOOOO..." 7 ART  S" ...OOOOOOOWOO..." 8 ART
+    S" ...OOOOOOOWOO..." 9 ART  S" ....OOOOOOOO...." 10 ART
+    S" ....OOOOOOOO...." 11 ART S" .....OOOOOO....." 12 ART
+    S" ......OOOO......" 13 ART S" .......OO......." 14 ART ;
+@shadow
+BERRY    the bonus of the levels 1, 5, 9, .. (S its red, R the
+         lighter spots, N the green stalk)
+FLOWER   levels 2, 6, 10, .. (P pink petals, Y the yellow heart)
+SHROOM   levels 3, 7, 11, .. (R red cap, W white spots and stem)
+ACORN    levels 4, 8, 12, .. (H its brown cup, O the nut)
+The points grow with the level (BONUS-PTS), the pictures repeat.
+
+@block title="Firefly: patterns" type=part
+// the sprites' patterns 0 .. 27
+VARIABLE PAT  VARIABLE TURN?    // the pattern made; TURN?: head up
+VARIABLE BODY  VARIABLE LEGS  VARIABLE FACE   // a spider's colours
+: COLOUR ( ch -- n )   // a picture's character as a palette entry
+    CASE
+      [CHAR] B OF BODY @ ENDOF  [CHAR] L OF LEGS @ ENDOF
+      [CHAR] D OF LEGS @ ENDOF  [CHAR] E OF FACE @ ENDOF
+      [CHAR] W OF $F0 ENDOF     [CHAR] K OF $0F ENDOF
+      [CHAR] Y OF GLOW-C ENDOF  [CHAR] G OF $85 ENDOF
+      [CHAR] A OF $FB ENDOF     [CHAR] H OF $53 ENDOF
+      [CHAR] R OF $D1 ENDOF     [CHAR] S OF $81 ENDOF
+      [CHAR] N OF $77 ENDOF      [CHAR] O OF $83 ENDOF
+      [CHAR] P OF $EE ENDOF     $B0 SWAP
+    ENDCASE ;
+: PPLOT ( ch x y -- )   // a pixel of pattern PAT (turned: y, 15 - x)
+    TURN? @ IF SWAP 15 SWAP - THEN
+    ROT COLOUR -ROT PAT @ PATTERN-PIXEL! ;
+: PNEW ( p -- )  DUP PAT !  0 SWAP PATTERN-FILL  ['] PPLOT 'PLOT ! ;
+CREATE SPARKS  10 , 0 , 7 , 7 , 0 , 10 , -7 , 7 ,   // 8 ways, x 10
+    -10 , 0 , -7 , -7 , 0 , -10 , 7 , -7 ,
+VARIABLE DK
+: DEATH-PAT ( k -- )   // the firefly fading: frame k (0 .. 5)
+    DUP DK !  4 + PNEW
+    16 0 DO 16 0 DO
+      I 2* 15 - DUP *  J 2* 15 - DUP * +
+      5 DK @ - 2* DUP * < IF GLOW-C I J PAT @ PATTERN-PIXEL! THEN
+    LOOP LOOP
+    8 0 DO   // sparks flying out
+      I 2* CELLS SPARKS + @  DK @ 2 + * 10 / 7 +
+      I 2* 1+ CELLS SPARKS + @  DK @ 2 + * 10 / 7 +
+      2DUP 16 U< SWAP 16 U< AND IF $F0 -ROT PAT @ PATTERN-PIXEL!
+      ELSE 2DROP THEN
+    LOOP ;
+CREATE BODIES  $A1 , $EE , $A9 , $B2 ,    // the hunter .. the wanderer
+CREATE LIMBS    $51 , $7E , $59 , $63 ,
+: PATTERNS ( -- )
+    FALSE TURN? !  0 PNEW FLY-A  1 PNEW FLY-B
+    TRUE TURN? !   2 PNEW FLY-A  3 PNEW FLY-B  FALSE TURN? !
+    6 0 DO I DEATH-PAT LOOP
+    4 0 DO
+      I CELLS BODIES + @ BODY !  I CELLS LIMBS + @ LEGS !
+      I 2* 10 + PNEW SPI-A  I 2* 11 + PNEW SPI-B
+    LOOP
+    $AC BODY !  $5C LEGS !  $F2 FACE !
+    18 PNEW SPI-A SCARED   19 PNEW SPI-B SCARED
+    $F0 BODY !  $B0 LEGS !  $A1 FACE !
+    20 PNEW SPI-A SCARED   21 PNEW SPI-B SCARED
+    22 PNEW EYES  TRUE TURN? !  23 PNEW EYES  FALSE TURN? !
+    24 PNEW BERRY  25 PNEW FLOWER  26 PNEW SHROOM  27 PNEW ACORN ;
+@shadow
+The patterns (another program may have used them: SETUP makes them
+again at each start):
+  0 1     the firefly to the right (left: S-HFLIP), its two frames
+  2 3     the firefly up (down: S-VFLIP): the same picture turned
+  4 .. 9  the firefly fading (DEATH-PAT)
+  10 + 2 g, 11 + 2 g   spider g's two frames (0 the hunter, red; 1
+          the ambusher, pink; 2 the flanker, cyan; 3 the wanderer,
+          orange); BODIES LIMBS their colours
+  18 19   a scared spider (blue), 20 21 the same white (it flashes)
+  22 23   the eyes to the right, up (HFLIP: left, VFLIP: down)
+  24 .. 27  the bonus: berry, flower, mushroom, acorn
+COLOUR   ( ch -- n ) a picture's character as a colour; B L D E the
+         spider's BODY LEGS (its marks too) FACE
+PPLOT    ( ch x y -- ) a pixel into pattern PAT; TURN?: turned a
+         quarter to the left (x y -> y 15-x), the head up
+PNEW     ( p -- ) start pattern p: transparent, PPLOT for ART
+DEATH-PAT ( k -- ) frame k: the glow shrinks, 8 sparks fly out (SPARKS:
+         the 8 directions, x 10)
+
+@block title="Firefly: glyphs, sound" type=part
+// font 5 made; the sounds: a tune is pairs of hz, frames
+: GPLOT ( ch x y -- )  ROT DROP 9 -ROT BIG-PIX ;   // the icon
+: GLYPHS ( -- )
+    GLY 2048 0 FILL  SEED-GLYPH LAMP-GLYPH
+    ['] GPLOT 'PLOT !  FLY-A
+    BIGSET 0 DO DUP I + C@ BIG-LETTER LOOP DROP
+    GLY FF-FONT FONT! ;
+
+CREATE JINGLE   // the start: the game's own tune
+    523 , 6 , 659 , 6 , 784 , 6 , 1047 , 12 , 0 , 6 ,
+    880 , 6 , 784 , 6 , 659 , 6 , 698 , 12 , 0 , 6 ,
+    587 , 6 , 698 , 6 , 880 , 6 , 784 , 12 , 0 , 6 ,
+    988 , 6 , 1175 , 6 , 1047 , 24 ,  0 , 0 ,
+CREATE DIRGE    // caught
+    880 , 6 , 831 , 6 , 784 , 6 , 740 , 6 , 698 , 6 , 659 , 6 ,
+    622 , 6 , 587 , 6 , 554 , 6 , 523 , 6 , 494 , 6 , 466 , 6 ,
+    0 , 6 , 220 , 10 , 0 , 4 , 220 , 10 ,  0 , 0 ,
+VARIABLE TUNE  VARIABLE TUNE-T
+: PLAY-TUNE ( a -- )  TUNE !  0 TUNE-T ! ;
+: TUNE-STEP ( -- )   // once a frame: the tune's next note when due
+    TUNE @ 0= IF EXIT THEN
+    TUNE-T @ IF -1 TUNE-T +! EXIT THEN
+    TUNE @ CELL+ @ 0= IF 0 TUNE ! EXIT THEN
+    TUNE @ @ ?DUP IF TUNE @ CELL+ @ 16 * SND THEN
+    TUNE @ CELL+ @ 1- TUNE-T !  2 CELLS TUNE +! ;
+@shadow
+GPLOT    ( ch x y -- ) a pixel of the life's icon (characters 9 .. 12)
+GLYPHS   ( -- ) font 5: the seed, the lantern, the icon (FLY-A, every
+         pixel), the big letters, then GLY into the font RAM
+
+A tune is pairs of cells: a frequency (0 a rest) and its frames (60 a
+second); frames 0 ends it. TUNE-STEP plays it note by note with TONE
+(which goes on by itself), so the game never waits for it.
+JINGLE   when a game starts (the 4 seconds of READY!)
+DIRGE    when the firefly is caught
+PLAY-TUNE ( a -- ) start a tune (0 TUNE ! stops it)
+
+@block title="Firefly: the panel" type=part
+// the panel: text in the columns 56 .. 79, its middle 68
+: INK ( ink paper -- )  0 PEN! ;
+: AT ( col row -- )  CY ! CX ! ;
+: CH ( c -- )  CX @ CY @ PUT  1 CX +! ;
+: TXT ( a n -- )  0 ?DO DUP I + C@ CH LOOP DROP ;
+: CTR ( a n row -- )  OVER 2/ 68 SWAP - SWAP AT TXT ;
+: BLANK-ROW ( row -- )  56 SWAP AT  $F0 PP INK  24 0 DO BL CH LOOP ;
+: NUM ( n -- a n )  S>D <# #S #> ;
+: SHOW-NUM ( n row -- )  DUP BLANK-ROW  $D6 PP INK  >R NUM R> CTR ;
+: MSG ( a n -- )  57 BLANK-ROW  $E4 PP INK  57 CTR ;
+: SHOW-SCORE ( -- )  SCORE @ 10 SHOW-NUM ;
+: SHOW-HI ( -- )     HI @ 15 SHOW-NUM ;
+: SHOW-LEVEL ( -- )  LEVEL @ 26 SHOW-NUM ;
+: SHOW-LIVES ( -- )   // the fireflies in reserve, font 5's icon
+    20 BLANK-ROW  21 BLANK-ROW  GLOW-C PP FF-FONT PEN!
+    LIVES @ 1- 0 MAX 6 MIN  DUP 3 * 1- 2/ 68 SWAP - CX !
+    0 ?DO
+      4 0 DO  9 I +  CX @ J 3 * + I 1 AND +  20 I 2/ +  PUT  LOOP
+    LOOP ;
+: SHOW-ALL ( -- )  SHOW-SCORE SHOW-HI SHOW-LIVES SHOW-LEVEL ;
+: PANEL ( -- )
+    60 0 DO I BLANK-ROW LOOP
+    GLOW-C PP FF-FONT PEN!  S" FIREFLY" 61 2 BIG-TXT
+    $70 PP INK  S" on the flo64" 5 CTR
+    $F0 PP INK   S" SCORE" 8 CTR  S" HIGH SCORE" 13 CTR
+    S" LIVES" 18 CTR  S" LEVEL" 24 CTR
+    $E9 PP INK   S" THE SPIDERS" 29 CTR
+    $F0 PP INK   63 33 AT S" HUNTER" TXT    63 37 AT S" AMBUSHER" TXT
+    63 41 AT S" FLANKER" TXT   63 45 AT S" WANDERER" TXT
+    $B0 PP INK  57 48 AT S" ARROWS, W A S D  MOVE" TXT
+    57 50 AT S" SPACE, ENTER    START" TXT
+    57 52 AT S" P  PAUSE    M  SOUND" TXT
+    57 54 AT S" ESC              QUIT" TXT ;
+: LOOK ( p flags n -- )   // sprite n: pattern p, twice as big
+    >R OR S-ON OR S-X2 OR S-Y2 OR  R> SPRITE-LOOK! ;
+: ICONS ( -- )   // the spiders beside their names: sprites 20 .. 27
+    4 0 DO
+      464 I 32 * 248 +  2DUP I 20 + SPRITE-XY  I 24 + SPRITE-XY
+      22 0 I 20 + LOOK   I 2* 10 + 0 I 24 + LOOK
+    LOOP ;
+@shadow
+The panel is 24 columns of text blocks (T-COL 56 .. 79) on dark grey.
+INK AT CH TXT  the colours (font 0), the place, a character, a string
+CTR      ( a n row -- ) a string centred in the panel
+BLANK-ROW ( row -- ) a row of the panel blank
+NUM      ( n -- a n ) n as digits
+SHOW-NUM ( n row -- ) a number centred in its row, light green
+MSG      ( a n -- ) the message row (57), yellow
+SHOW-SCORE SHOW-HI SHOW-LEVEL  the numbers of the panel again
+SHOW-LIVES  the fireflies in reserve (LIVES - 1, 6 at most): each 4
+         characters of font 5 (9 .. 12), 2 x 2 cells, a cell apart
+PANEL    the whole panel: the title in big letters (font 5), the
+         labels, the spiders' names, the keys
+LOOK     ( p flags n -- ) sprite n shows pattern p, on, twice as wide
+         and high (a pattern pixel is a tile pixel, 2 x 2 screen
+         pixels); flags S-HFLIP, S-VFLIP or 0
+ICONS    the four spiders on the panel: bodies sprites 24 .. 27, their
+         eyes 20 .. 23 (a lower number is in front)
+
+@block title="Firefly: text over the maze" type=part
+// messages in big letters, points as text over the maze
+: MAZE-MSG ( a n ink -- )   // centred in the path tiles of row 17
+    0 FF-FONT PEN!  DUP 28 SWAP - 33 BIG-TXT ;
+: CLEAR-MSG ( -- )  19 9 DO I 17 DRAW-TILE LOOP ;
+VARIABLE POP-C  VARIABLE POP-R  VARIABLE POP-N  VARIABLE POP-T
+: POP-OFF ( -- )   // the blocks the points took, as the maze has them
+    POP-T @ 0= IF EXIT THEN  0 POP-T !
+    POP-N @ 0 ?DO POP-C @ I + POP-R @ CELL-AGAIN LOOP ;
+: POP ( n x y ink -- )   // the points n at x y of the maze, as text
+    POP-OFF  >R
+    2* 8 - 3 RSHIFT POP-R !
+    SWAP NUM  DUP POP-N !                       ( x a n )
+    ROT 2/ 2/ SWAP 2/ -  0 MAX  56 POP-N @ - MIN POP-C !   ( a )
+    R> 0 0 PEN!
+    POP-N @ 0 DO
+      DUP I + C@  POP-C @ I +  POP-R @  2DUP T-XY  PUT
+    LOOP DROP  90 POP-T ! ;
+: POP-STEP ( -- )
+    POP-T @ 0= IF EXIT THEN  -1 POP-T +!
+    POP-T @ 0= IF 1 POP-T ! POP-OFF THEN ;
+@shadow
+MAZE-MSG ( a n ink -- ) a message in big letters over the paths of
+         row 17 (the cells 18 .. 37 of the rows 33 34 are text: path
+         tiles), centred under the nest: "READY!" (yellow), "GAME OVER"
+         (red)
+CLEAR-MSG  those tiles again
+
+The points of a spider or a bonus show where it was caught, for 90
+frames: font 0's digits in text cells. The cells under them become
+text whatever they showed: a hedge block shows the digits instead of
+its pixels, which stay in PIXEL-RAM; POP-OFF makes it graphics again
+(G-XY), a path's cells are written again (CELL-AGAIN): nothing is
+redrawn but those few cells.
+POP      ( n x y ink -- ) the points n, in the ink (x y the tile pixels
+         of the middle of the spider: the screen's 2 x, 2 y - 8)
+POP-STEP once a frame: the points go after 90 frames
+
+@block title="Firefly: actors" type=part
+// the firefly and the four spiders: places in tile pixels
+CREATE DXS  1 , 0 , -1 , 0 ,    // the directions: 0 right, 1 down,
+CREATE DYS  0 , 1 , 0 , -1 ,    // 2 left, 3 up
+: DX ( d -- n )  CELLS DXS + @ ;   : DY ( d -- n )  CELLS DYS + @ ;
+: BACK ( d -- d' )  2 + 3 AND ;
+: AHEAD? ( x y d -- f )   // the next tile in direction d is open
+    >R TILE R@ DY + SWAP TILE R> DX + SWAP OPEN? ;
+: WRAP ( a -- )   // x through the tunnel: -12 .. 235
+    DUP @ -12 < IF 240 OVER +! THEN
+    DUP @ 235 > IF -240 OVER +! THEN  DROP ;
+VARIABLE PX  VARIABLE PY  VARIABLE PD  VARIABLE PA   // the firefly
+VARIABLE WANT  VARIABLE STUCK
+VARIABLE G      // the spider being moved; ]G its cell of an array
+: ]G ( a -- a' )  G @ CELLS + ;
+CREATE GX 4 CELLS ALLOT   CREATE GY 4 CELLS ALLOT   // place
+CREATE GD 4 CELLS ALLOT   CREATE GA 4 CELLS ALLOT   // way, speed
+CREATE GS 4 CELLS ALLOT   CREATE GF 4 CELLS ALLOT   // state, scared
+CREATE GH 4 CELLS ALLOT                             // its x at home
+CREATE HOME-X  112 , 112 , 96 , 128 ,
+// the states: 0 at home, 1 leaving, 2 out, 3 eyes, 4 going in
+VARIABLE FRIGHT-T  VARIABLE CHAIN-N  VARIABLE FREEZE
+VARIABLE PHASE  VARIABLE PHASE-T  VARIABLE EATEN  VARIABLE DOTS-N
+VARIABLE IDLE  VARIABLE DIED?  VARIABLE BON-T  VARIABLE CHIRP
+: LV ( a -- n )   // a table's cell for this level: 1, 2 .. 4, 5 ..
+    LEVEL @ 1 = IF 0 ELSE LEVEL @ 5 < IF 1 ELSE 2 THEN THEN
+    CELLS + @ ;
+CREATE PSPD   100 , 112 , 125 ,  CREATE PFSPD  112 , 119 , 125 ,
+CREATE GSPD    94 , 106 , 119 ,  CREATE FSPD    62 ,  69 ,  75 ,
+CREATE TSPD    50 ,  56 ,  62 ,
+CREATE BPTS  100 , 300 , 500 , 700 , 1000 , 2000 , 3000 , 5000 ,
+: BONUS-PTS ( -- n )  LEVEL @ 1- 7 MIN CELLS BPTS + @ ;
+: BONUS-PAT ( -- p )  LEVEL @ 1- 3 AND 24 + ;
+: ADD-SCORE ( n -- )
+    SCORE +!  SHOW-SCORE
+    SCORE @ HI @ > IF SCORE @ HI ! SHOW-HI THEN
+    ONE-UP @ 0=  SCORE @ 10000 < 0=  AND IF
+      TRUE ONE-UP !  1 LIVES +!  SHOW-LIVES  2000 200 SND
+    THEN ;
+@shadow
+Places are tile pixels (the arcade's scale): x 0 .. 223, y 0 .. 247,
+a tile's centre at 8 t + 4; the screen shows x at 2 x, y at 2 y - 8.
+DX DY    ( d -- n ) a step in direction d (0 right, 1 down, 2 left,
+         3 up);  BACK ( d -- d' ) the other way
+AHEAD?   ( x y d -- f ) the tile beside x y's tile in direction d is a
+         path (OPEN?)
+WRAP     ( a -- ) the x in the variable a through the tunnel: who goes
+         out on the left (x -12) comes in on the right (228), and back
+
+PX PY PD the firefly's place and way; PA the fractions of a pixel its
+         speed gave it; WANT the way the keys want; STUCK it stands at
+         a hedge
+GX GY GD GA GS GF GH  the spiders' arrays (]G: spider G's cell): place,
+         way, speed, state, scared, its x in the nest. HOME-X: the
+         hunter starts outside, at the door; the ambusher in the middle
+         of the nest, the flanker left of it, the wanderer right
+FRIGHT-T the frames the spiders stay scared;  CHAIN-N spiders caught
+         with one lantern;  FREEZE the frames the game stands still (a
+         spider caught);  PHASE PHASE-T scatter or chase, and how long
+         so far;  EATEN seeds this level;  DOTS-N seeds this life (the
+         spiders leave the nest by it);  IDLE frames since the last
+         seed;  DIED? a firefly was lost this level;  BON-T the frames
+         the bonus stays;  CHIRP the seeds' two sounds in turn
+LV       ( a -- n ) a table's value for this level (1; 2 .. 4; 5 ..)
+Speeds in hundredths of a pixel a frame (125: full speed): PSPD the
+firefly, PFSPD while the spiders are scared; GSPD FSPD TSPD the
+spiders: normal, scared, in the tunnel.
+BPTS BONUS-PTS BONUS-PAT  the bonus's points and picture by level
+ADD-SCORE ( n -- ) points; the high score; at 10000 a firefly more
+
+@block title="Firefly: eating, the firefly" type=part
+// the firefly eats what is on its tile; it moves by the keys
+CREATE FRIGHT-S  6 , 5 , 4 , 3 , 2 , 5 , 2 , 2 , 1 , 5 , 2 , 1 , 1 ,
+    3 , 1 , 1 , 0 , 1 , 0 ,
+: SCARE-NONE ( -- )  4 0 DO FALSE I CELLS GF + ! LOOP ;
+: FRIGHTEN ( -- )   // a lantern: the spiders scared, they turn back
+    0 CHAIN-N !
+    4 0 DO I G !
+      GS ]G @ 3 < IF
+        TRUE GF ]G !  GS ]G @ 2 = IF GD ]G @ BACK GD ]G ! THEN
+      THEN
+    LOOP
+    LEVEL @ 19 MIN 1- CELLS FRIGHT-S + @ 60 *  DUP FRIGHT-T !
+    0= IF SCARE-NONE THEN  1200 80 SND ;
+: ATE ( pts -- )   // a seed or a lantern eaten
+    ADD-SCORE  -1 SEEDS +!  1 EATEN +!  1 DOTS-N +!  0 IDLE !
+    CHIRP @ IF 880 ELSE 660 THEN 30 SND  CHIRP @ 0= CHIRP !
+    EATEN @ DUP 70 = SWAP 170 = OR IF 570 BON-T ! THEN ;
+: EAT ( -- )
+    PX @ TILE  PY @ TILE  2DUP MAP@                ( tx ty n )
+    DUP 1 3 WITHIN 0= IF DROP 2DROP EXIT THEN
+    >R  2DUP 0 -ROT MAP!  DRAW-TILE
+    R> 1 = IF 10 ATE ELSE 50 ATE FRIGHTEN THEN ;
+: P-STEP ( -- )   // the firefly one pixel on
+    WANT @ PD @ BACK = IF WANT @ PD ! THEN
+    PX @ PY @ CENTRE? IF
+      PX @ PY @ WANT @ AHEAD? IF WANT @ PD ! THEN
+      PX @ PY @ PD @ AHEAD? 0= IF TRUE STUCK ! EXIT THEN
+    THEN
+    FALSE STUCK !
+    PD @ DX PX +!  PD @ DY PY +!  PX WRAP  EAT ;
+: READ-STICK ( -- )   // the way the keys held want
+    $4F HELD? $07 HELD? OR IF 0 WANT ! THEN
+    $51 HELD? $16 HELD? OR IF 1 WANT ! THEN
+    $50 HELD? $04 HELD? OR IF 2 WANT ! THEN
+    $52 HELD? $1A HELD? OR IF 3 WANT ! THEN ;
+: P-MOVE ( -- )
+    FRIGHT-T @ IF PFSPD ELSE PSPD THEN LV PA +!
+    BEGIN PA @ 100 < 0= WHILE -100 PA +! P-STEP REPEAT ;
+@shadow
+FRIGHT-S the seconds the spiders stay scared, by level (1 .. 19, the
+         last one for every level after); 0: they only turn back
+SCARE-NONE  no spider scared
+FRIGHTEN a lantern: the spiders at home, leaving or out are scared,
+         those out turn back at once; the chain of points starts again
+ATE      ( pts -- ) a seed (10) or a lantern (50): the counts, the
+         sound; after 70 and 170 seeds the bonus shows (570 frames)
+EAT      the seed or the lantern on the firefly's tile: the tile's 4
+         text cells blank (DRAW-TILE), nothing else is drawn
+P-STEP   a pixel on: it turns back at once when the keys say so; at a
+         tile's centre it turns to the way wanted when it is open, and
+         stops at a hedge (STUCK); between centres it goes on
+READ-STICK  the arrows or W A S D: the way wanted, kept when they are
+         let go (the firefly goes on)
+P-MOVE   its speed's worth of pixels this frame
+
+@block title="Firefly: the spiders' minds" type=part
+// where a spider wants to go: its target tile
+VARIABLE TGX  VARIABLE TGY  VARIABLE BEST  VARIABLE BEST-D
+CREATE SCATTER-T  25 , -3 , 2 , -3 , 27 , 31 , 0 , 31 ,
+CREATE PHASES1  7 , 20 , 7 , 20 , 5 , 20 , 5 , 0 ,
+CREATE PHASES2  7 , 20 , 7 , 20 , 5 , 0 ,
+: PHASE-LEN ( -- n )   // the frames of this phase (0: for good)
+    LEVEL @ 1 = IF PHASES1 ELSE PHASES2 THEN PHASE @ CELLS + @ 60 * ;
+: SCATTER? ( -- f )  PHASE @ 1 AND 0= ;
+: CORNER! ( g -- )  2* CELLS SCATTER-T +  DUP @ TGX !  CELL+ @ TGY ! ;
+: TARGET ( -- )   // spider G's target tile: TGX TGY
+    GS ]G @ 3 = IF 13 TGX !  11 TGY ! EXIT THEN
+    SCATTER? IF G @ CORNER! EXIT THEN
+    PX @ TILE TGX !  PY @ TILE TGY !
+    G @ CASE
+      1 OF PD @ DX 4 * TGX +!  PD @ DY 4 * TGY +! ENDOF
+      2 OF PD @ DX 2* TGX +!  PD @ DY 2* TGY +!
+        TGX @ 2* GX @ TILE - TGX !  TGY @ 2* GY @ TILE - TGY ! ENDOF
+      3 OF GX ]G @ TILE TGX @ - DUP *  GY ]G @ TILE TGY @ - DUP * +
+        64 < IF 3 CORNER! THEN ENDOF
+    ENDCASE ;
+: DIST ( tx ty -- n )  TGY @ - DUP *  SWAP TGX @ - DUP * + ;
+: TRY ( tx ty d -- tx ty )   // way d from tile tx ty, if it is better
+    DUP GD ]G @ BACK = IF DROP EXIT THEN
+    >R  2DUP R@ DY + SWAP R@ DX + SWAP           ( tx ty nx ny )
+    2DUP OPEN? IF
+      DIST  BEST-D @ 0< OVER BEST @ < OR IF BEST ! R@ BEST-D !
+      ELSE DROP THEN
+    ELSE 2DROP THEN  R> DROP ;
+: CHOOSE ( -- )   // at a tile's centre: the way on
+    GX ]G @ TILE  GY ]G @ TILE
+    GF ]G @ IF   // scared: a way at random
+      4 RND  4 0 DO                              ( tx ty r )
+        DUP I + 3 AND  DUP GD ]G @ BACK <> IF
+          3 PICK OVER DX +  3 PICK 2 PICK DY +  OPEN? IF
+            GD ]G !  DROP 2DROP UNLOOP EXIT THEN
+        THEN DROP
+      LOOP DROP
+    THEN
+    -1 BEST-D !  3 TRY 2 TRY 1 TRY 0 TRY  2DROP
+    BEST-D @ 0< IF GD ]G @ BACK BEST-D ! THEN
+    BEST-D @ GD ]G ! ;
+@shadow
+The spiders hunt as four characters (their colours on the panel):
+  0 the hunter (red)       the firefly's tile
+  1 the ambusher (pink)    4 tiles ahead of the firefly
+  2 the flanker (cyan)     2 tiles ahead of the firefly, then as far
+                           again beyond, seen from the hunter
+  3 the wanderer (orange)  the firefly while it is 8 tiles away or
+                           more, nearer its own corner
+In a scatter phase each goes for its corner (SCATTER-T: off the maze,
+so it circles the corner's block); the phases (PHASES1 level 1,
+PHASES2 after; seconds, 0 for good) go scatter, chase, scatter, ...
+Caught, only the eyes go back: their target is above the door.
+PHASE-LEN SCATTER? CORNER!  the phase's length, is it scatter, the
+         corner of spider g as the target
+TARGET   spider G's target tile into TGX TGY
+DIST     ( tx ty -- n ) the square of the distance to the target
+TRY      ( tx ty d -- tx ty ) way d: not back, open, and nearer the
+         target than BEST (a tie keeps the way tried first)
+CHOOSE   at a tile's centre: scared, the first open way (not back)
+         from a random one; else the best of up, left, down, right;
+         none (a dead end, there are none): back
+
+@block title="Firefly: the spiders move" type=part
+// a pixel of a spider: out in the maze, or the nest's scripts
+: G-STEP ( -- )   // spider G one pixel on, out in the maze
+    GX ]G @ GY ]G @ CENTRE? IF
+      GS ]G @ 3 =  GY ]G @ 92 = AND  GX ]G @ 104 121 WITHIN AND IF
+        4 GS ]G !  112 GX ]G !  1 GD ]G !  EXIT     // the eyes home
+      THEN
+      TARGET CHOOSE
+    THEN
+    GD ]G @ DX GX ]G +!  GD ]G @ DY GY ]G +!  GX ]G WRAP ;
+: TOWARD ( a t -- )   // the variable a one pixel toward t
+    OVER @ 2DUP = IF 2DROP DROP EXIT THEN
+    < IF -1 ELSE 1 THEN  SWAP +! ;
+: BOB ( -- )   // at home: up and down
+    GY ]G @ 113 < IF 1 GD ]G ! THEN  GY ]G @ 119 > IF 3 GD ]G ! THEN
+    GD ]G @ DY GY ]G +! ;
+: LEAVE-STEP ( -- )   // to the nest's middle, up through the door
+    GX ]G @ 112 <> IF
+      GX ]G @ 112 < IF 0 ELSE 2 THEN GD ]G !  GX ]G 112 TOWARD EXIT
+    THEN
+    GY ]G @ 92 > IF 3 GD ]G !  -1 GY ]G +! EXIT THEN
+    2 GS ]G !  2 GD ]G !  0 GA ]G ! ;
+: ENTER-STEP ( -- )   // the eyes down into the nest, to its place
+    GY ]G @ 116 < IF 1 GD ]G !  1 GY ]G +! EXIT THEN
+    GX ]G @ GH ]G @ <> IF GX ]G GH ]G @ TOWARD EXIT THEN
+    1 GS ]G ! ;                         // whole again: out it goes
+: IN-TUNNEL? ( x y -- f )  TILE 14 =  SWAP TILE DUP 5 < SWAP 22 > OR
+    AND ;
+: G-SPEED ( -- n )
+    GS ]G @ 3 < 0= IF 200 EXIT THEN          // eyes, going in
+    GS ]G @ 2 < IF 50 EXIT THEN              // in the nest
+    GX ]G @ GY ]G @ IN-TUNNEL? IF TSPD LV EXIT THEN
+    GF ]G @ IF FSPD LV EXIT THEN
+    GSPD LV  G @ 0= SEEDS @ 21 < AND IF 6 + THEN ;
+: G-MOVE ( -- )   // spider G: its speed's worth of pixels
+    G-SPEED GA ]G +!
+    BEGIN GA ]G @ 100 < 0= WHILE
+      -100 GA ]G +!
+      GS ]G @ CASE
+        0 OF BOB ENDOF  1 OF LEAVE-STEP ENDOF  4 OF ENTER-STEP ENDOF
+        G-STEP
+      ENDCASE
+    REPEAT ;
+@shadow
+G-STEP   a pixel on in the maze (out, or the eyes): at a tile's
+         centre it chooses its way; the eyes at the centre of a tile
+         above the door (tiles 13 14 of row 11) go in (state 4)
+TOWARD   ( a t -- ) a variable a pixel nearer t
+The nest: its middle x 112 (between the tiles 13 and 14), the door's
+outside y 92 (row 11), inside y 116 (row 14).
+BOB      at home (state 0): up and down between y 112 and 120
+LEAVE-STEP  leaving (1): to x 112, up to y 92, then out (2), to the
+         left
+ENTER-STEP  the eyes going in (4): down to y 116, to its own place
+         (GH), then whole again and leaving (1)
+IN-TUNNEL? ( x y -- f ) in the tunnel, where the spiders are slow
+G-SPEED  ( -- n ) spider G's speed: eyes 2 pixels a frame, in the nest
+         slow, in the tunnel slower, scared slow; the hunter a little
+         faster when 20 seeds or fewer are left
+G-MOVE   its pixels of the frame, each by its state's script
+
+@block title="Firefly: rules" type=part
+// who leaves the nest, the phases, the bonus, who catches whom
+CREATE LIM1 0 , 30 , 60 ,   CREATE LIM2 0 , 0 , 50 ,
+CREATE LIM3 0 , 0 , 0 ,     CREATE LIMD 7 , 17 , 32 ,
+: LIMIT ( g -- n )   // the seeds this life before spider g leaves
+    1- CELLS  DIED? @ IF LIMD ELSE
+      LEVEL @ 1 = IF LIM1 ELSE LEVEL @ 2 = IF LIM2 ELSE LIM3 THEN THEN
+    THEN + @ ;
+: LET-OUT ( -- )   // the first spider at home leaves when it is time
+    4 1 DO I G !
+      GS ]G @ 0= IF
+        DOTS-N @ I LIMIT < 0=  IDLE @ 240 > OR IF
+          1 GS ]G !  0 IDLE !
+        THEN UNLOOP EXIT
+      THEN
+    LOOP ;
+: REVERSE-ALL ( -- )
+    4 0 DO I G !  GS ]G @ 2 = IF GD ]G @ BACK GD ]G ! THEN LOOP ;
+: PHASE-STEP ( -- )   // scatter, chase, ...: they turn back
+    FRIGHT-T @ IF EXIT THEN  PHASE-LEN 0= IF EXIT THEN
+    1 PHASE-T +!  PHASE-T @ PHASE-LEN < IF EXIT THEN
+    0 PHASE-T !  1 PHASE +!  REVERSE-ALL ;
+: FRIGHT-STEP ( -- )
+    FRIGHT-T @ 0= IF EXIT THEN  -1 FRIGHT-T +!
+    FRIGHT-T @ 0= IF SCARE-NONE THEN ;
+: BONUS-STEP ( -- )   // the bonus under the nest, at x 112, y 140
+    BON-T @ 0= IF EXIT THEN  -1 BON-T +!
+    PY @ 140 =  PX @ 112 - ABS 6 <  AND IF
+      BONUS-PTS DUP ADD-SCORE  112 140 $EE POP  0 BON-T !
+      1600 150 SND
+    THEN ;
+: CAUGHT ( -- )  3 STAGE !  0 WAIT-T ! ;
+: SPIDER-CAUGHT ( -- )   // the firefly catches spider G
+    FALSE GF ]G !  3 GS ]G !
+    200 CHAIN-N @ 3 MIN LSHIFT  DUP ADD-SCORE  1 CHAIN-N +!
+    GX ]G @ GY ]G @ $A9 POP  60 FREEZE !  1500 120 SND ;
+: TOUCH ( -- )   // the firefly and a spider out on one tile
+    4 0 DO I G !
+      GS ]G @ 2 =  GX ]G @ TILE PX @ TILE = AND
+      GY ]G @ TILE PY @ TILE = AND IF
+        GF ]G @ IF SPIDER-CAUGHT ELSE CAUGHT UNLOOP EXIT THEN
+      THEN
+    LOOP ;
+@shadow
+LIMIT    ( g -- n ) the seeds eaten this life before spider g (1 .. 3)
+         may leave: by level (LIM1 LIM2 LIM3), after a firefly was
+         lost LIMD (7, 17, 32)
+LET-OUT  the first spider at home in the order ambusher, flanker,
+         wanderer leaves when its seeds are eaten, or when no seed was
+         eaten for 4 seconds (IDLE)
+REVERSE-ALL  the spiders out turn back (a new phase)
+PHASE-STEP   the phase's frames counted (not while they are scared)
+FRIGHT-STEP  the scared time counted down; at 0 none is scared
+BONUS-STEP   the bonus's time; the firefly on it: its points (also as
+             text where it was), it goes
+CAUGHT   the firefly is caught: stage 3 (CAUGHT-STEP)
+SPIDER-CAUGHT  a scared spider caught: 200, 400, 800, 1600 points
+         (CHAIN-N), shown where it was; its eyes go home; the game
+         stands still for a second (FREEZE)
+TOUCH    a spider out on the firefly's tile: scared, caught; else the
+         firefly is caught
+
+@block title="Firefly: sprites" type=part
+// the sprites as the actors are: 1 .. 4 eyes, 5 .. 8 bodies,
+// 9 the firefly, 10 the bonus
+: PUT-SPRITE ( x y n -- )  >R 2* 24 - SWAP 2* 16 - SWAP R> SPRITE-XY ;
+: SEEN? ( x -- f )  8 217 WITHIN ;
+: WAY-LOOK ( p up d -- p' flags )   // a picture for the way d
+    CASE
+      0 OF DROP 0 ENDOF        2 OF DROP S-HFLIP ENDOF
+      3 OF + 0 ENDOF           1 OF + S-VFLIP ENDOF
+      >R DROP 0 R>
+    ENDCASE ;
+: FLY-LOOK ( -- )
+    PX @ SEEN? 0=  FREEZE @ OR IF 9 SPRITE-OFF EXIT THEN
+    STUCK @ IF 0 ELSE FRAMES @ 2/ 2/ 1 AND THEN
+    2 PD @ WAY-LOOK  9 LOOK  PX @ PY @ 9 PUT-SPRITE ;
+: SPIDER-LOOK ( -- )   // spider G: its body (G + 5), its eyes (G + 1)
+    GX ]G @ SEEN? 0= IF G @ 1+ SPRITE-OFF  G @ 5 + SPRITE-OFF EXIT THEN
+    GX ]G @ GY ]G @ 2DUP G @ 1+ PUT-SPRITE  G @ 5 + PUT-SPRITE
+    GS ]G @ 3 < 0= IF G @ 5 + SPRITE-OFF ELSE      // only the eyes
+      FRAMES @ 3 RSHIFT 1 AND
+      GF ]G @ IF                                   // scared: no eyes
+        FRIGHT-T @ 120 <  FRAMES @ 14 / 1 AND AND IF 20 ELSE 18 THEN +
+        0 G @ 5 + LOOK  G @ 1+ SPRITE-OFF EXIT
+      THEN
+      G @ 2* 10 + +  0 G @ 5 + LOOK
+    THEN
+    22 1 GD ]G @ WAY-LOOK  G @ 1+ LOOK ;
+: BONUS-LOOK ( -- )
+    BON-T @ IF BONUS-PAT 0 10 LOOK  112 140 10 PUT-SPRITE
+    ELSE 10 SPRITE-OFF THEN ;
+: SPIDERS-OFF ( -- )  9 1 DO I SPRITE-OFF LOOP ;
+: HIDE ( -- )  SPIDERS-OFF  9 SPRITE-OFF  10 SPRITE-OFF ;
+: ACTORS ( -- )  FLY-LOOK  4 0 DO I G ! SPIDER-LOOK LOOP  BONUS-LOOK ;
+: SHOW-STAGE ( -- )   // the sprites as the stage has them
+    STAGE @ CASE
+      4 OF WAIT-T @ 16 / 5 MIN 4 +  0 9 LOOK  PX @ PY @ 9 PUT-SPRITE
+        ENDOF
+      5 OF TRUE STUCK !  FLY-LOOK ENDOF
+      6 OF HIDE ENDOF
+      ACTORS
+    ENDCASE ;
+@shadow
+A sprite at x y (tile pixels) is drawn 32 x 32 from the screen's 2 x
+- 16, 2 y - 24 (the 16 x 16 pattern doubled, its middle at x y).
+PUT-SPRITE ( x y n -- ) sprite n there
+SEEN?    ( x -- f ) shown: in the tunnel, out of the maze's sides, the
+         sprites are hidden (the panel is beside the maze's right side)
+WAY-LOOK ( p up d -- p' flags ) pattern p looks right, p + up looks
+         up: left is right flipped, down is up flipped
+FLY-LOOK the firefly: wings flapping while it moves; hidden while the
+         game stands still for a caught spider's points
+SPIDER-LOOK  spider G: walking legs, its eyes the way it goes; scared:
+         blue, white when the time is nearly over (the last 2 seconds,
+         flashing), no eyes; caught: only the eyes
+BONUS-LOOK  the bonus while it is there (sprite 10)
+SPIDERS-OFF HIDE  the spiders' sprites, all of the maze's sprites off
+ACTORS   every sprite of the maze as the actors are
+SHOW-STAGE   fading (4): the patterns 4 .. 9; level cleared (5): only
+         the firefly; game over (6): none; else ACTORS
+
+@block title="Firefly: stages" type=part
+// a life, a level, a frame of the game by its stage
+: START-LIFE ( -- )   // everyone in place, READY!
+    112 PX !  204 PY !  2 PD !  2 WANT !  0 PA !  FALSE STUCK !
+    4 0 DO I G !
+      I CELLS HOME-X + @ DUP GX ]G ! GH ]G !  116 GY ]G !
+      0 GS ]G !  3 GD ]G !  0 GA ]G !  FALSE GF ]G !
+    LOOP
+    0 G !  92 GY ]G !  2 GS ]G !  2 GD ]G !       // the hunter: out
+    0 PHASE !  0 PHASE-T !  0 FRIGHT-T !  0 FREEZE !  0 IDLE !
+    0 DOTS-N !  0 BON-T !  POP-OFF
+    S" READY!" $E4 MAZE-MSG  0 STAGE !  120 WAIT-T ! ;
+: NEW-LEVEL ( -- )
+    MAZE COUNT-SEEDS  0 EATEN !  FALSE DIED? !  DRAW-MAZE  SHOW-LEVEL ;
+: PLAY-STEP ( -- )   // stage 1: a frame of the chase
+    FREEZE @ IF -1 FREEZE +! EXIT THEN
+    POP-STEP  READ-STICK  1 IDLE +!
+    P-MOVE TOUCH  STAGE @ 1 <> IF EXIT THEN
+    4 0 DO I G ! G-MOVE LOOP
+    TOUCH  STAGE @ 1 <> IF EXIT THEN
+    LET-OUT PHASE-STEP FRIGHT-STEP BONUS-STEP
+    SEEDS @ 0= IF 5 STAGE !  0 WAIT-T !  POP-OFF THEN ;
+: CAUGHT-STEP ( -- )   // stage 3: a second still, then it fades
+    1 WAIT-T +!  WAIT-T @ 60 < IF EXIT THEN
+    SPIDERS-OFF  10 SPRITE-OFF  0 BON-T !  POP-OFF
+    DIRGE PLAY-TUNE  4 STAGE !  0 WAIT-T ! ;
+: FADE-STEP ( -- )   // stage 4: the firefly fades, the next one
+    1 WAIT-T +!  WAIT-T @ 100 < IF EXIT THEN
+    -1 LIVES +!  SHOW-LIVES
+    LIVES @ 1 < IF
+      S" GAME OVER" $A1 MAZE-MSG  6 STAGE !  0 WAIT-T ! EXIT
+    THEN
+    TRUE DIED? !  START-LIFE ;
+: CLEAR-STEP ( -- )   // stage 5: the level cleared, the hedge flashes
+    1 WAIT-T +!
+    WAIT-T @ 1 = IF SPIDERS-OFF  10 SPRITE-OFF  0 BON-T ! THEN
+    WAIT-T @ 60 > IF
+      WAIT-T @ 60 - 12 / 1 AND IF FLASH-RGB ELSE WALL-RGB THEN
+      WALL-C PAL!
+    THEN
+    WAIT-T @ 156 < IF EXIT THEN
+    WALL-RGB WALL-C PAL!  1 LEVEL +!  NEW-LEVEL START-LIFE ;
+: STEP ( -- )   // a frame of the game, by its stage
+    STAGE @ CASE
+      0 OF -1 WAIT-T +!  WAIT-T @ 1 < IF CLEAR-MSG 1 STAGE ! THEN ENDOF
+      1 OF PLAY-STEP ENDOF      3 OF CAUGHT-STEP ENDOF
+      4 OF FADE-STEP ENDOF      5 OF CLEAR-STEP ENDOF
+      6 OF 1 WAIT-T +!  WAIT-T @ 180 > IF TRUE GAME-OVER ! THEN ENDOF
+    ENDCASE ;
+@shadow
+The stages (STAGE), WAIT-T the frames of the stage:
+  0 READY!    the actors in place, WAIT-T counts down (2 s, 4 s with
+              the tune of a new game), then the message goes
+  1 play      PLAY-STEP each frame
+  3 caught    a second still, then 4
+  4 fading    the firefly fades (100 frames); a firefly less: GAME
+              OVER (6), or the next one (0); the seeds stay eaten
+  5 cleared   a second still, then the hedge flashes 8 times (its
+              palette entry: nothing is drawn again), the next level
+  6 game over 3 seconds, then GAME ends
+START-LIFE   the firefly under the nest, the hunter at the door, the
+             others at home; the phases from the start
+NEW-LEVEL    the seeds and the lanterns again, the maze drawn
+PLAY-STEP    the points' time, the keys, the firefly, the spiders,
+             who catches whom (after the firefly moved, after the
+             spiders), the nest, the phases, the scare, the bonus; no
+             seed left: cleared. While FREEZE nothing moves
+STEP         by the stage
+
+@block title="Firefly: the game" type=part
+// the keys, the frame, a game, the start: FIREFLY
+: CONTROLS ( -- )   // ESC, P and M; the typed characters dropped
+    DRAIN  $29 HELD? IF TRUE QUIT? ! THEN
+    $13 P-WAS PRESSED? IF
+      PAUSED @ 0= DUP PAUSED !  IF S" PAUSED" ELSE S" " THEN MSG
+    THEN
+    $10 M-WAS PRESSED? IF MUTE @ 0= MUTE ! THEN ;
+: FRAME ( -- )   // the sprites first: the table is copied at line 522
+    FRAME-WAIT  PAUSED @ 0= IF SHOW-STAGE THEN
+    CONTROLS  PAUSED @ 0= IF STEP TUNE-STEP THEN ;
+: NEW-GAME ( -- )
+    FRAMES @ SEED !  0 SCORE !  3 LIVES !  1 LEVEL !  FALSE ONE-UP !
+    FALSE GAME-OVER !  FALSE PAUSED !  0 CHIRP !
+    NEW-LEVEL SHOW-ALL  S" " MSG  START-LIFE  240 WAIT-T !
+    JINGLE PLAY-TUNE ;
+: GAME ( -- )
+    NEW-GAME
+    BEGIN FRAME  GAME-OVER @ QUIT? @ OR UNTIL
+    SOUND-OFF  0 TUNE !  HIDE ;
+: ATTRACT ( -- f )   // true: Space or Enter, a game; false: ESC
+    QUIT? @ IF FALSE EXIT THEN
+    S" PRESS SPACE TO PLAY" MSG  TRUE GO-WAS !
+    BEGIN FRAME-WAIT DRAIN
+      $29 HELD? IF FALSE EXIT THEN
+      GO-KEY? GO-WAS EDGE? IF TRUE EXIT THEN
+    AGAIN ;
+: SETUP ( -- )
+    SPRITES-OFF MOUSE-OFF  0 60 TEXT-WINDOW CLS  GRAPHIC
+    80 56 DO I T-COL LOOP
+    WALL-RGB WALL-C PAL!  0 #KINDS !  GLYPHS PATTERNS PANEL ICONS
+    FALSE QUIT? !  FALSE PAUSED !  0 TUNE !  0 POP-T !
+    1 LEVEL !  0 SCORE !  3 LIVES !  NEW-LEVEL SHOW-ALL ;
+: (FIREFLY) ( -- )  SETUP  BEGIN ATTRACT WHILE GAME REPEAT ;
+: END-GAME ( -- )
+    SPRITES-OFF SOUND-OFF DRAIN  WALL-C DUP 1+ PAL-START
+    TEXT 0 60 TEXT-WINDOW CLS ;
+
+FORTH-WORDLIST SET-CURRENT      // FIREFLY into FORTH
+: FIREFLY ( -- )   // the game; ESC ends it, the screen text again
+    SCREEN32  ['] (FIREFLY) CATCH  END-GAME  SCREEN-BACK  THROW ;
+ONLY FORTH DEFINITIONS
+FIREFLY
+@shadow
+CONTROLS  every frame: ESC ends, P pauses (and goes on), M switches
+          the sound off and on; the characters the keys typed into the
+          input queue are dropped (DRAIN)
+FRAME     wait for the frame (FRAME-WAIT: the vertical blank), at once
+          the sprites as the last step left them, then one step of the
+          game.
+          The sprite table is copied at line 522, 1.3 ms after the
+          frame interrupt, and only while HOLD is 0: a step held
+          between SPRITES-HOLD and SPRITES-SHOW that grows longer would
+          miss the copy in every frame (the sprites freeze while the
+          game goes on). No HOLD here
+NEW-GAME  3 fireflies, level 1, the score 0, READY! with the jingle
+GAME      frames until the game is over (or ESC)
+ATTRACT   ( -- f ) "PRESS SPACE TO PLAY" under the maze of the last game
+SETUP     the screen: graphics, the columns 56 .. 79 text (T-COL), the
+          hedge's colour, font 5, the patterns, the panel, the maze
+END-GAME  no sprites, no sound, the palette entry back, the screen all
+          text, blank
+FIREFLY   in FORTH: the game, round and round; whatever happens (an
+          error too) the screen is text after it. The block's last line
+          starts it: 1400 LOAD loads the game and runs it.

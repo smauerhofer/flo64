@@ -1,0 +1,215 @@
+pwm.fb: the PCA9685 module on the flo64: 16 PWM outputs of 12 bits
+(servos, LEDs, motor drivers) on the real-time clock's I2C bus, bus 0.
+
+  make blocks FB=source/pwm.fb FIRST=1900 PORT=COM4
+  on the board:  1900 RECEIVE   then  1900 LOAD   (loads it, finds the
+  module and starts it at 50 Hz, all outputs off)
+
+From the flo32; here the module may also be on bus 1 (expansion header):
+  $40 I2C1 PCA-ADDR !  PCA-INIT .
+
+The module (PCA9685PW, "16-channel 12-bit PWM/servo driver") shares the
+I2C bus with the DS3231 module: no new pins, no new Verilog. It answers
+at $40 (the jumpers A0 .. A5 open; A0 closed $41, ... up to $7F); keep
+it off $57 (the EEPROM), $68 (the DS3231) and $70 (its own ALL CALL).
+
+  90 0 SERVO          servo 0 to the middle (0 .. 180 degrees)
+  1500 3 SERVO-US     servo 3 a pulse of 1500 us
+  2048 8 DUTY!        output 8 at 50 % (0 off .. 4096 fully on)
+  1000 PCA-HZ         1 kHz for LEDs (24 .. 1526 Hz; servos: 50)
+  0 SWEEP             servo 0 back and forth until a key
+  .PCA                the module's state, each output's pulse
+  PCA-OFF             every output off
+
+The user's words are in FORTH, the helpers in the vocabulary PCA (ALSO
+PCA finds them).
+
+These lines, before the first @block, are a comment: they stay on the PC.
+
+@block title="PCA9685: PWM, servos" type=app
+// PCA9685: 16 PWM outputs of 12 bits on I2C bus 0
+[DEFINED] PCA [IF] \\S [THEN]          // loaded already: nothing
+DECIMAL
+VOCABULARY PCA
+ALSO PCA                            // its helpers found
+FORTH-WORDLIST SET-CURRENT          // the settings into FORTH
+// PCA-ADDR ( -- a ) Variable: the module's I2C address ($40 .. $7F;
+// $40 I2C1 on bus 1)
+VARIABLE PCA-ADDR   $40 PCA-ADDR !
+// PCA-OSC ( -- a ) Variable: its oscillator in Hz (25 MHz; measure
+// a pulse and set it to make the times right: a chip's is 23 .. 27)
+VARIABLE PCA-OSC    25000000 PCA-OSC !
+// PCA-PRE ( -- a ) Variable: the prescaler PCA-HZ set (3 .. 255)
+VARIABLE PCA-PRE    30 PCA-PRE !
+// SERVO-MIN ( -- a ) Variable: a servo's pulse at 0 degrees, in us
+VARIABLE SERVO-MIN  1000 SERVO-MIN !
+// SERVO-MAX ( -- a ) Variable: a servo's pulse at 180 degrees, in us
+VARIABLE SERVO-MAX  2000 SERVO-MAX !
+DEFINITIONS                         // the helpers into PCA
+// the registers and MODE1's bits
+$00 CONSTANT MODE1     $01 CONSTANT MODE2     $06 CONSTANT LED0
+$FA CONSTANT ALL-LED   $FE CONSTANT PRESCALE
+$80 CONSTANT RESTART   $20 CONSTANT AI        $10 CONSTANT SLEEP
+$1000 CONSTANT FULL    // ON_H / OFF_H bit 4: fully on / fully off
+// PBUF ( -- a ) 4 bytes: what goes to and comes from the module
+CREATE PBUF 4 ALLOT
+// PC! ( b reg -- f ) a register of the module; false: no answer
+: PC! ( b reg -- f )  SWAP PBUF C!  PBUF 1 ROT PCA-ADDR @ I2C-WRITE ;
+// PC@ ( reg -- b ) a register of the module (0: no answer)
+: PC@ ( reg -- b )
+    0 PBUF C!  PBUF 1 ROT PCA-ADDR @ I2C-READ DROP  PBUF C@ ;
+// PW! ( on off reg -- ) an output's ON and OFF, 4 registers at reg
+: PW! ( on off reg -- )
+    >R  DUP PBUF 2 + C!  8 RSHIFT PBUF 3 + C!
+        DUP PBUF C!      8 RSHIFT PBUF 1+ C!
+    PBUF 4 R> PCA-ADDR @ I2C-WRITE DROP ;
+// PW@ ( reg -- on off ) an output's ON and OFF (with the FULL bits)
+: PW@ ( reg -- on off )
+    PBUF 4 ROT PCA-ADDR @ I2C-READ DROP
+    PBUF C@  PBUF 1+ C@ 8 LSHIFT OR
+    PBUF 2 + C@  PBUF 3 + C@ 8 LSHIFT OR ;
+// CH>REG ( ch -- reg ) output ch's first register (LEDn_ON_L)
+: CH>REG ( ch -- reg )  15 AND 4 * LED0 + ;
+// US>TICKS ( us -- n ) a time in us as ticks of the counter
+: US>TICKS ( us -- n )  PCA-OSC @ PCA-PRE @ 1+ 1000000 * */ ;
+// TICKS>US ( n -- us ) ticks of the counter as a time in us
+: TICKS>US ( n -- us )  PCA-PRE @ 1+ 1000000 * PCA-OSC @ */ ;
+@shadow title="PCA9685: the module"
+The first line guards it: when PCA is there already, a second LOAD
+does nothing (\\S: no more of the LOAD).
+
+The registers: MODE1 ($00: bit 7 RESTART, 5 AI auto-increment, 4
+SLEEP, 0 ALLCALL; after power-up $11), MODE2 ($01: bit 4 INVRT, 2
+OUTDRV, totem pole: $04), output n's ON_L ON_H OFF_L OFF_H at $06 + 4n,
+the same for all 16 at $FA, PRE_SCALE at $FE (only while SLEEP: PCA-HZ
+puts it to sleep for that).
+
+An output: a counter runs 0 .. 4095 each period; the output goes high
+when it passes ON and low when it passes OFF (12 bits each). Bit 4 of
+ON_H ($1000 in ON): fully on; of OFF_H: fully off (it wins).
+
+The period: (PRE_SCALE + 1) * 4096 / 25 MHz. PRE_SCALE = round(25 MHz
+/ (4096 * f)) - 1, 3 .. 255: 1526 .. 24 Hz; 50 Hz is 121 (a tick of
+4.88 us, 20 ms a period). The oscillator is not precise (a few %):
+PCA-OSC corrects the times when a scope shows they are off.
+
+PC! and PC@ move a register, PW! and PW@ an output's four (AI on:
+the module counts the register up itself). Bytes over the bus at
+100 kHz: an output's 6 bytes take about 0.6 ms.
+
+@block title="PCA9685: the words" type=part
+// PCA9685: the words for the user, into FORTH
+FORTH-WORDLIST SET-CURRENT
+// PCA? ( -- f ) the module answers on the bus
+: PCA? ( -- f )  PCA-ADDR @ I2C? ;
+// PWM! ( on off ch -- ) output ch: high at tick on, low at tick off
+// (0 .. 4095; $1000 in on: fully on, in off: fully off)
+: PWM! ( on off ch -- )  CH>REG PW! ;
+// PWM@ ( ch -- on off ) output ch's on and off (with the $1000 bits)
+: PWM@ ( ch -- on off )  CH>REG PW@ ;
+// DUTY! ( n ch -- ) output ch high n of 4096 ticks: 0 off, 4096 on
+: DUTY! ( n ch -- )
+    SWAP 0 MAX 4096 MIN
+    DUP 0= IF DROP 0 FULL ELSE
+    DUP 4096 = IF DROP FULL 0 ELSE 0 SWAP THEN THEN
+    ROT PWM! ;
+// PCA-OFF ( -- ) every output off (fully off, all 16 at once)
+: PCA-OFF ( -- )  0 FULL ALL-LED PW! ;
+// PCA-WAKE ( -- ) the oscillator on again, the outputs go on as set
+: PCA-WAKE ( -- )
+    AI MODE1 PC! DROP  1 MS  RESTART AI OR MODE1 PC! DROP ;
+// PCA-SLEEP ( -- ) the oscillator off: every output stops (low)
+: PCA-SLEEP ( -- )  SLEEP AI OR MODE1 PC! DROP ;
+// PCA-HZ ( hz -- ) the outputs' frequency, 24 .. 1526 Hz (servos 50)
+: PCA-HZ ( hz -- )
+    1 MAX 4096 *  PCA-OSC @ OVER 2/ +  SWAP /  1-
+    3 MAX 255 MIN  DUP PCA-PRE !
+    PCA-SLEEP  PRESCALE PC! DROP  PCA-WAKE ;
+// PCA-HZ@ ( -- hz ) the frequency the module runs at (its prescaler)
+: PCA-HZ@ ( -- hz )  PCA-OSC @  PRESCALE PC@ 1+ 4096 *  / ;
+// PCA-INIT ( -- f ) the module at PCA-ADDR started: totem pole, AI,
+// 50 Hz, every output off; false: it does not answer
+: PCA-INIT ( -- f )
+    PCA? 0= IF FALSE EXIT THEN
+    $04 MODE2 PC! DROP  PCA-OFF  50 PCA-HZ  TRUE ;
+// PCA-RESET ( -- ) the general call's software reset ($00, $06):
+// every PCA9685 on the bus as after power-up (asleep: PCA-INIT)
+: PCA-RESET ( -- )
+    6 PBUF C!  PBUF 1 PCA-ADDR @ 128 AND I2C-SEND DROP ;
+// SERVO-US ( us ch -- ) output ch a pulse of us microseconds each
+// period (a servo: 1000 .. 2000, some 500 .. 2500)
+: SERVO-US ( us ch -- )
+    SWAP US>TICKS 0 MAX 4095 MIN  0 SWAP ROT PWM! ;
+// SERVO ( deg ch -- ) servo ch to deg degrees, 0 .. 180 (SERVO-MIN
+// .. SERVO-MAX)
+: SERVO ( deg ch -- )
+    SWAP 0 MAX 180 MIN  SERVO-MAX @ SERVO-MIN @ - 180 */
+    SERVO-MIN @ +  SWAP SERVO-US ;
+// SERVO-FREE ( ch -- ) output ch off: servo ch no longer holds
+: SERVO-FREE ( ch -- )  0 SWAP DUTY! ;
+@shadow title="PCA9685: the words"
+Every word works on the module at PCA-ADDR: with more than one on the
+bus, $41 PCA-ADDR ! picks the next one (PCA-INIT each once).
+
+PWM! sets an output as the chip does: on and off are the counter's
+ticks where it goes high and low; a pulse may start late in the period
+(spread the servos' starts to spread their current). DUTY! starts it
+at 0. SERVO-US and SERVO keep the period (PCA-HZ, 50 Hz for servos) and
+set the pulse's length.
+
+A servo takes 1 .. 2 ms for its range at 50 Hz; many go further (0.5
+.. 2.5 ms): 500 SERVO-MIN !  2500 SERVO-MAX ! for those. Go out slowly
+and stop before it hums against its end.
+
+PCA-SLEEP stops the oscillator (the outputs low, the module draws
+little), PCA-WAKE starts it again with the settings it had.
+
+PCA-RESET goes to every chip on the bus that takes the general call:
+the DS3231 and its EEPROM do not.
+
+@block title="PCA9685: showing, sweeping" type=part
+// PCA9685: .PCA, SWEEP; the module started at LOAD
+// (.OUT) ( ch -- ) a line: output ch's on, off and its pulse
+: (.OUT) ( ch -- )
+    CR DUP 2 .R ."  on " PWM@ SWAP
+    DUP FULL AND IF ." full" ELSE DUP 4 .R THEN
+    ."  off " OVER FULL AND IF ." full" ELSE OVER 4 .R THEN
+    OVER FULL AND IF 2DROP ."   off" EXIT THEN
+    DUP FULL AND IF 2DROP ."   on" EXIT THEN
+    - 4095 AND TICKS>US 7 .R ."  us" ;
+// .WHERE ( -- ) its address and its bus
+: .WHERE ( -- )  HEX ." $" PCA-ADDR @ 127 AND 2 .R
+    ."  on bus " PCA-ADDR @ 128 AND 7 RSHIFT . ;
+// .PCA ( -- ) the module: its address, MODE1, MODE2, frequency, and
+// a line for each output
+: .PCA ( -- )
+    BASE @ >R
+    PCA? 0= IF CR ." no PCA9685 at " .WHERE R> BASE ! EXIT THEN
+    CR ." PCA9685 at " .WHERE
+    ."   MODE1 $" MODE1 PC@ 2 .R  ."   MODE2 $" MODE2 PC@ 2 .R
+    DECIMAL  ."   " PCA-HZ@ . ." Hz"
+    16 0 DO I (.OUT) LOOP
+    R> BASE ! ;
+// SWEEP ( ch -- ) servo ch from 0 to 180 degrees and back, a degree
+// every 10 ms, until a key; then it stays where it is
+: SWEEP ( ch -- )
+    >R 0 1                              // deg step   R: ch
+    BEGIN KEY? 0= WHILE
+        OVER R@ SERVO  10 MS
+        OVER 0= OVER 0< AND IF NEGATE THEN      // at 0: up again
+        OVER 180 = OVER 0> AND IF NEGATE THEN   // at 180: down
+        TUCK + SWAP
+    REPEAT  KEY DROP  2DROP R> DROP ;
+ONLY FORTH DEFINITIONS
+CR PCA-INIT [IF] .( PCA9685 ready: 50 Hz, outputs off)
+[ELSE] .( no PCA9685: wired? PCA-ADDR? then PCA-INIT) [THEN]
+@shadow title="PCA9685: showing, sweeping"
+.PCA shows, for each output, on and off as the chip has them and the
+pulse's length (off - on, mod 4096) in us; "full" for a FULL bit.
+
+SWEEP is a test: a servo goes once around its range and back until a
+key is pressed. Only one at a time (it holds the task); a task of its
+own (the tasks' words) can sweep while FORTH goes on.
+
+LOAD ends with PCA-INIT at PCA-ADDR: it prints whether the module was
+there. Another address: $41 PCA-ADDR !  PCA-INIT .

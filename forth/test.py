@@ -1,5 +1,6 @@
 # test.py: judges the simulation of the kernel (make test):
 #   python test.py type                typed.txt, cardtyped.txt, screentyped.txt, roomtyped.txt -> build/test.bin, .. for forth_tb.v
+#   python test.py typed FILE OUT      one such file, for apptest.py
 #   python test.py fuzz 200 7          build/fuzz.fs: 200 random programs (7: which ones), compiled and interpreted word by word
 #   python test.py float               build/floatcheck.fs, build/funccheck.fs: numbers and exact results, for float.fs
 #   python test.py sound               build/sound.blk: the sounds on the card, for playtest.fs
@@ -26,8 +27,9 @@ def script(name):
         for k, switch in enumerate(("{S2}", "{card}", "{sdsc}"), 1):    # what the bench does before it types, in this order
             if s.startswith(switch):
                 s, data = s[len(switch):], data + bytes([2, k])
-        if s.startswith("{pic}"):
-            out[-1][1] += b"\5\0"
+        m = re.match(r"\{pic(\d*)\}", s)                          # 255: a screen of 640 x 480, then only the picture's clock
+        if m:
+            out[-1][1] += bytes([5, int(m[1] or 0)])
             continue
         if s.startswith("{kb}"):
             send, data = b"", data + keyboard(s[4:])
@@ -45,7 +47,7 @@ def script(name):
 
 def keyboard(text):
     """What the keyboard's module sends when this is typed, in pairs of bytes for the bench. <F1>: a key by its name; <+Shift>, <-Shift>: only down,
-    only up; <20>: 20 milliseconds; <many>: a report with too many keys, <gone>: the keyboard is pulled out,
+    only up; <20>: 20 milliseconds; <f20>: 20 pictures; <many>: a report with too many keys, <gone>: the keyboard is pulled out,
     <m 5 -3 1 2>: the mouse: dx, dy, the wheel, the buttons"""
     names = "Enter Esc BS Tab Space - = [ ] \\ # ; ' ` , . / Caps F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Print Scroll Pause Ins Home PgUp Del End PgDn \
 Right Left Down Up Num K/ K* K- K+ KEnter K1 K2 K3 K4 K5 K6 K7 K8 K9 K0 K. ISO".split()
@@ -62,6 +64,8 @@ Right Left Down Up Num K/ K* K- K+ KEnter K1 K2 K3 K4 K5 K6 K7 K8 K9 K0 K. ISO".
         name, up = token.strip("<>") if len(token) > 1 else token, True
         if len(token) > 1 and name.isdigit():
             out += bytes([4, int(name)])
+        elif name[0] == "f" and name[1:].isdigit():
+            out += bytes([6, int(name[1:])])
         elif name.startswith("m "):
             dx, dy, wheel, buttons = (int(n) & 255 for n in name[2:].split())
             out += b"".join(bytes([3, b]) for b in (0x57, 0xAB, 2, buttons, dx, dy, wheel))
@@ -661,6 +665,10 @@ if sys.argv[1] == "type":
         open("build/%s.bin" % out, "wb").write(b"".join(d for _, d, _ in script(name)))
     sys.exit()
 
+if sys.argv[1] == "typed":
+    open(sys.argv[3], "wb").write(b"".join(d for _, d, _ in script(sys.argv[2])))
+    sys.exit()
+
 if sys.argv[1] == "net":
     netframes()
     sys.exit()
@@ -715,7 +723,7 @@ if not c or c[2] != "0" or "<end;" not in screen:
     wrong += 1
     print("WRONG: the screen and the keyboard\n" + screen[:3000])
 shown = picture(sys.argv[8])
-last = screen.rfind("> VSYNC")
+last = screen.rfind("> FRAMES @ VSYNC")
 said = (screen[:last] + screen[last:].partition("\n")[0]).split("\n")[-46:]     # what the serial port got, up to the line that waits
 want = [l.rstrip() for l in said if l][-len(shown):]
 if shown != want:

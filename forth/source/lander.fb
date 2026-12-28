@@ -1,0 +1,967 @@
+lander.fb: Lunar Lander on the flo64, in FORTH.
+
+  make blocks FB=source/lander.fb FIRST=1500 PORT=COM4
+  on the board:  1500 RECEIVE   then  1500 LOAD   (loads it and starts it)
+
+Land the lunar module on one of the three pads of a rough moonscape. The
+arrows (or A D) turn it in steps of 15 degrees, Up, W or Space fire the
+descent engine. Gravity pulls, the engine pushes along the lander's axis,
+every frame it burns a unit of fuel. A landing counts when the lander is
+upright, both feet on a pad, and slower than 2.0 m/s down and 1.5 m/s
+sideways; below 1.0 m/s it is a perfect landing ("THE EAGLE HAS
+LANDED"). The pads pay x2, x3, x5: the narrower, the more. A landing
+gives fuel, a crash costs 200 units; the game ends when the fuel is gone.
+Each landing is a new level: a new moonscape, stronger gravity.
+
+The screen mixes text and graphics block by block (each text cell says):
+  - the rows 0 .. 3 are text: the instruments (score, time, fuel gauge,
+    altitude, speeds with arrows: font 5 characters), the message row
+  - the rows 4 .. 58 are graphics: the stars, the Earth, the ground
+  - the pads' multipliers (x2 x3 x5) are text cells in the ground under
+    each pad, their paper the ground's colour
+  - "LANDED", "CRASHED", "GAME OVER" are big letters (font 0's, doubled
+    into font 5) in text cells over the sky, their paper the sky's black;
+    the stars under them come back when the blocks are graphics again
+  - row 59 is text on the ground's colour: the keys
+The lander, its flame (turned with it: 13 angles, images made by turning
+one picture), the fireball and the wreckage are sprites. The 47 images
+(256 bytes each) are kept in memory (IMGS); the sprites have only 32
+patterns, so the game copies the lander and its flames at the angle
+shown into the patterns 0 .. 2 whenever the angle changes (PATTERN!),
+the fireball and the pieces once into 3 .. 10.
+
+Keys (held keys, from the keyboard's last report): Left Right or A D turn,
+Up, W or Space the engine, Space or Enter start, P pauses, M sound on /
+off, ESC ends. LANDER starts it again; its words are in the vocabulary
+LUNAR (ALSO LUNAR finds them), LANDER itself in FORTH.
+
+These lines, before the first @block, are a comment: they stay on the PC.
+
+@block title="Lunar Lander" type=app
+// Lunar Lander: the vocabulary, the constants, the variables
+[DEFINED] LANDER [IF] LANDER \\S [THEN]   // loaded: only started
+DECIMAL
+VOCABULARY LUNAR
+[UNDEFINED] FLO32 [IF] 1080 LOAD [THEN]
+ALSO FLO32 ALSO LUNAR DEFINITIONS
+
+5 CONSTANT LL-FONT             // font 5: arrows, gauge, big letters
+$AB CONSTANT BEACON-C          // a palette entry borrowed: the beacons
+$40 CONSTANT GROUND-C  $B0 CONSTANT RIDGE-C  $30 CONSTANT DUST-C
+$60 CONSTANT LIT-C
+$A4 CONSTANT PAD-C     $4C CONSTANT HUD-P    // HUD-P the panel's paper
+4096 CONSTANT ONE              // a pixel: places in 1/4096 pixel
+20 CONSTANT THRUST             // the engine (gravity: 6 + the level)
+20 CONSTANT SAFE-V  15 CONSTANT SAFE-H  10 CONSTANT SOFT-V  // 0.1 m/s
+
+VARIABLE SEED   VARIABLE QUIT?   VARIABLE PAUSED  VARIABLE MUTE
+VARIABLE SCORE  VARIABLE HI      VARIABLE FUEL    VARIABLE LEVEL
+VARIABLE STAGE  VARIABLE WAIT-T  VARIABLE GAME-OVER
+VARIABLE P-WAS  VARIABLE M-WAS   VARIABLE GO-WAS
+0 HI !  FALSE MUTE !
+VARIABLE X   VARIABLE Y   VARIABLE VX  VARIABLE VY    // the lander
+VARIABLE K   VARIABLE BURN  VARIABLE FTIME  VARIABLE GRAV
+: PX ( -- x )  X @ 12 ARSHIFT ;   : PY ( -- y )  Y @ 12 ARSHIFT ;
+
+: RND ( n -- u )   // a random number 0 .. n-1
+    SEED @ 1103515245 * 12345 + DUP SEED !
+    16 RSHIFT 32767 AND SWAP MOD ;
+: HELD? ( code -- f )   // the key (its USB code) is down now
+    8 2 DO
+      DUP KEYS-HELD I + C@ = IF DROP TRUE UNLOOP EXIT THEN
+    LOOP DROP FALSE ;
+: EDGE? ( f a -- f )   // f now, not at the last look (a: was)
+    OVER SWAP DUP @ >R ! R> 0= AND ;
+: PRESSED? ( code a -- f )  SWAP HELD? SWAP EDGE? ;
+: GO-KEY? ( -- f )  $2C HELD? $28 HELD? OR ;   // Space, Enter
+: DRAIN ( -- )  BEGIN KEY? WHILE KEY DROP REPEAT ;
+: SND ( hz ms -- )  MUTE @ IF 2DROP ELSE TONE THEN ;
+@shadow
+The first line guards the app: when LANDER is there already (the app is
+loaded), a second LOAD only starts it (\\S: no more of the LOAD).
+
+Lunar Lander: block 1500 starts it, LOAD goes on with 1502, 1504, ...
+
+KEYS-HELD  the keyboard's last report (DRIVERS + D_PREV): bytes 2 .. 7
+           the USB codes held now: Right $4F, Left $50, Up $52, D $07,
+           A $04, W $1A, Space $2C, Enter $28, P $13, M $10, ESC $29
+LL-FONT    font 5 of the font RAM (5 .. 7 are free for programs)
+BEACON-C   the palette entry the pads' beacons are in: it blinks red;
+           as at the start again when the game ends
+GROUND-C RIDGE-C DUST-C LIT-C  the ground, its edge, the specks in it,
+           its sunlit rim (greys)
+PAD-C      the pads and their numbers (yellow);  HUD-P navy
+ONE        places and speeds are in 1/4096 pixel (a frame: 1/60 s)
+THRUST     the engine's push a frame; gravity is 6 + the level (7: the
+           Moon's 1.6 m/s2 at 4 pixels a metre), 14 at most
+SAFE-V SAFE-H SOFT-V  in 0.1 m/s: down 2.0, sideways 1.5 at most for
+           a landing; down 1.0 at most for a perfect one
+
+SCORE HI FUEL LEVEL; STAGE what the game does (STEP); WAIT-T the frames
+of the stage; GAME-OVER ends GAME.
+X Y        the lander's middle (1/4096 pixel), VX VY its speed, K its
+           angle -6 .. 6 (15 degrees each, + to the right), BURN the
+           engine fires, FTIME the frames of this flight, GRAV gravity
+PX PY      ( -- x ) ( -- y ) the middle in pixels
+
+RND HELD? EDGE? PRESSED? GO-KEY? DRAIN SND  as in Firefly: a random
+number, a key held, a key pressed since the last look, Space / Enter,
+the typed characters dropped, a TONE unless the sound is off (M)
+
+@block title="Lunar Lander: the ground" type=part
+// the ground: its height (the y of its top pixel) at x 0 .. 640
+CREATE HGT 641 CELLS ALLOT
+: H@ ( x -- y )  640 MOD DUP 0< IF 640 + THEN CELLS HGT + @ ;
+VARIABLE LX  VARIABLE LY  VARIABLE NX  VARIABLE NY  VARIABLE RUN-D
+: RUN ( nx ny -- )   // a straight piece of ground from LX LY
+    NY !  640 MIN NX !  NX @ LX @ - RUN-D !
+    RUN-D @ 1 < IF EXIT THEN
+    NX @ 1+ LX @ DO
+      NY @ LY @ -  I LX @ -  RUN-D @ */  LY @ +  I CELLS HGT + !
+    LOOP  NX @ LX !  NY @ LY ! ;
+: LIMIT-Y ( y -- y )  200 MAX 440 MIN ;
+: WALK ( x -- )   // rough ground from LX on, to x
+    BEGIN DUP LX @ > WHILE
+      LX @ 10 + 24 RND +  OVER MIN                  ( x nx )
+      DUP LX @ - 3 * 2/  DUP 2* 1+ RND SWAP -       ( x nx dy )
+      330 LY @ - 5 / +  LY @ + LIMIT-Y RUN       // pulled to the middle
+    REPEAT DROP ;
+CREATE PAD-X 3 CELLS ALLOT   CREATE PAD-W 3 CELLS ALLOT
+CREATE PAD-Y 3 CELLS ALLOT   CREATE PAD-M 3 CELLS ALLOT
+CREATE MULTS 2 , 3 , 5 ,     CREATE WIDTHS 72 , 56 , 40 ,
+CREATE ORDER 0 , 1 , 2 ,
+: ]P ( a i -- a' )  CELLS + ;
+: SWAP-CELLS ( a b -- )  2DUP @ SWAP @ ROT ! SWAP ! ;
+: SHUFFLE ( -- )   // the pads' order at random
+    3 1 DO  ORDER I ]P  ORDER I 1+ RND ]P  SWAP-CELLS  LOOP ;
+VARIABLE KIND
+: GROUND ( -- )   // a new moonscape: 3 pads, one in each third
+    0 LX !  200 RND 240 + DUP LY !  HGT !  SHUFFLE
+    3 0 DO
+      ORDER I ]P @ KIND !
+      WIDTHS KIND @ ]P @  DUP PAD-W I ]P !          ( w )
+      165 SWAP - RND  I 213 * 24 + +  WALK
+      LX @ PAD-X I ]P !  LY @ PAD-Y I ]P !
+      MULTS KIND @ ]P @ PAD-M I ]P !
+      LX @ PAD-W I ]P @ +  LY @ RUN                 // flat: the pad
+    LOOP  640 WALK ;
+@shadow
+HGT      the ground's height at each x 0 .. 640: the y of its top pixel
+         (200 .. 440); the ground is filled from there to the bottom
+H@       ( x -- y ) the height at x, x taken modulo 640 (the screen
+         wraps round: who flies out on one side comes in on the other)
+RUN      ( nx ny -- ) a straight line of HGT from LX LY to nx ny, which
+         becomes LX LY
+LIMIT-Y  ( y -- y ) the ground stays between y 200 and 440
+WALK     ( x -- ) rough ground to x: pieces 10 .. 33 pixels long, each
+         rising or falling up to 1.5 times its length, pulled a fifth
+         of the way back to y 330 (so it seldom stays at a limit)
+
+The pads: PAD-X its left x, PAD-W its width, PAD-Y its height, PAD-M
+its multiplier. MULTS WIDTHS: x2 72 pixels, x3 56, x5 40 (the lander's
+feet are 32 apart). ORDER, shuffled (SHUFFLE, SWAP-CELLS), says which
+kind goes in which third of the screen.
+]P       ( a i -- a' ) cell i of a table
+GROUND   ( -- ) a new moonscape: the first height at random, then for
+         each third: rough ground to a random x, the pad (flat), and at
+         the end rough ground to the right side
+
+@block title="Lunar Lander: text" type=part
+// text cells: 60 rows of 80, a cell = character, font, paper, ink
+VARIABLE PEN    // a text cell's upper three bytes, as PUT writes them
+: PEN! ( ink paper font -- )
+    8 LSHIFT SWAP 16 LSHIFT OR SWAP 24 LSHIFT OR PEN ! ;
+: BLINKING ( -- )  PEN @ $8000 OR PEN ! ;
+: PUT ( c col row -- )   // character c into the cell, in PEN
+    TEXT-CELL  SWAP 255 AND PEN @ OR  SWAP W! ;
+: PUT-T ( c col row -- )  2DUP T-XY PUT ;    // and the block is text
+VARIABLE TCX  VARIABLE TCY
+: AT ( col row -- )  TCY ! TCX ! ;
+: CH ( c -- )  TCX @ TCY @ PUT  1 TCX +! ;
+: TXT ( a n -- )  0 ?DO DUP I + C@ CH LOOP DROP ;
+: BLANKS ( n -- )  0 ?DO BL CH LOOP ;
+: RJ ( a n w -- )  OVER - 0 MAX BLANKS TXT ;   // right-justified
+: CENTRE ( a n row -- )  OVER 2/ 40 SWAP - SWAP AT TXT ;
+: NUM ( n -- a n )  S>D <# #S #> ;
+: N6 ( n -- a n )  S>D <# # # # # # # #> ;
+: SKY-TXT ( a n row -- )   // centred, in cells made text
+    >R DUP 2/ 40 SWAP - R> AT
+    0 ?DO DUP I + C@ TCX @ TCY @ PUT-T  1 TCX +! LOOP DROP ;
+CREATE MBUF 80 ALLOT   VARIABLE MLEN    // a message put together
+: M0 ( -- )  0 MLEN ! ;
+: M+ ( a n -- )  TUCK MBUF MLEN @ + SWAP MOVE  MLEN +! ;
+: M# ( n -- )  NUM M+ ;
+: M$ ( -- a n )  MBUF MLEN @ ;
+@shadow
+A text cell (TEXT-RAM, 60 rows of 80, the text window all 60 rows and
+not scrolled: SETUP) is a cell: byte 0 the character, byte 1 the font
+(bit 15 BLINK), byte 2 the paper, byte 3 the ink.
+PEN      the cell's bytes 1 .. 3 as PUT writes them
+PEN!     ( ink paper font -- ) set PEN;  BLINKING: PEN blinks too
+PUT      ( c col row -- ) a character into the cell col row
+PUT-T    ( c col row -- ) the same, and that 8 x 8 block shows text
+         (T-XY): over the graphics
+AT CH TXT  the place, a character there (then one to the right), a
+         string;  BLANKS ( n -- ) n spaces
+RJ       ( a n w -- ) a string right-justified in w cells
+CENTRE   ( a n row -- ) a string in the middle of a row
+NUM N6   ( n -- a n ) n as digits; as 6 digits (the scores)
+SKY-TXT  ( a n row -- ) a string in the middle of a graphics row, its
+         cells made text (UNSAY makes the rows graphics again)
+MBUF MLEN M0 M+ M# M$  a message put together from pieces: start it,
+         add a string, add a number, the whole
+
+@block title="Lunar Lander: the scene" type=part
+// the sky and the ground drawn into PIXEL-RAM, the pads' numbers
+: DRAW-GROUND ( -- )
+    640 0 DO
+      I  I H@  479 GROUND-C P-VLINE
+      I  I H@ 1+  DUP 9 +  LIT-C P-VLINE           // the sunlit rim
+      I  I H@  I 1- 0 MAX H@ I 1+ 639 MIN H@ MAX 1-  OVER 1+ MAX
+      RIDGE-C P-VLINE
+    LOOP
+    500 0 DO
+      640 RND  DUP H@ 3 +  DUP 480 SWAP - RND +
+      2 RND IF DUST-C ELSE LIT-C THEN P!
+    LOOP ;
+CREATE STAR-CS  $F0 , $E0 , $B0 , $80 ,
+: STARS ( -- )
+    160 0 DO
+      640 RND  DUP H@ 40 - RND 32 +  STAR-CS 4 RND ]P @  P!
+    LOOP ;
+: EARTH ( -- )   // half lit, seas, land, clouds
+    15 -14 DO 15 -14 DO
+      I DUP * J DUP * + 196 < IF
+        I 5 > IF $4C ELSE
+          3 RND IF $AA ELSE $77 THEN  9 RND 0= IF DROP $F0 THEN
+        THEN  I 560 +  J 72 +  ROT P!
+      THEN
+    LOOP LOOP ;
+VARIABLE QX  VARIABLE QY
+: BEACON ( x y -- )   // a pole with a light at the end of a pad
+    QY ! QX !  QX @ QY @ 6 - QY @ 1- $80 P-VLINE
+    QX @ 1- QY @ 8 - 3 2 BEACON-C G-RECT ;
+: PAD-ENDS ( i -- x0 x1 y )
+    DUP PAD-X SWAP ]P @  OVER PAD-W SWAP ]P @ OVER + 1-
+    ROT PAD-Y SWAP ]P @ ;
+: PADS ( -- )
+    3 0 DO
+      I PAD-ENDS PAD-C P-HLINE   I PAD-ENDS 1+ PAD-C P-HLINE
+      I PAD-ENDS NIP BEACON      I PAD-ENDS ROT DROP BEACON
+    LOOP ;
+: LABELS ( -- )   // x2 x3 x5: text cells in the ground under the pads
+    3 0 DO
+      PAD-C GROUND-C 0 PEN!
+      PAD-X I ]P @  PAD-W I ]P @ 2/ +  8 / 1-   PAD-Y I ]P @ 21 + 8 /
+      [CHAR] x 2 PICK 2 PICK PUT-T  SWAP 1+ SWAP
+      PAD-M I ]P @ [CHAR] 0 + -ROT PUT-T
+    LOOP ;
+: HELP ( -- )   // row 59: the keys, on the ground
+    $80 GROUND-C 0 PEN!  0 59 AT 80 BLANKS
+    2 59 AT  S" LEFT RIGHT / A D  TURN    UP W SPACE  ENGINE" TXT
+    S"     P PAUSE   M SOUND   ESC QUIT" TXT ;
+@shadow
+DRAW-GROUND  every column from its height down in GROUND-C, 10 pixels
+         under the top lighter (LIT-C), the top edge in RIDGE-C (down to
+         its neighbours' height: steep slopes get a solid edge; the
+         screen's sides look only inwards), 500 specks of dust in it
+STARS    160 stars in the sky above the ground, white and greys
+EARTH    the Earth at x 560, y 72, radius 14: the right part in the
+         night (dark blue), the rest sea, land and a few clouds
+BEACON   ( x y -- ) a pole at a pad's end, its light in BEACON-C (the
+         palette entry blinks: BEACONS, nothing is drawn again)
+PAD-ENDS ( i -- x0 x1 y ) pad i's left and right x, its height
+PADS     the pads: a yellow line 2 pixels thick, a beacon at each end
+LABELS   the multiplier under each pad: 2 text cells ("x" and its
+         digit) in the middle under the pad, below its sunlit rim (14
+         pixels or more down); their paper is the ground's colour,
+         so they look printed on the ground
+HELP     row 59 (always ground: the ground is no lower than y 440):
+         the keys, grey on the ground's colour
+
+@block title="Lunar Lander: font 5" type=part
+// font 5 is made in GLY, then copied into the font RAM
+CREATE GLY 2048 ALLOT      // 256 characters of 8 bytes
+: GLY-ROW ( c r -- a )  SWAP 8 * + GLY + ;
+: GPIX ( c x y -- )   // pixel x y (0 .. 7) of character c on
+    ROT SWAP GLY-ROW  128 ROT RSHIFT  OVER C@ OR SWAP C! ;
+: BIG-PIX ( b x y -- )   // pixel x y (0 .. 15) of the 4 chars from b
+    >R  DUP 8 / R@ 8 / 2* +  ROT +  SWAP 7 AND  R> 7 AND  GPIX ;
+: BIGSET ( -- a n )  S" THEAGLSNDCRMOVU" ;   // the big letters
+: BIG-CODE ( ch -- c )   // its first character (32 ..); 0: none
+    BIGSET 0 DO
+      2DUP I + C@ = IF 2DROP I 4 * 32 + UNLOOP EXIT THEN
+    LOOP 2DROP 0 ;
+VARIABLE BX  VARIABLE BY
+: B4 ( b -- b )   // the 2 x 2 pixels at BX BY of the big letter b
+    DUP BX @ BY @ BIG-PIX     DUP BX @ 1+ BY @ BIG-PIX
+    DUP BX @ BY @ 1+ BIG-PIX  DUP BX @ 1+ BY @ 1+ BIG-PIX ;
+: BIG-LETTER ( ch -- )   // font 0's letter, each pixel 2 x 2
+    DUP BIG-CODE  SWAP 8 * FONT0 +            ( b a )
+    8 0 DO
+      DUP I + C@
+      8 0 DO
+        DUP 128 I RSHIFT AND IF
+          I 2* BX !  J 2* BY !  ROT B4 -ROT
+        THEN
+      LOOP DROP
+    LOOP 2DROP ;
+: BIG-TXT ( a n col row -- )   // big letters in PEN, cells made text
+    AT
+    0 ?DO
+      DUP I + C@ BIG-CODE
+      4 0 DO
+        DUP IF DUP I + ELSE 0 THEN
+        TCX @ I 1 AND +  TCY @ I 2/ +  PUT-T
+      LOOP DROP  2 TCX +!
+    LOOP DROP ;
+@shadow
+Font 5: GLYPHS (the next block) makes it in GLY and copies it into the
+font RAM (FONT-ADDR). Its characters:
+  0          blank (every character not made is)
+  1 2 3 4    arrows: right, left, up, down (the speeds' directions)
+  16 .. 24   the fuel gauge: 16 + k has its k left columns filled
+  32 ..      the big letters of BIGSET, 4 characters each
+A 16 x 16 picture is 4 characters: b top left, b + 1 top right, b + 2
+bottom left, b + 3 bottom right.
+
+GLY-ROW  ( c r -- a ) the byte of row r of character c
+GPIX     ( c x y -- ) set pixel x y of character c (bit 7: left)
+BIG-PIX  ( b x y -- ) set pixel x y of the picture from b
+BIGSET   the letters "LUNAR LANDER", "THE EAGLE HAS LANDED", "CRASHED"
+         and "GAME OVER" need
+BIG-CODE ( ch -- c ) the first character of a big letter, 0: none (a
+         space: blanks)
+B4       ( b -- b ) 2 x 2 pixels of the big letter b at BX BY
+BIG-LETTER ( ch -- ) a letter of font 0 (8 bytes of the font RAM)
+         doubled into its 4 characters
+BIG-TXT  ( a n col row -- ) a string in big letters, each 2 cells wide
+         and 2 high, in PEN's colours (its font must be LL-FONT); the
+         cells are made text (PUT-T)
+
+@block title="Lunar Lander: glyphs" type=part
+// the pictures: strings, a row each; a character not . is a pixel
+VARIABLE 'PLOT    // ( ch x y -- ) what a pixel does
+: ART ( a n y -- )
+    -ROT 0 ?DO
+      DUP I + C@ DUP [CHAR] . = IF DROP
+      ELSE I 3 PICK 'PLOT @ EXECUTE THEN
+    LOOP 2DROP ;
+: ARROW ( -- )   // pointing right; GPLOT turns it
+    S" ........" 0 ART  S" ....X..." 1 ART  S" ....XX.." 2 ART
+    S" XXXXXXX." 3 ART  S" XXXXXXX." 4 ART  S" ....XX.." 5 ART
+    S" ....X..." 6 ART  S" ........" 7 ART ;
+VARIABLE GMODE  VARIABLE GCH
+: GPLOT ( ch x y -- )   // a pixel of character GCH, turned by GMODE
+    ROT DROP  GMODE @ CASE
+      1 OF SWAP 7 SWAP - SWAP ENDOF     // mirrored: left
+      2 OF SWAP ENDOF                   // x y swapped: down
+      3 OF SWAP 7 SWAP - ENDOF          // up
+    ENDCASE  GCH @ -ROT GPIX ;
+CREATE ARROW-CH  1 , 2 , 4 , 3 ,
+: GAUGE-CH ( k -- )   // character 16 + k: k columns filled
+    DUP 0 ?DO  7 1 DO  DUP 16 +  J  I  GPIX  LOOP  LOOP DROP ;
+: GLYPHS ( -- )
+    GLY 2048 0 FILL  ['] GPLOT 'PLOT !
+    4 0 DO  I GMODE !  ARROW-CH I ]P @ GCH !  ARROW  LOOP
+    9 0 DO I GAUGE-CH LOOP
+    BIGSET 0 DO DUP I + C@ BIG-LETTER LOOP DROP
+    GLY LL-FONT FONT! ;
+@shadow
+A picture is drawn by strings, a row each (ART): every character that
+is not . is a pixel, given to the word in 'PLOT with its column and
+row. The same pictures make font characters (GPLOT) and the sprites'
+patterns (SPLOT: the character is a colour).
+
+ART      ( a n y -- ) row y of a picture
+ARROW    an arrow pointing right, 8 x 8
+GPLOT    ( ch x y -- ) a pixel of character GCH; GMODE turns the
+         picture: 0 as it is, 1 mirrored (left), 2 x and y swapped
+         (down), 3 swapped and mirrored (up)
+ARROW-CH the characters of the four ways: 1 right, 2 left, 4 down, 3 up
+GAUGE-CH ( k -- ) character 16 + k: its k left columns filled, the rows
+         1 .. 6 (the paper shows above and below: the gauge is a bar)
+GLYPHS   ( -- ) font 5: the arrows, the gauge, the big letters, then
+         GLY into the font RAM
+
+@block title="Lunar Lander: pictures" type=part
+// the lunar module, nose up; its flame; the wreckage
+: LEM ( -- )
+    S" ......WWWW......" 1 ART  S" .....WCCCCW....." 2 ART
+    S" ....WWCCCCWW...." 3 ART  S" ....WWWWWWWW...." 4 ART
+    S" ...SSSSSSSSSS..." 5 ART  S" ..GGGGGGGGGGGG.." 6 ART
+    S" ..GGOGGGGGGOGG.." 7 ART  S" ..GGGGGGGGGGGG.." 8 ART
+    S" ..LGGGGGGGGGGL.." 9 ART  S" .L....NNNN....L." 10 ART
+    S" .L....NNNN....L." 11 ART S" L.....N..N.....L" 12 ART
+    S" L..............L" 13 ART S" L..............L" 14 ART
+    S" FF............FF" 15 ART ;
+: FLAME-A ( -- )
+    S" ......YYYY......" 3 ART  S" ......YHHY......" 4 ART
+    S" .....YYHHYY....." 5 ART  S" .....OYHHYO....." 6 ART
+    S" .....OYYYYO....." 7 ART  S" ......OYYO......" 8 ART
+    S" ......OYYO......" 9 ART  S" .......RR......." 10 ART
+    S" .......RR......." 11 ART S" .......R........" 12 ART ;
+: FLAME-B ( -- )
+    S" ......YYYY......" 3 ART  S" ......YHHY......" 4 ART
+    S" .....OYHHYO....." 5 ART  S" ......OYYO......" 6 ART
+    S" ......OYYO......" 7 ART  S" .......RR......." 8 ART
+    S" .......R........" 9 ART ;
+: BIT-1 ( -- )
+    S" .......GG......." 6 ART  S" ......GGGG......" 7 ART
+    S" .......GO......." 8 ART ;
+: BIT-2 ( -- )
+    S" .....SSS........" 7 ART  S" .......SSS......" 8 ART ;
+: BIT-3 ( -- )
+    S" ......W........." 6 ART  S" ......WW........" 7 ART
+    S" .......WWW......" 8 ART ;
+: BIT-4 ( -- )
+    S" ......L........." 6 ART  S" .......L........" 7 ART
+    S" ........L......." 8 ART  S" .........L......" 9 ART ;
+@shadow
+The pictures are 16 x 16, their middle between the columns 7 and 8 and
+the rows 7 and 8: the sprites turn round it.
+LEM      the lunar module: the white ascent stage (W) with its window
+         (C), the grey ring (S), the gold foil of the descent stage (G,
+         O its lights), the legs (L) and feet (F), the nozzle (N). The
+         feet, in the row 15, are 32 screen pixels apart (S-X2)
+FLAME-A FLAME-B  the engine's flame, two frames: white heart (H),
+         yellow (Y), orange (O), red tip (R). Its top in row 3: the
+         flame's sprite is 19 pixels behind the lander's middle, so
+         it starts just under the nozzle
+BIT-1 .. BIT-4  pieces of the wreckage: foil, ring, hull, a leg
+
+@block title="Lunar Lander: turning" type=part
+// sprite images: a picture in SRC, turned into an image in IMGS
+CREATE SRC 256 ALLOT
+CREATE IMGS 48 256 * ALLOT        // the images 0 .. 47, 256 bytes each
+: IMG ( i -- a )  256 * IMGS + ;
+: IMG-FILL ( colour i -- )  IMG 256 ROT FILL ;
+: IMG-PIXEL! ( colour c r i -- )  IMG SWAP 16 * + + C! ;
+: COLOUR ( ch -- n )   // a picture's character as a palette entry
+    CASE
+      [CHAR] W OF $C0 ENDOF  [CHAR] C OF $AA ENDOF
+      [CHAR] S OF $80 ENDOF  [CHAR] G OF $B3 ENDOF
+      [CHAR] O OF $B2 ENDOF  [CHAR] L OF $B0 ENDOF
+      [CHAR] N OF $50 ENDOF  [CHAR] F OF $A0 ENDOF
+      [CHAR] Y OF $A4 ENDOF  [CHAR] H OF $F0 ENDOF
+      [CHAR] R OF $A2 ENDOF  $B0 SWAP
+    ENDCASE ;
+: SPLOT ( ch x y -- )  16 * + SRC +  SWAP COLOUR SWAP C! ;
+: SNEW ( -- )  SRC 256 0 FILL  ['] SPLOT 'PLOT ! ;
+CREATE SINS  0 , 66 , 128 , 181 , 222 , 247 , 256 ,   // x 256
+: SIN ( k -- s )  DUP ABS CELLS SINS + @  SWAP 0< IF NEGATE THEN ;
+: COS ( k -- c )  ABS 6 SWAP - CELLS SINS + @ ;
+CREATE LOW 13 16 * CELLS ALLOT   // each column's lowest pixel row
+: LOW-A ( k c -- a )  SWAP 6 + 16 * + CELLS LOW + ;
+VARIABLE SN  VARIABLE CS  VARIABLE RP  VARIABLE RK  VARIABLE KEEP-LOW
+: SRC@ ( dx dy -- colour )   // SRC's pixel under half pixel dx dy
+    OVER CS @ * OVER SN @ * +  4096 + 9 ARSHIFT     ( dx dy sc )
+    -ROT  CS @ * SWAP SN @ * -  4096 + 9 ARSHIFT    ( sc sr )
+    2DUP 16 U< SWAP 16 U< AND 0= IF 2DROP 0 EXIT THEN
+    16 * + SRC + C@ ;
+: TURN ( i k -- )   // the picture in SRC turned k x 15 degrees into i
+    DUP RK !  DUP SIN SN !  COS CS !  DUP RP !  0 SWAP IMG-FILL
+    KEEP-LOW @ IF 16 0 DO -1 RK @ I LOW-A ! LOOP THEN
+    16 0 DO 16 0 DO
+      I 2* 15 -  J 2* 15 -  SRC@  ?DUP IF
+        I J RP @ IMG-PIXEL!
+        KEEP-LOW @ IF  J  RK @ I LOW-A  DUP @ ROT MAX SWAP !  THEN
+      THEN
+    LOOP LOOP ;
+@shadow
+SRC      a picture of 16 x 16 colour numbers (0 transparent)
+IMGS     the sprites' images 0 .. 47 (16 x 16 colour numbers each, as a
+         pattern; 39 unused); IMG ( i -- a ) image i; IMG-FILL ( colour
+         i -- ) and IMG-PIXEL! ( colour c r i -- ) as PATTERN-FILL and
+         PATTERN-PIXEL!. They go into the patterns with PATTERN!
+COLOUR   ( ch -- n ) a picture's character as a colour (W white, C the
+         window's blue, S grey, G gold, O orange, L legs, N nozzle, F
+         feet, Y yellow, H white hot, R red)
+SPLOT    ( ch x y -- ) a pixel of the picture in SRC
+SNEW     ( -- ) SRC transparent, ART draws into it
+SINS     sin 0, 15, .. 90 degrees, x 256;  SIN COS ( k -- n ) of k x 15
+         degrees (k -6 .. 6)
+LOW      for each angle and pattern column: the lowest row with a pixel
+         (-1: none). The ground is a height for each x, so the lowest
+         pixel of a column is the first to touch it: TOUCH? looks at
+         those 16 only. LOW-A ( k c -- a ) its cell
+SRC@     ( dx dy -- colour ) turning back: the half pixel dx dy (from
+         the middle, -15 .. 15) turned by -k gives SRC's pixel (sc sr,
+         rounded: (s + 4096) >> 9); off the picture: transparent
+TURN     ( i k -- ) image i: SRC turned by k x 15 degrees (clockwise
+         for k > 0); KEEP-LOW: LOW of that angle too (the lander's)
+
+@block title="Lunar Lander: patterns" type=part
+// the images 0 .. 12 the lander, 13 .. 38 the flame, 40 .. 47 boom
+CREATE FIRE-CS  $F0 , $A4 , $A3 , $A2 , $A1 , $71 ,
+VARIABLE FR
+: FIREBALL ( f -- )   // image 40 + f: a ball of fire, radius 3 + 2 f
+    DUP 40 +  DUP RP !  0 SWAP IMG-FILL  2* 3 + FR !
+    16 0 DO 16 0 DO
+      I 2* 15 - DUP *  J 2* 15 - DUP * +  FR @ 2* DUP *    ( d2 r2 )
+      2DUP < IF
+        SWAP 5 * SWAP /  2 RND + 5 MIN  CELLS FIRE-CS + @
+        FR @ 9 = IF 3 RND IF DROP 0 THEN THEN     // the last: smoke
+        ?DUP IF I J RP @ IMG-PIXEL! THEN
+      ELSE 2DROP THEN
+    LOOP LOOP ;
+: BIT ( i xt -- )  SNEW EXECUTE  0 TURN ;
+VARIABLE SHOWN    // the angle whose images are in the patterns 0 .. 2
+: ANGLE-PATS ( k -- )   // the lander, flames A B at angle k: 0 1 2
+    DUP SHOWN @ = IF DROP EXIT THEN  DUP SHOWN !  6 +
+    DUP IMG 0 PATTERN!  DUP 13 + IMG 1 PATTERN!  26 + IMG 2 PATTERN! ;
+: PATTERNS ( -- )
+    TRUE KEEP-LOW !   SNEW LEM      13 0 DO I       I 6 - TURN LOOP
+    FALSE KEEP-LOW !  SNEW FLAME-A  13 0 DO I 13 +  I 6 - TURN LOOP
+                      SNEW FLAME-B  13 0 DO I 26 +  I 6 - TURN LOOP
+    4 0 DO I FIREBALL LOOP
+    44 ['] BIT-1 BIT  45 ['] BIT-2 BIT  46 ['] BIT-3 BIT
+    47 ['] BIT-4 BIT
+    8 0 DO I 40 + IMG  I 3 + PATTERN! LOOP   // fire, pieces: 3 .. 10
+    99 SHOWN !  0 ANGLE-PATS ;
+@shadow
+The images in IMGS (made at each start by SETUP):
+  0 .. 12   the lander turned -90 .. 90 degrees: image K + 6
+  13 .. 25  the flame A, the same angles;  26 .. 38 the flame B
+  40 .. 43  the fireball growing, the last one smoke and sparks
+  44 .. 47  the wreckage's pieces
+The patterns (another program may have used them: SETUP writes them
+again): 0 the lander, 1 2 the flames A B, all at the angle SHOWN
+(ANGLE-PATS copies them when it changes); 3 .. 6 the fireball, 7 .. 10
+the pieces (copied once).
+FIRE-CS  the fire's colours, from the middle out: white, yellow, orange,
+         red, dark red
+FIREBALL ( f -- ) a disc of radius 3 + 2 f pattern pixels, its colours
+         by the distance from the middle with a little noise; f 3 is
+         thin (a third of its pixels): the smoke
+BIT      ( i xt -- ) image i from the picture xt draws (not turned)
+SHOWN    the angle K whose images are in the patterns 0 .. 2 (99: none)
+ANGLE-PATS ( k -- ) the lander and its flames turned to k into the
+         patterns 0 1 2 (PATTERN!, 3 x 256 bytes), unless they are
+         there already: only when the lander turns
+PATTERNS ( -- ) all the images: 13 x 3 turned pictures (a moment at
+         SETUP); the fire and the pieces into their patterns
+
+@block title="Lunar Lander: the panel" type=part
+// rows 0 .. 3: the instruments; messages over the sky
+: INK ( ink -- )  HUD-P 0 PEN! ;
+: HUD-ROW ( row -- )  0 SWAP AT  $F0 INK  80 BLANKS ;
+: MSG ( a n -- )  3 HUD-ROW  $E4 INK  3 CENTRE ;
+: SAY ( a n row ink -- )  0 0 PEN!  SKY-TXT ;     // over the sky
+: BIG-MSG ( a n ink -- )  0 LL-FONT PEN!  DUP 40 SWAP - 12 BIG-TXT ;
+: UNSAY ( -- )  12 G-ROW  13 G-ROW  15 G-ROW  17 G-ROW ;
+: SHOW-SCORE ( -- )  9 1 AT  $F0 INK  SCORE @ N6 TXT ;
+: SHOW-HI ( -- )     70 0 AT  $F0 INK  HI @ N6 TXT ;
+: SHOW-LEVEL ( -- )  40 0 AT  $F0 INK  LEVEL @ NUM 3 RJ ;
+: ADD-SCORE ( n -- )
+    SCORE +!  SHOW-SCORE  SCORE @ HI @ > IF SCORE @ HI ! SHOW-HI THEN ;
+: HUD ( -- )   // the panel's labels
+    4 0 DO I HUD-ROW LOOP
+    $E4 INK  2 0 AT S" LUNAR LANDER" TXT
+    $70 INK S"   on the flo64" TXT
+    $B0 INK 34 0 AT S" LEVEL" TXT  58 0 AT S" HIGH SCORE" TXT
+    2 1 AT S" SCORE" TXT  18 1 AT S" TIME" TXT  32 1 AT S" FUEL" TXT
+    2 2 AT S" ALTITUDE" TXT  21 2 AT S" HORIZONTAL" TXT
+    47 2 AT S" VERTICAL" TXT
+    $B0 INK  17 2 AT S" m" TXT  38 2 AT S" m/s" TXT  62 2 AT S" m/s" TXT
+    SHOW-SCORE SHOW-HI SHOW-LEVEL ;
+: TITLE ( -- )
+    UNSAY  S" LUNAR LANDER" $E4 BIG-MSG  S" on the flo64" 15 $70 SAY ;
+@shadow
+The panel is 4 text rows (T-ROW 0 .. 3) on navy:
+  row 0  LUNAR LANDER on the flo64, LEVEL, HIGH SCORE
+  row 1  SCORE, TIME, FUEL (the gauge, the units)
+  row 2  ALTITUDE, HORIZONTAL and VERTICAL speed, their arrows
+  row 3  the message row
+INK      ( ink -- ) the panel's colours (font 0)
+HUD-ROW  ( row -- ) a row of the panel blank
+MSG      ( a n -- ) the message row (3), yellow
+SAY      ( a n row ink -- ) small text in the middle of a sky row, its
+         paper black like the sky
+BIG-MSG  ( a n ink -- ) big letters in the rows 12 13
+UNSAY    the message rows 12, 13, 15, 17 graphics again: the stars
+         under them show again (their pixels were never changed)
+SHOW-SCORE SHOW-HI SHOW-LEVEL  the numbers;  ADD-SCORE ( n -- ) points
+         and the high score
+HUD      the whole panel;  TITLE the title over the sky
+
+@block title="Lunar Lander: instruments" type=part
+// the speeds, the altitude, the time, the fuel gauge
+: V10 ( v -- n )  150 4096 */ ;    // 1/4096 pixel a frame as 0.1 m/s
+: ALT ( -- m )   // the feet's height over the highest ground below
+    1000  PX 16 + PX 14 - DO I H@ MIN 4 +LOOP
+    PY 16 + - 0 MAX 4 / ;
+: M/S ( n10 col ink -- )   // a speed: 5 cells, one decimal
+    INK 2 AT  S>D <# # [CHAR] . HOLD #S #>  5 RJ ;
+: ARROW-AT ( c col ink -- )  HUD-P LL-FONT PEN!  2 AT CH ;
+: SAFE-INK ( n10 limit -- ink )  > IF $D1 ELSE $D6 THEN ;
+: H-SPEED ( -- )
+    VX @ ABS V10  DUP SAFE-H SAFE-INK >R  32 R@ M/S
+    VX @ ABS V10 0= IF 0 ELSE VX @ 0< IF 2 ELSE 1 THEN THEN
+    42 R> ARROW-AT ;
+: V-SPEED ( -- )
+    VY @ ABS V10  DUP SAFE-V SAFE-INK >R  56 R@ M/S
+    VY @ ABS V10 0= IF 0 ELSE VY @ 0< IF 3 ELSE 4 THEN THEN
+    66 R> ARROW-AT ;
+: FUEL-INK ( -- ink )
+    FUEL @ 150 < IF $D1 ELSE FUEL @ 300 < IF $E4 ELSE $D6 THEN THEN ;
+: GAUGE ( -- )   // 25 cells, 200 pixels: 2000 units full
+    FUEL-INK $30 LL-FONT PEN!  FUEL @ 150 < IF BLINKING THEN
+    38 1 AT  FUEL @ 0 MAX 10 / 200 MIN
+    25 0 DO  DUP I 8 * - 0 MAX 8 MIN 16 + CH  LOOP DROP
+    $F0 INK 64 1 AT  FUEL @ 0 MAX NUM 5 RJ ;
+: CLOCK. ( -- )   // the flight's time, m:ss
+    $F0 INK 24 1 AT  FTIME @ 60 / 60 /MOD  NUM TXT
+    [CHAR] : CH  S>D <# # # #> TXT  BL CH ;
+: INSTRUMENTS ( -- )
+    GAUGE CLOCK.  $F0 INK 11 2 AT ALT NUM 5 RJ  H-SPEED V-SPEED ;
+@shadow
+1 metre is 4 pixels; a frame 1/60 s.
+V10      ( v -- n ) a speed in 1/4096 pixel a frame as 0.1 m/s: v x 60
+         / 4096 / 4 x 10
+ALT      ( -- m ) the altitude: from the feet (PY + 16) to the highest
+         ground under the lander (every 4th x of its width), metres
+M/S      ( n10 col ink -- ) a speed at col of row 2, right-justified
+ARROW-AT ( c col ink -- ) a font 5 arrow at col of row 2
+SAFE-INK ( n10 limit -- ink ) light red over the limit, else green
+H-SPEED V-SPEED  the speeds and their arrows (none when 0.0): green
+         while a landing would be safe, red when not
+FUEL-INK the gauge's colour: green, yellow under 300, red under 150
+GAUGE    the fuel: 25 cells of font 5's gauge characters on dark grey,
+         blinking under 150; the units as a number (2000 fill it)
+CLOCK.   the flight's time (FTIME), stopped on the ground
+INSTRUMENTS  all of them (every 4th frame: FRAME)
+
+@block title="Lunar Lander: sound, beacons" type=part
+// a tune is pairs of hz, frames; the beacons blink
+CREATE START-TUNE  262 , 6 , 392 , 6 , 523 , 12 ,  0 , 0 ,
+CREATE LAND-TUNE   523 , 8 , 659 , 8 , 784 , 8 , 1047 , 16 ,  0 , 0 ,
+CREATE EAGLE-TUNE  392 , 8 , 523 , 8 , 659 , 8 , 784 , 12 ,
+    659 , 6 , 784 , 6 , 1047 , 30 ,  0 , 0 ,
+CREATE OVER-TUNE   392 , 15 , 370 , 15 , 349 , 15 , 330 , 40 ,  0 , 0 ,
+VARIABLE TUNE  VARIABLE TUNE-T
+: PLAY-TUNE ( a -- )  TUNE !  0 TUNE-T ! ;
+: TUNE-STEP ( -- )   // once a frame: the tune's next note when due
+    TUNE @ 0= IF EXIT THEN
+    TUNE-T @ IF -1 TUNE-T +! EXIT THEN
+    TUNE @ CELL+ @ 0= IF 0 TUNE ! EXIT THEN
+    TUNE @ @ ?DUP IF TUNE @ CELL+ @ 16 * SND THEN
+    TUNE @ CELL+ @ 1- TUNE-T !  2 CELLS TUNE +! ;
+: BEACONS ( -- )   // half a second on, half a second dim
+    FRAMES @ 32 AND IF $000000FF ELSE $00000040 THEN BEACON-C PAL! ;
+: BOOM ( -- )   // the crash's noise, falling
+    WAIT-T @ 50 < IF
+      300 WAIT-T @ 5 * - 50 MAX  80 RND +  40 SND
+    THEN ;
+@shadow
+A tune is pairs of cells: a frequency (0 a rest) and its frames (60 a
+second); frames 0 ends it. TUNE-STEP plays it note by note with TONE
+(which goes on by itself), so the game never waits for it.
+START-TUNE  a new game;  LAND-TUNE a landing;  EAGLE-TUNE a perfect
+            landing;  OVER-TUNE the game is over
+PLAY-TUNE ( a -- ) start a tune (0 TUNE ! stops it)
+BEACONS   the beacons' palette entry: red, dark red (32 frames each)
+BOOM      the first 50 frames after a crash: a noise falling from
+          300 Hz (a TONE every frame, at a random pitch)
+The engine roars by itself (ENGINE: a low TONE of random pitch every
+frame while it fires); under 150 units a warning beeps.
+
+@block title="Lunar Lander: flying" type=part
+// the lander in flight: steering, the engine, gravity
+VARIABLE ROT-T
+: GRAVITY ( -- n )  LEVEL @ 6 + 14 MIN ;
+: START-POS ( -- )   // high above, drifting
+    440 RND 100 + ONE * X !  60 ONE * Y !
+    LEVEL @ 100 * 300 +  DUP 2* 1+ RND SWAP -  VX !  0 VY !
+    0 K !  0 ROT-T !  FALSE BURN !  0 FTIME !  GRAVITY GRAV ! ;
+: STEER ( -- )   // a step at once, then every 8 frames while held
+    $50 HELD? $04 HELD? OR IF -1 ELSE
+    $4F HELD? $07 HELD? OR IF 1 ELSE 0 THEN THEN
+    ?DUP 0= IF 0 ROT-T ! EXIT THEN
+    ROT-T @ IF DROP -1 ROT-T +! EXIT THEN
+    K @ + -6 MAX 6 MIN K !  7 ROT-T !  1400 6 SND ;
+: ENGINE-KEY? ( -- f )  $52 HELD? $1A HELD? OR $2C HELD? OR ;
+: ENGINE ( -- )
+    ENGINE-KEY? FUEL @ 0> AND  DUP BURN !  0= IF EXIT THEN
+    -1 FUEL +!  FUEL @ 0= IF S" OUT OF FUEL" MSG THEN
+    THRUST K @ SIN 256 */ VX +!
+    THRUST K @ COS 256 */ NEGATE VY +!
+    30 RND 45 + 40 SND ;
+: WARN ( -- )   // low fuel: a beep twice a second
+    BURN @ 0=  FUEL @ 0 151 WITHIN AND  FRAMES @ 31 AND 0= AND IF
+      1760 60 SND
+    THEN ;
+: MOVE-LEM ( -- )
+    GRAV @ VY +!  VX @ X +!  VY @ Y +!
+    X @ 0< IF 640 ONE * X +! THEN
+    X @ 640 ONE * < 0= IF 640 ONE * NEGATE X +! THEN
+    Y @ 48 ONE * < IF 48 ONE * Y !  VY @ 0 MAX VY ! THEN
+    1 FTIME +! ;
+: TOUCH? ( -- f )   // a pixel of the lander on or in the ground
+    16 0 DO
+      K @ I LOW-A @  DUP 0< IF DROP ELSE
+        2* 1+ PY + 16 -  PX 16 - I 2* +             ( y x )
+        2DUP H@ < 0=  -ROT 1+ H@ < 0= OR IF UNLOOP TRUE EXIT THEN
+      THEN
+    LOOP FALSE ;
+@shadow
+ROT-T    frames to the next turning step while a turning key is held
+GRAVITY  ( -- n ) 6 + the level, 14 at most (1/4096 pixel a frame2)
+START-POS the lander at y 60, x 100 .. 539, upright, drifting sideways
+         (faster each level), at rest downwards; the clock at 0
+STEER    Left / A turn it 15 degrees to the left, Right / D to the
+         right, at once and every 8th frame while held; -90 .. 90; a
+         click of the attitude jets
+ENGINE-KEY? ( -- f ) Up, W or Space
+ENGINE   while a key is held and there is fuel: a unit burnt, the
+         push along the lander's axis (THRUST x sin, - THRUST x cos),
+         its roar; the last unit: OUT OF FUEL
+WARN     under 151 units, while the engine is off: a beep every 32
+         frames
+MOVE-LEM gravity, the speeds into the place; the sides wrap (640
+         pixels), the top (y 48: just under the panel) stops it
+TOUCH?   ( -- f ) for each of the 16 pattern columns its lowest pixel
+         (LOW of the angle K), 2 screen pixels wide: on or under the
+         ground's height there? (the sprite's x: PX - 16 + 2 c, y: PY
+         - 16 + 2 r + 1 for its lower line)
+
+@block title="Lunar Lander: landing" type=part
+// touched down: on a pad, upright, slow? Or a crash
+VARIABLE PADI  VARIABLE PTS  VARIABLE SOFT  VARIABLE LOST
+: ON-PAD ( -- i | -1 )   // the pad under both feet
+    3 0 DO
+      PX 16 - PAD-X I ]P @ < 0=
+      PX 15 + PAD-X I ]P @ PAD-W I ]P @ + < AND
+      IF I UNLOOP EXIT THEN
+    LOOP -1 ;
+: VERDICT ( -- 0 | why )
+    VY @ V10 SAFE-V > IF 1 EXIT THEN
+    VX @ ABS V10 SAFE-H > IF 2 EXIT THEN
+    K @ IF 3 EXIT THEN  ON-PAD 0< IF 4 EXIT THEN  0 ;
+: REASON ( why -- a n )
+    CASE 1 OF S" TOO FAST" ENDOF  2 OF S" TOO FAST SIDEWAYS" ENDOF
+      3 OF S" NOT UPRIGHT" ENDOF  4 OF S" NO LANDING PAD THERE" ENDOF
+      S" " ROT
+    ENDCASE ;
+: NEXT-MSG ( -- )  S" PRESS SPACE FOR THE NEXT LANDING" MSG ;
+: LANDED ( -- )
+    FALSE BURN !  ON-PAD PADI !  PAD-Y PADI @ ]P @ 16 - ONE * Y !
+    VY @ V10 SOFT-V > 0= SOFT !
+    SOFT @ IF 100 ELSE 50 THEN  DUP FUEL +!
+    PAD-M PADI @ ]P @ *  DUP PTS !  ADD-SCORE
+    SOFT @ IF S" THE EAGLE HAS LANDED" EAGLE-TUNE
+    ELSE S" LANDED" LAND-TUNE THEN  PLAY-TUNE  $D6 BIG-MSG
+    M0  SOFT @ IF S" PERFECT LANDING   " M+ THEN
+    S" x" M+  PAD-M PADI @ ]P @ M#  S"  PAD   " M+  PTS @ M#
+    S"  POINTS   +" M+  SOFT @ IF 100 ELSE 50 THEN M#  S"  FUEL" M+
+    M$ 15 $E4 SAY  NEXT-MSG
+    2 STAGE !  0 WAIT-T !  TRUE GO-WAS ! ;
+CREATE DBX 8 CELLS ALLOT   CREATE DBY 8 CELLS ALLOT   // the pieces
+CREATE DVX 8 CELLS ALLOT   CREATE DVY 8 CELLS ALLOT
+CREATE DREST 8 CELLS ALLOT
+VARIABLE D   : ]D ( a -- a' )  D @ CELLS + ;
+: BLAST ( -- )   // the pieces fly from the lander's middle
+    8 0 DO I D !
+      X @ DBX ]D !  Y @ DBY ]D !  FALSE DREST ]D !
+      5600 RND 2800 - DVX ]D !  3700 RND 1200 + NEGATE DVY ]D !
+    LOOP ;
+: CRASH ( why -- )
+    FALSE BURN !  0 TUNE !  BLAST  S" CRASHED" $D1 BIG-MSG
+    REASON 15 $E4 SAY
+    FUEL @ 0 MAX 200 MIN DUP LOST !  NEGATE FUEL +!
+    LOST @ IF M0 LOST @ M# S"  FUEL UNITS LOST" M+ M$
+    ELSE S" OUT OF FUEL" THEN  17 $B0 SAY
+    FUEL @ 0> IF NEXT-MSG ELSE S" " MSG THEN
+    3 STAGE !  0 WAIT-T !  TRUE GO-WAS ! ;
+@shadow
+ON-PAD   ( -- i | -1 ) the pad both feet are over (x PX - 16 and PX +
+         15 within it), -1 none
+VERDICT  ( -- 0 | why ) 0 a landing; else why it is a crash: 1 too fast
+         down, 2 too fast sideways, 3 not upright, 4 not on a pad (the
+         first that holds)
+REASON   ( why -- a n ) the words for it
+LANDED   the lander stands on the pad (its feet on the pad's line);
+         perfect (1.0 m/s or slower down): 100 points x the pad's
+         multiplier and 100 units of fuel, else 50 and 50; the big
+         message, the points, the tune; stage 2
+DBX DBY DVX DVY DREST  the wreckage: 8 pieces, place, speed (1/4096
+         pixel), lying on the ground; ]D: piece D's cell
+BLAST    the pieces fly up and sideways from the lander's middle
+CRASH    ( why -- ) CRASHED, why, 200 units of fuel lost (what is left
+         when less); stage 3. No fuel left: the game will be over
+
+@block title="Lunar Lander: sprites" type=part
+// sprite 1 the lander, 2 its flame, 3 the fireball, 4 .. 11 pieces
+: LOOK ( p flags n -- )   // sprite n: pattern p, twice as big
+    >R OR S-ON OR S-X2 OR S-Y2 OR  R> SPRITE-LOOK! ;
+: AT-SPRITE ( x y n -- )  >R 16 - SWAP 16 - SWAP R> SPRITE-XY ;
+: LEM-LOOK ( -- )
+    K @ ANGLE-PATS  0 0 1 LOOK  PX PY 1 AT-SPRITE
+    BURN @ IF
+      FRAMES @ 2 AND IF 1 ELSE 2 THEN  0 2 LOOK
+      PX K @ SIN -19 256 */ +  PY K @ COS 19 256 */ +  2 AT-SPRITE
+    ELSE 2 SPRITE-OFF THEN ;
+: D-STEP ( -- )   // piece D: it flies and falls, or lies
+    DREST ]D @ IF EXIT THEN
+    80 DVY ]D +!  DVX ]D @ DBX ]D +!  DVY ]D @ DBY ]D +!
+    DBX ]D @ 0 MAX 639 ONE * MIN DBX ]D !
+    DVY ]D @ 0> IF
+      DBX ]D @ 12 ARSHIFT H@ 4 -  DUP DBY ]D @ 12 ARSHIFT < IF
+        ONE * DBY ]D !  TRUE DREST ]D !
+      ELSE DROP THEN
+    THEN ;
+: DEBRIS-STEP ( -- )  8 0 DO I D ! D-STEP LOOP ;
+: DEBRIS-LOOK ( -- )
+    8 0 DO I D !
+      I 3 AND 7 +  I 4 AND IF S-HFLIP ELSE 0 THEN  I 4 + LOOK
+      DBX ]D @ 12 ARSHIFT  DBY ]D @ 12 ARSHIFT  I 4 + AT-SPRITE
+    LOOP ;
+: FIRE-LOOK ( -- )
+    WAIT-T @ 40 < IF
+      WAIT-T @ 10 / 3 + 0 3 LOOK  PX PY 3 AT-SPRITE
+    ELSE 3 SPRITE-OFF THEN ;
+: HIDE ( -- )  12 1 DO I SPRITE-OFF LOOP ;
+: SHOW-STAGE ( -- )   // the sprites as the stage has them
+    STAGE @ CASE
+      3 OF 1 SPRITE-OFF 2 SPRITE-OFF  FIRE-LOOK DEBRIS-LOOK ENDOF
+      4 OF 3 SPRITE-OFF  DEBRIS-LOOK ENDOF
+      LEM-LOOK
+    ENDCASE ;
+@shadow
+A sprite is 16 x 16 shown twice as big (S-X2 S-Y2): 32 x 32 screen
+pixels, its middle at x y when its corner is at x - 16, y - 16.
+LOOK     ( p flags n -- ) sprite n shows pattern p, on, twice as big;
+         flags S-HFLIP or 0
+AT-SPRITE ( x y n -- ) sprite n's middle at x y
+LEM-LOOK the lander (pattern 0, its angle K brought in by ANGLE-PATS)
+         and, while the engine fires, its flame: frames A and B
+         (patterns 1 2) in turn, 19 pixels behind the middle along the
+         lander's axis (-sin, cos)
+D-STEP   piece D: gravity (80, stronger than the lander's: the pieces
+         are a show), its speed into its place, the sides stop it;
+         falling down to the ground it stays there
+DEBRIS-STEP DEBRIS-LOOK  all 8 pieces: patterns 7 .. 10, the second
+         four mirrored, sprites 4 .. 11
+FIRE-LOOK  the fireball's 4 patterns (3 .. 6), 10 frames each, then gone
+HIDE     the game's sprites off (1 .. 11)
+SHOW-STAGE  crashed (3): fire and pieces; game over (4): the pieces
+         lying; else the lander and its flame
+
+@block title="Lunar Lander: stages" type=part
+// a round, a frame of the game by its stage
+: NEW-ROUND ( -- )   // a new moonscape, the lander high above it
+    HIDE  59 4 DO I G-ROW LOOP
+    0 32 640 448 0 G-RECT
+    GROUND STARS EARTH DRAW-GROUND PADS LABELS HELP
+    START-POS  SHOW-LEVEL  S" GET READY" 15 $E4 SAY  S" " MSG
+    0 STAGE !  90 WAIT-T ! ;
+: FLY-STEP ( -- )   // stage 1: a frame of flight
+    STEER ENGINE WARN MOVE-LEM
+    TOUCH? IF VERDICT ?DUP IF CRASH ELSE LANDED THEN THEN ;
+: GO? ( -- f )   // Space or Enter, once the stage had a second
+    GO-KEY? GO-WAS EDGE?  WAIT-T @ 60 > AND ;
+: GAME-END ( -- )
+    UNSAY  S" GAME OVER" $D1 BIG-MSG  OVER-TUNE PLAY-TUNE
+    4 STAGE !  0 WAIT-T ! ;
+: STEP ( -- )   // a frame of the game, by its stage
+    STAGE @ CASE
+      0 OF -1 WAIT-T +!  WAIT-T @ 1 < IF UNSAY 1 STAGE ! THEN ENDOF
+      1 OF FLY-STEP ENDOF
+      2 OF 1 WAIT-T +!
+        GO?  WAIT-T @ 600 > OR IF 1 LEVEL +! NEW-ROUND THEN ENDOF
+      3 OF 1 WAIT-T +!  DEBRIS-STEP BOOM
+        FUEL @ 1 <  WAIT-T @ 150 = AND IF GAME-END ELSE
+          GO?  WAIT-T @ 600 > OR  FUEL @ 0> AND IF NEW-ROUND THEN
+        THEN ENDOF
+      4 OF 1 WAIT-T +!  DEBRIS-STEP
+        WAIT-T @ 240 > IF TRUE GAME-OVER ! THEN ENDOF
+    ENDCASE ;
+@shadow
+The stages (STAGE), WAIT-T the frames of the stage:
+  0 ready     the lander shown high above, GET READY, 1.5 seconds
+  1 flying    FLY-STEP each frame
+  2 landed    the message; Space or Enter (after a second; or 10
+              seconds) the next level: a new moonscape
+  3 crashed   fire, the pieces fly; Space or Enter: a new moonscape,
+              the same level; no fuel left: GAME OVER after 2.5 s
+  4 game over 4 seconds, then GAME ends
+NEW-ROUND   the sprites off, the rows 4 .. 58 graphics (the messages,
+            the old labels), a new moonscape drawn, the lander placed
+FLY-STEP    the keys, the engine, the warning, the move; touching the
+            ground: a landing or a crash
+GO?         ( -- f ) Space or Enter went down (it may have been held
+            for the engine: GO-WAS is set at the stage's start, so it
+            must be let go first), and the stage lasted a second
+GAME-END    GAME OVER (instead of CRASHED), the tune; stage 4
+STEP        by the stage
+
+@block title="Lunar Lander: the game" type=part
+// the keys, the frame, a game, the start: LANDER
+: CONTROLS ( -- )   // ESC, P and M; the typed characters dropped
+    DRAIN  $29 HELD? IF TRUE QUIT? ! THEN
+    $13 P-WAS PRESSED? IF
+      PAUSED @ 0= DUP PAUSED !  IF S" PAUSED" ELSE S" " THEN MSG
+    THEN
+    $10 M-WAS PRESSED? IF MUTE @ 0= MUTE ! THEN ;
+: FRAME ( -- )   // the sprites first: the table is copied at line 522
+    FRAME-WAIT
+    PAUSED @ 0= IF SHOW-STAGE BEACONS THEN
+    CONTROLS
+    PAUSED @ 0= IF
+      STEP TUNE-STEP  FRAMES @ 3 AND 0= IF INSTRUMENTS THEN
+    THEN ;
+: NEW-GAME ( -- )
+    FRAMES @ SEED !  0 SCORE !  2000 FUEL !  1 LEVEL !
+    FALSE GAME-OVER !  FALSE PAUSED !  SHOW-SCORE
+    NEW-ROUND  START-TUNE PLAY-TUNE ;
+: GAME ( -- )
+    NEW-GAME
+    BEGIN FRAME  GAME-OVER @ QUIT? @ OR UNTIL
+    SOUND-OFF  0 TUNE ! ;
+: ATTRACT ( -- f )   // true: Space or Enter, a game; false: ESC
+    QUIT? @ IF FALSE EXIT THEN
+    S" PRESS SPACE TO PLAY" MSG  TRUE GO-WAS !
+    BEGIN FRAME-WAIT DRAIN  BEACONS
+      $29 HELD? IF FALSE EXIT THEN
+      GO-KEY? GO-WAS EDGE? IF TRUE EXIT THEN
+    AGAIN ;
+: SETUP ( -- )
+    SPRITES-OFF MOUSE-OFF  0 60 TEXT-WINDOW CLS  GRAPHIC
+    4 0 DO I T-ROW LOOP  59 T-ROW
+    GLYPHS PATTERNS  FRAMES @ SEED !
+    FALSE QUIT? !  FALSE PAUSED !  0 TUNE !
+    1 LEVEL !  0 SCORE !  2000 FUEL !  HUD
+    NEW-ROUND HIDE  TITLE  INSTRUMENTS ;
+: (LANDER) ( -- )  SETUP  BEGIN ATTRACT WHILE GAME REPEAT ;
+: END-GAME ( -- )
+    SPRITES-OFF SOUND-OFF DRAIN  BEACON-C DUP 1+ PAL-START
+    TEXT 0 60 TEXT-WINDOW CLS ;
+
+FORTH-WORDLIST SET-CURRENT      // LANDER into FORTH
+: LANDER ( -- )   // the game; ESC ends it, the screen text again
+    SCREEN32  ['] (LANDER) CATCH  END-GAME  SCREEN-BACK  THROW ;
+ONLY FORTH DEFINITIONS
+LANDER
+@shadow
+CONTROLS  every frame: ESC ends, P pauses (and goes on), M switches
+          the sound off and on; the characters the keys typed into the
+          input queue are dropped (DRAIN)
+FRAME     wait for the frame (FRAME-WAIT: the vertical blank), at once
+          the sprites as the last step left them and the beacons; then
+          one step of the game, every 4th frame the instruments.
+          The sprite table is copied at line 522, 1.3 ms after the
+          frame interrupt, and only while HOLD is 0: a step held
+          between SPRITES-HOLD and SPRITES-SHOW that grows longer would
+          miss the copy in every frame (the sprites freeze while the
+          game goes on). No HOLD here
+NEW-GAME  2000 units of fuel, level 1, the score 0, a new moonscape
+GAME      frames until the game is over (or ESC)
+ATTRACT   ( -- f ) "PRESS SPACE TO PLAY" over the last picture
+SETUP     the screen: graphics, the rows 0 .. 3 and 59 text (T-ROW),
+          font 5, the patterns, the panel,
+          a moonscape with the title
+END-GAME  no sprites, no sound, the palette entry back, the screen all
+          text, blank
+LANDER    in FORTH: the game, round and round; whatever happens (an
+          error too) the screen is text after it. The block's last line
+          starts it: 1500 LOAD loads the game and runs it.

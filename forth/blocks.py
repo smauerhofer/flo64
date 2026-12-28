@@ -17,6 +17,7 @@ its shadow block (the documentation of it); the lines after it are the block's t
 
 **An app is not loaded twice**: the first line of a block of type app (but for comments) must be
     [DEFINED] NAME [IF] \\\\S [THEN]     or     [DEFINED] NAME [IF] NAME \\\\S [THEN]
+and of an app in Scheme     (if (not (defined? 'NAME)) (load N))     N: the block with its code
 else the file is refused (forth.md, "The card and the blocks").
 
 Lines before the first @block are a comment and left out. Options of @block:
@@ -141,18 +142,20 @@ def block(title, nxt, shadow, typ, text, fmt=0):
 
 
 GUARD = re.compile(r"\[DEFINED\]\s+(\S+)\s+\[IF\]\s+(?:\1\s+)?\\\\S\s+\[THEN\](\s|$)", re.I)
+SCM_GUARD = re.compile(r"\(if\s+\(not\s+\(defined\?\s+'\S+\)\)\s+\(load\s+\d+\)\)", re.I)
 
 
 def guarded(path, b):
-    """an app begins with the line that ends its LOAD when it is there already"""
+    """an app begins with the line that ends its LOAD when it is there already; one of Scheme loads its other blocks only once"""
+    scheme = b["opts"].get("lang", "scheme" if path.lower().endswith(".scm") else "forth") in ("scheme", "1")
     for _, line in b["lines"]:
         text = line.strip()
-        if text and not text.startswith("//"):
-            if GUARD.match(text):
+        if text and not text.startswith(";" if scheme else "//"):
+            if (SCM_GUARD if scheme else GUARD).match(text):
                 return
             break
     raise Error(f"{path}({b['at']}): an app must begin with a guard against loading it twice: "
-                f"[DEFINED] NAME [IF] NAME \\\\S [THEN], or without the second NAME")
+                + ("(if (not (defined? 'NAME)) (load N))" if scheme else "[DEFINED] NAME [IF] NAME \\\\S [THEN], or without the second NAME"))
 
 
 def build(path, first):

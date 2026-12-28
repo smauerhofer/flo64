@@ -1,0 +1,864 @@
+swarm.fb: Star Swarm on the flo64, in FORTH: a swarm that dives.
+
+  make blocks FB=source/swarm.fb FIRST=1800 PORT=COM4
+  on the board:  1800 RECEIVE   then  1800 LOAD   (loads it and starts it)
+
+Twenty insects fly in, in groups of four, loop and take their places in
+a swarm that sways over the field: four bosses, eight moths, eight bees.
+Then they dive at the ship, one by one, firing on the way down; who
+flies off the bottom comes back from the top to its place. A boss takes
+two hits (the first turns it purple). Shot in the swarm: bee 50, moth
+80, boss 150; shot while diving twice as much (a boss 400). A ship hit
+by a bullet or rammed is lost; the game ends with the last one. A new
+ship at 20000 points and every 70000 more. Each stage the dives come
+sooner and faster.
+
+The screen: the field on the left, graphics, 448 x 480 pixels (the 8 x 8
+blocks of the columns 0 .. 55); on the right the columns 56 .. 79 are
+text: the title in big letters, the score, the high score, the stage,
+the ships, the points, the keys. The stars are pixels of the field that
+fall (each frame a pixel off, a pixel on); the ship, its two shots, the
+twenty insects and six bullets are sprites (16 x 16, twice as big:
+S-X2 S-Y2). The insects do not turn: they flap. "STAGE", "READY" and
+"GAME OVER" are text cells over the field (big letters: font 0's,
+doubled into font 5), the stars under them hidden.
+
+Keys (held keys, from the keyboard's last report) and the mouse: Left
+Right or A D move, or the mouse (the ship follows it); Space, Up or W
+or the left button fire, P pauses, M sound on / off, ESC ends. SWARM
+starts it again; its words are in the vocabulary SWARMING (ALSO SWARMING
+finds them), SWARM itself in FORTH.
+
+These lines, before the first @block, are a comment: they stay on the PC.
+
+@block title="Star Swarm" type=app
+// Star Swarm: the vocabulary, the constants, the variables
+[DEFINED] SWARM [IF] SWARM \\S [THEN]   // loaded: only started
+DECIMAL
+VOCABULARY SWARMING
+[UNDEFINED] FLO32 [IF] 1080 LOAD [THEN]
+ALSO FLO32 ALSO SWARMING DEFINITIONS
+
+5 CONSTANT SF                  // font 5: the big letters
+$10 CONSTANT PANEL-P           // the panel's paper
+56 CONSTANT PANEL-X            // the panel's first column
+440 CONSTANT SHIP-Y            // the ship's middle, y
+
+VARIABLE SEED   VARIABLE QUIT?   VARIABLE PAUSED  VARIABLE MUTE
+VARIABLE SCORE  VARIABLE HI      VARIABLE LIVES   VARIABLE LEVEL
+VARIABLE STAGE  VARIABLE WAIT-T  VARIABLE GAME-OVER  VARIABLE EXTRA
+VARIABLE P-WAS  VARIABLE M-WAS   VARIABLE GO-WAS  VARIABLE F-WAS
+VARIABLE SHIP-X  VARIABLE ALIVE  VARIABLE SWAY    VARIABLE DIVE-T
+0 HI !  FALSE MUTE !
+
+: RND ( n -- u )   // a random number 0 .. n-1
+    SEED @ 1103515245 * 12345 + DUP SEED !
+    16 RSHIFT 32767 AND SWAP MOD ;
+: HELD? ( code -- f )   // the key (its USB code) is down now
+    8 2 DO
+      DUP KEYS-HELD I + C@ = IF DROP TRUE UNLOOP EXIT THEN
+    LOOP DROP FALSE ;
+: EDGE? ( f a -- f )   // f now, not at the last look (a: was)
+    OVER SWAP DUP @ >R ! R> 0= AND ;
+: PRESSED? ( code a -- f )  SWAP HELD? SWAP EDGE? ;
+: GO-KEY? ( -- f )  $2C HELD? $28 HELD? OR ;   // Space, Enter
+: DRAIN ( -- )  BEGIN KEY? WHILE KEY DROP REPEAT ;
+: SND ( hz ms -- )  MUTE @ IF 2DROP ELSE TONE THEN ;
+: ]P ( a i -- a' )  CELLS + ;
+: DIST ( dx dy -- d )   // about the length: max + 3/8 min
+    ABS SWAP ABS  2DUP MAX -ROT MIN 3 8 */ +  1 MAX ;
+@shadow
+The first line guards the app: when SWARM is there already (the app is
+loaded), a second LOAD only starts it (\\S: no more of the LOAD).
+
+Star Swarm: block 1800 starts it, LOAD goes on with 1802, 1804, ...
+
+KEYS-HELD  the keyboard's last report: bytes 2 .. 7 the USB codes held
+           now: Right $4F, Left $50, Up $52, A $04, D $07, W $1A,
+           Space $2C, Enter $28, P $13, M $10, ESC $29
+SF         font 5 of the font RAM (5 .. 7 are free for programs)
+PANEL-P    the panel's paper;  PANEL-X its first column, where its lines
+           start;  SHIP-Y the ship's height (its middle)
+
+SCORE HI LIVES (the ships left) LEVEL (the stage); STAGE what the game
+does (STEP), WAIT-T the frames of the stage; GAME-OVER ends GAME; EXTRA
+the score of the next new ship. SHIP-X the ship's middle, ALIVE it
+flies; SWAY the swarm's sway (-24 .. 23 pixels); DIVE-T frames to the
+next dive. The *-WAS variables: the keys at the last look (EDGE?).
+
+RND HELD? EDGE? PRESSED? GO-KEY? DRAIN SND  as in Lunar Lander: a random
+number, a key held, a key pressed since the last look, Space / Enter,
+the typed characters dropped, a TONE unless the sound is off (M)
+]P         ( a i -- a' ) cell i of a table
+DIST       ( dx dy -- d ) a distance close enough (8% at most off): the
+           longer side and 3/8 of the shorter one
+
+@block title="Star Swarm: text" type=part
+// text cells: 60 rows of 80, a cell = character, font, paper, ink
+VARIABLE PEN    // a text cell's upper three bytes, as PUT writes them
+: PEN! ( ink paper font -- )
+    8 LSHIFT SWAP 16 LSHIFT OR SWAP 24 LSHIFT OR PEN ! ;
+: PUT ( c col row -- )   // character c into the cell, in PEN
+    TEXT-CELL  SWAP 255 AND PEN @ OR  SWAP W! ;
+: PUT-T ( c col row -- )  2DUP T-XY PUT ;    // and the block is text
+VARIABLE TCX  VARIABLE TCY
+: AT ( col row -- )  TCY ! TCX ! ;
+: CH ( c -- )  TCX @ TCY @ PUT-T  1 TCX +! ;
+: TXT ( a n -- )  0 ?DO DUP I + C@ CH LOOP DROP ;
+: BLANKS ( n -- )  0 ?DO BL CH LOOP ;
+: RJ ( a n w -- )  OVER - 0 MAX BLANKS TXT ;   // right-justified
+: NUM ( n -- a n )  S>D <# #S #> ;
+: SAY ( a n row ink -- )   // centred over the field, the cells text
+    0 0 PEN!  >R DUP 2/ 28 SWAP - R> AT TXT ;
+: UNSAY ( -- )  36 18 DO 56 0 DO I J G-XY LOOP LOOP ;
+CREATE MBUF 40 ALLOT   VARIABLE MLEN    // a message put together
+: M0 ( -- )  0 MLEN ! ;
+: M+ ( a n -- )  TUCK MBUF MLEN @ + SWAP MOVE  MLEN +! ;
+: M# ( n -- )  NUM M+ ;
+: M$ ( -- a n )  MBUF MLEN @ ;
+@shadow
+A text cell (TEXT-RAM, 60 rows of 80; the text window all 60 rows, not
+scrolled: SETUP) is a cell: byte 0 the character, byte 1 the font, byte
+2 the paper, byte 3 the ink.
+PEN!     ( ink paper font -- ) set PEN, the bytes 1 .. 3 PUT writes
+PUT      ( c col row -- ) a character into the cell col row
+PUT-T    ( c col row -- ) the same, and that 8 x 8 block shows text
+AT CH TXT  the place, a character there (the block made text, then one
+         to the right), a string;  BLANKS ( n -- ) n spaces
+RJ       ( a n w -- ) a string right-justified in w cells
+NUM      ( n -- a n ) n as digits
+SAY      ( a n row ink -- ) a string in the middle of the field (column
+         28), on black
+UNSAY    the field's rows 18 .. 35 graphics again (only the columns
+         0 .. 55: the panel stays text); the stars show again
+MBUF MLEN M0 M+ M# M$  a message put together from pieces
+
+@block title="Star Swarm: font 5" type=part
+// big letters: font 0's, each pixel 2 x 2, in font 5
+CREATE GLY 2048 ALLOT      // 256 characters of 8 bytes
+: GLY-ROW ( c r -- a )  SWAP 8 * + GLY + ;
+: GPIX ( c x y -- )   // pixel x y (0 .. 7) of character c on
+    ROT SWAP GLY-ROW  128 ROT RSHIFT  OVER C@ OR SWAP C! ;
+: BIG-PIX ( b x y -- )   // pixel x y (0 .. 15) of the 4 chars from b
+    >R  DUP 8 / R@ 8 / 2* +  ROT +  SWAP 7 AND  R> 7 AND  GPIX ;
+: BIGSET ( -- a n )  S" STARWMGEOVDY" ;   // the big letters
+: BIG-CODE ( ch -- c )   // its first character (32 ..); 0: none
+    BIGSET 0 DO
+      2DUP I + C@ = IF 2DROP I 4 * 32 + UNLOOP EXIT THEN
+    LOOP 2DROP 0 ;
+VARIABLE BX  VARIABLE BY
+: B4 ( b -- b )   // the 2 x 2 pixels at BX BY of the big letter b
+    DUP BX @ BY @ BIG-PIX     DUP BX @ 1+ BY @ BIG-PIX
+    DUP BX @ BY @ 1+ BIG-PIX  DUP BX @ 1+ BY @ 1+ BIG-PIX ;
+: BIG-LETTER ( ch -- )   // font 0's letter, each pixel 2 x 2
+    DUP BIG-CODE  SWAP 8 * FONT0 +            ( b a )
+    8 0 DO
+      DUP I + C@
+      8 0 DO
+        DUP 128 I RSHIFT AND IF
+          I 2* BX !  J 2* BY !  ROT B4 -ROT
+        THEN
+      LOOP DROP
+    LOOP 2DROP ;
+: BIG-TXT ( a n col row -- )   // big letters in PEN, cells made text
+    AT
+    0 ?DO
+      DUP I + C@ BIG-CODE
+      4 0 DO
+        DUP IF DUP I + ELSE 0 THEN
+        TCX @ I 1 AND +  TCY @ I 2/ +  PUT-T
+      LOOP DROP  2 TCX +!
+    LOOP DROP ;
+: BIG-MSG ( a n row ink -- )   // big letters in the field's middle
+    0 SF PEN!  >R  DUP 28 SWAP -  R> BIG-TXT ;
+: GLYPHS ( -- )
+    GLY 2048 0 FILL
+    BIGSET 0 DO DUP I + C@ BIG-LETTER LOOP DROP
+    GLY SF FONT! ;
+@shadow
+Font 5 holds the big letters only: those of BIGSET, 4 characters each
+from 32 (as in Lunar Lander). A 16 x 16 picture is 4 characters: b top
+left, b + 1 top right, b + 2 bottom left, b + 3 bottom right.
+
+GLY-ROW  ( c r -- a ) the byte of row r of character c
+GPIX     ( c x y -- ) set pixel x y of character c (bit 7: left)
+BIG-PIX  ( b x y -- ) set pixel x y of the picture from b
+BIGSET   the letters "STAR SWARM", "STAGE", "READY", "GAME OVER" need
+BIG-CODE ( ch -- c ) the first character of a big letter, 0: none
+B4       ( b -- b ) 2 x 2 pixels of the big letter b at BX BY
+BIG-LETTER ( ch -- ) a letter of font 0 doubled into its 4 characters
+BIG-TXT  ( a n col row -- ) a string in big letters, each 2 cells wide
+         and 2 high, in PEN's colours (font SF); the cells made text
+BIG-MSG  ( a n row ink -- ) big letters in the field's middle, on black
+GLYPHS   ( -- ) font 5 made, then copied into the font RAM
+
+@block title="Star Swarm: pictures 1" type=part
+// the pictures: strings, a row each; a character not . is a pixel
+CREATE SRC 256 ALLOT   VARIABLE HIT-ART
+: COLOUR ( ch -- n )
+    CASE
+      [CHAR] W OF $F0 ENDOF  [CHAR] R OF $A1 ENDOF
+      [CHAR] B OF $AA ENDOF   [CHAR] Y OF $A4 ENDOF
+      [CHAR] O OF $B2 ENDOF  [CHAR] C OF $A9 ENDOF
+      [CHAR] G OF HIT-ART @ IF $BD ELSE $77 THEN ENDOF
+      $B0 SWAP
+    ENDCASE ;
+: ART ( a n y -- )
+    -ROT 0 ?DO
+      DUP I + C@ DUP [CHAR] . = IF DROP
+      ELSE COLOUR  2 PICK 16 * I + SRC + C! THEN
+    LOOP 2DROP ;
+: NEW ( -- )  SRC 256 0 FILL ;
+: TO-P ( p -- )  SRC SWAP PATTERN! ;
+: SHIP ( -- )
+    S" .......WW......." 0 ART   S" .......WW......." 1 ART
+    S" ......WWWW......" 2 ART   S" ......WWWW......" 3 ART
+    S" ...R..WRRW..R..." 4 ART   S" ...R..WWWW..R..." 5 ART
+    S" ...W.WWWWWW.W..." 6 ART   S" ...WWWWBBWWWW..." 7 ART
+    S" ..WWWWBBBBWWWW.." 8 ART   S" .WWWWWWBBWWWWWW." 9 ART
+    S" WWWRWWWWWWWWRWWW" 10 ART  S" WWRR.WWWWWW.RRWW" 11 ART
+    S" WR...WW..WW...RW" 12 ART  S" W.....W..W.....W" 13 ART ;
+: BEE-BODY ( -- )
+    S" ....YRRRRRRY...." 8 ART   S" .....YYYYYY....." 9 ART
+    S" .....YRRRRY....." 10 ART  S" ......YYYY......" 11 ART
+    S" .......YY......." 12 ART ;
+: BEE-A ( -- )
+    S" ..B..........B.." 2 ART   S" .BBB..YYYY..BBB." 3 ART
+    S" BBBBB.YRRY.BBBBB" 4 ART   S" .BBBBYYYYYYBBBB." 5 ART
+    S" ..BBBYRRRRYBBB.." 6 ART   S" ....YYYYYYYY...." 7 ART  BEE-BODY ;
+: BEE-B ( -- )
+    S" ......YYYY......" 3 ART   S" ..BB..YRRY..BB.." 4 ART
+    S" .BBBBYYYYYYBBBB." 5 ART   S" BBBBBYRRRRYBBBBB" 6 ART
+    S" .BBBYYYYYYYYBBB." 7 ART   BEE-BODY ;
+@shadow
+SRC      a picture of 16 x 16 colour numbers (0 transparent)
+HIT-ART  true: G draws purple (the boss hit once), else green
+COLOUR   ( ch -- n ) W white, R red, B blue, Y yellow, O orange,
+         C cyan, G green (purple)
+ART      ( a n y -- ) row y of the picture in SRC: a character not . is
+         a pixel of its colour
+NEW      ( -- ) SRC transparent;  TO-P ( p -- ) SRC into pattern p
+SHIP     the ship, its nose up
+BEE-A BEE-B  the bee, its wings up and down (BEE-BODY the part both
+         frames share); the insects face the ship: down
+
+@block title="Star Swarm: pictures 2" type=part
+// the moth, the boss, the shots
+: MOTH-BODY ( -- )
+    S" ...RR.BWWB.RR..." 8 ART   S" ......BWWB......" 9 ART
+    S" .......WW......." 10 ART ;
+: MOTH-A ( -- )
+    S" ..R..........R.." 2 ART   S" .RRR...WW...RRR." 3 ART
+    S" RRWRR..WW..RRWRR" 4 ART   S" RWWWRRBWWBRRWWWR" 5 ART
+    S" .RWWRBBWWBBRWWR." 6 ART   S" ..RRRBBWWBBRRR.." 7 ART
+    MOTH-BODY ;
+: MOTH-B ( -- )
+    S" .......WW......." 3 ART   S" .RR....WW....RR." 4 ART
+    S" RWWRRRBWWBRRRWWR" 5 ART   S" RWWWRBBWWBBRWWWR" 6 ART
+    S" .RRRRBBWWBBRRRR." 7 ART   MOTH-BODY ;
+: BOSS-BODY ( -- )
+    S" ......GGGG......" 1 ART   S" .....GGGGGG....." 2 ART
+    S" ....GGYGGYGG...." 3 ART   S" OOGGGG.GG.GGGGOO" 7 ART
+    S" OOGG..GGGG..GGOO" 8 ART   S" .OGG.GG..GG.GGO." 9 ART
+    S" ..G..G....G..G.." 10 ART  S" .....G....G....." 11 ART ;
+: BOSS-A ( -- )
+    S" ..O.GGGGGGGG.O.." 4 ART   S" .OO.GGGGGGGG.OO." 5 ART
+    S" OOOGGGGGGGGGGOOO" 6 ART   BOSS-BODY ;
+: BOSS-B ( -- )
+    S" .OO.GGGGGGGG.OO." 4 ART   S" OOO.GGGGGGGG.OOO" 5 ART
+    S" OOGGGGGGGGGGGGOO" 6 ART   BOSS-BODY ;
+: SHOT ( -- )
+    S" .......R........" 3 ART
+    11 4 DO S" .......W........" I ART LOOP ;
+: BULLET ( -- )
+    S" .......R........" 6 ART   S" ......RWR......." 7 ART
+    S" .......R........" 8 ART ;
+@shadow
+MOTH-A MOTH-B  the moth: red wings, a white and blue body
+BOSS-A BOSS-B  the boss: a green head and body (purple when HIT-ART),
+         orange claws, yellow eyes
+SHOT     our shot: a white line with a red tip, 8 pixels (16 on the
+         screen)
+BULLET   the insects' bullet: a small red cross with a white middle
+
+@block title="Star Swarm: patterns" type=part
+// the patterns: 0 the ship .. 14 the bullet
+CREATE FIRE-CS  $F0 , $A4 , $A3 , $A2 , $A1 , $71 ,
+VARIABLE FR  VARIABLE FP
+: FIREBALL ( f -- )   // pattern 9 + f: a ball, radius 3 + 2 f
+    DUP 9 + DUP FP !  0 SWAP PATTERN-FILL  2* 3 + FR !
+    16 0 DO 16 0 DO
+      I 2* 15 - DUP *  J 2* 15 - DUP * +  FR @ 2* DUP *    ( d2 r2 )
+      2DUP < IF
+        SWAP 5 * SWAP /  2 RND + 5 MIN  FIRE-CS SWAP ]P @
+        FR @ 9 = IF 3 RND IF DROP 0 THEN THEN     // the last: smoke
+        ?DUP IF I J FP @ PATTERN-PIXEL! THEN
+      ELSE 2DROP THEN
+    LOOP LOOP ;
+: PATTERNS ( -- )
+    FALSE HIT-ART !
+    NEW SHIP 0 TO-P
+    NEW BEE-A 1 TO-P    NEW BEE-B 2 TO-P
+    NEW MOTH-A 3 TO-P   NEW MOTH-B 4 TO-P
+    NEW BOSS-A 5 TO-P   NEW BOSS-B 6 TO-P
+    TRUE HIT-ART !  NEW BOSS-A 7 TO-P  NEW BOSS-B 8 TO-P
+    FALSE HIT-ART !
+    4 0 DO I FIREBALL LOOP
+    NEW SHOT 13 TO-P    NEW BULLET 14 TO-P ;
+CREATE SINS  0 , 6 , 13 , 19 , 25 , 31 , 38 , 44 , 50 , 56 , 62 ,
+  68 , 74 , 80 , 86 , 92 , 98 , 104 , 109 , 115 , 121 , 126 , 132 ,
+  137 , 142 , 147 , 152 , 157 , 162 , 167 , 172 , 177 , 181 , 185 ,
+  190 , 194 , 198 , 202 , 206 , 209 , 213 , 216 , 220 , 223 , 226 ,
+  229 , 231 , 234 , 237 , 239 , 241 , 243 , 245 , 247 , 248 , 250 ,
+  251 , 252 , 253 , 254 , 255 , 255 , 256 , 256 , 256 ,
+: QSIN ( a -- s )   // a 0 .. 127: the first half of the circle
+    DUP 64 > IF 128 SWAP - THEN  SINS SWAP ]P @ ;
+: SIN ( a -- s )   // a 0 .. 255 a whole turn; x 256
+    255 AND  DUP 128 < IF QSIN ELSE 128 - QSIN NEGATE THEN ;
+: COS ( a -- c )  64 + SIN ;
+@shadow
+The patterns (another program may have used them: SETUP makes them
+again at each start):
+  0        the ship            1 2   the bee, two frames
+  3 4      the moth            5 6   the boss
+  7 8      the boss hit once (purple)
+  9 .. 12  a ball of fire growing, the last smoke and sparks
+  13       our shot            14    a bullet
+FIRE-CS FIREBALL  as in Lunar Lander: a disc of radius 3 + 2 f pattern
+         pixels, coloured by the distance from its middle with noise
+PATTERNS ( -- ) them all
+SINS     sin of 0 .. 90 degrees in 64 steps, x 256
+QSIN     ( a -- s ) for a 0 .. 128 (half a turn)
+SIN COS  ( a -- s ) an angle in 256ths of a turn: 0 right, 64 down,
+         128 left, 192 up (the screen's y grows downwards)
+
+@block title="Star Swarm: the panel" type=part
+// the columns 56 .. 79: the title, the numbers, the points, the keys
+: INK ( ink -- )  PANEL-P 0 PEN! ;
+: SHOW-SCORE ( -- )  PANEL-X 10 AT  $F0 INK  SCORE @ NUM 22 RJ ;
+: SHOW-HI ( -- )     PANEL-X 13 AT  $F0 INK  HI @ NUM 22 RJ ;
+: SHOW-LEVEL ( -- )  PANEL-X 16 AT  $F0 INK  LEVEL @ NUM 22 RJ ;
+: SHOW-LIVES ( -- )  PANEL-X 19 AT  $F0 INK  LIVES @ NUM 22 RJ ;
+: ADD-SCORE ( n -- )
+    SCORE +!  SHOW-SCORE
+    SCORE @ HI @ > IF SCORE @ HI ! SHOW-HI THEN
+    SCORE @ EXTRA @ < 0= IF
+      1 LIVES +!  70000 EXTRA +!  SHOW-LIVES  1760 300 SND
+    THEN ;
+: ROW-TXT ( a n row ink -- )  INK PANEL-X SWAP AT TXT ;
+: PANEL ( -- )
+    80 56 DO I T-COL LOOP
+    60 0 DO 56 I AT $F0 INK 24 BLANKS LOOP
+    $A4 PANEL-P SF PEN!  S" STAR" 64 1 BIG-TXT  S" SWARM" 63 4 BIG-TXT
+    $B0 INK  62 7 AT S" on the flo64" TXT
+    S" SCORE" 9 $A9 ROW-TXT      S" HIGH SCORE" 12 $A9 ROW-TXT
+    S" STAGE" 15 $A9 ROW-TXT     S" SHIPS" 18 $A9 ROW-TXT
+    S" POINTS   SWARM  DIVING" 23 $F4 ROW-TXT
+    S" BOSS       150     400" 25 $E7 ROW-TXT
+    S" MOTH        80     160" 27 $A1 ROW-TXT
+    S" BEE         50     100" 29 $AA ROW-TXT
+    S" A boss takes 2 hits" 31 $B0 ROW-TXT
+    S" KEYS" 40 $F4 ROW-TXT
+    S" LEFT RIGHT  A D  move" 42 $F0 ROW-TXT
+    S" SPACE UP W  fire" 43 $F0 ROW-TXT
+    S" MOUSE  move, button fire" 44 $F0 ROW-TXT
+    S" P pause     M sound" 45 $F0 ROW-TXT
+    S" ESC quit" 46 $F0 ROW-TXT
+    SHOW-SCORE SHOW-HI SHOW-LEVEL SHOW-LIVES ;
+@shadow
+INK      ( ink -- ) the panel's colours (font 0)
+SHOW-SCORE SHOW-HI SHOW-LEVEL SHOW-LIVES  the numbers (rows 10, 13,
+         16, 19), right-justified in the columns 56 .. 77
+ADD-SCORE ( n -- ) points, the high score; a new ship at EXTRA (20000,
+         then every 70000 more), with a high beep
+ROW-TXT  ( a n row ink -- ) a line of the panel from column 56: at most
+         24 characters, more would go on at the left, in the field
+PANEL    the columns 56 .. 79 made text (T-COL) and blank, STAR SWARM in
+         big letters (yellow), the labels, the table of points (the
+         swarm and diving), the keys, the numbers
+
+@block title="Star Swarm: stars" type=part
+// 48 stars fall down the field: a pixel off, a pixel on
+CREATE ST-X 48 CELLS ALLOT  CREATE ST-Y 48 CELLS ALLOT
+CREATE ST-V 48 CELLS ALLOT  CREATE ST-C 48 CELLS ALLOT
+CREATE STAR-CS  $F0 , $B0 , $80 , $A9 , $A4 , $AE ,
+: STARS-NEW ( -- )
+    0 0 448 480 0 G-RECT
+    48 0 DO
+      448 RND ST-X I ]P !  480 RND ST-Y I ]P !
+      3 RND 1+ ST-V I ]P !  STAR-CS 6 RND ]P @ ST-C I ]P !
+    LOOP ;
+: STARS ( -- )
+    48 0 DO
+      ST-X I ]P @  ST-Y I ]P @  0 P!
+      ST-V I ]P @ ST-Y I ]P +!
+      ST-Y I ]P @ 479 > IF 0 ST-Y I ]P !  448 RND ST-X I ]P ! THEN
+      ST-X I ]P @  ST-Y I ]P @  ST-C I ]P @  P!
+    LOOP ;
+: SWAY-STEP ( -- )   // the swarm sways: -24 .. 23 pixels, 256 frames
+    FRAMES @ 255 AND  DUP 127 > IF 255 SWAP - THEN  3 * 8 /  24 -
+    SWAY ! ;
+@shadow
+ST-X ST-Y ST-V ST-C  a star's place, its speed (1 .. 3 pixels a frame:
+         the near ones fall faster), its colour (STAR-CS)
+STARS-NEW the field black, 48 new stars
+STARS    each frame: every star a pixel off, down, a pixel on; at the
+         bottom it comes back at the top
+SWAY-STEP SWAY from the frame counter: a triangle wave, 256 frames
+
+@block title="Star Swarm: the swarm" type=part
+// 20 insects: 0 .. 3 bosses, 4 .. 11 moths, 12 .. 19 bees
+CREATE E-ST 20 CELLS ALLOT  CREATE E-X 20 CELLS ALLOT   // 1/256 px
+CREATE E-Y 20 CELLS ALLOT   CREATE E-A 20 CELLS ALLOT   // its way
+CREATE E-T 20 CELLS ALLOT   CREATE E-PH 20 CELLS ALLOT  // time, phase
+CREATE E-HP 20 CELLS ALLOT  CREATE E-SD 20 CELLS ALLOT  // hits, side
+VARIABLE EI   : ]E ( a -- a' )  EI @ CELLS + ;
+: KIND ( i -- k )  DUP 4 < IF DROP 2 ELSE 12 < IF 1 ELSE 0 THEN THEN ;
+: SLOT-COL ( i -- c )
+    DUP 4 < IF 2 + ELSE DUP 12 < IF 4 - ELSE 12 - THEN THEN ;
+: SLOT-ROW ( i -- r )
+    DUP 4 < IF DROP 0 ELSE 12 < IF 1 ELSE 2 THEN THEN ;
+: SLOT-XY ( i -- x y )
+    DUP SLOT-COL 40 * 84 + SWAY @ +  SWAP SLOT-ROW 36 * 64 + ;
+: EX@ ( -- x )  E-X ]E @ 8 ARSHIFT ;
+: EY@ ( -- y )  E-Y ]E @ 8 ARSHIFT ;
+: FWD ( speed -- )   // speed: 1/256 pixel a frame, along E-A
+    DUP E-A ]E @ COS * 8 ARSHIFT  E-X ]E @ +
+    4096 MAX 110336 MIN  E-X ]E !          // 16 .. 431: in the field
+    E-A ]E @ SIN * 8 ARSHIFT E-Y ]E +! ;
+: TURN ( d -- )  E-A ]E @ + 255 AND E-A ]E ! ;
+VARIABLE RATE
+: STEER ( tx ty rate -- )   // turn towards tx ty by rate
+    RATE !  EY@ -  SWAP EX@ -                     ( dy dx )
+    E-A ]E @ SIN *  SWAP E-A ]E @ COS *  SWAP -
+    0< IF RATE @ NEGATE ELSE RATE @ THEN TURN ;
+: HOME ( tx ty speed -- f )   // straight to tx ty; true: there
+    >R  EY@ -  SWAP EX@ -  SWAP                   ( dx dy )
+    2DUP DIST DUP 5 < IF DROP 2DROP R> DROP TRUE EXIT THEN
+    >R  R> R> SWAP >R                       ( dx dy speed  R: d )
+    TUCK R@ */ E-Y ]E +!  R> */ E-X ]E +!  FALSE ;
+: SETTLE ( -- )   // into its place in the swarm
+    2 E-ST ]E !  64 E-A ]E !
+    EI @ SLOT-XY 8 LSHIFT E-Y ]E !  8 LSHIFT E-X ]E ! ;
+@shadow
+An insect's state E-ST: 0 gone, 1 flying in, 2 in the swarm, 3 diving,
+4 bursting, 5 coming back from the top, 6 waiting to fly in.
+E-X E-Y  its middle in 1/256 pixel;  E-A the way it flies (256ths of a
+         turn);  E-T the frames of its phase E-PH;  E-HP its hits to go
+         (a boss 2);  E-SD the way it turns (1 clockwise, -1 back)
+EI ]E    the insect at hand; ( a -- a' ) its cell of the table a
+KIND     ( i -- k ) 0 bee, 1 moth, 2 boss
+SLOT-COL SLOT-ROW SLOT-XY  ( i -- x y ) its place in the swarm: the
+         bosses in the columns 2 .. 5 of row 0, the moths in row 1, the
+         bees in row 2; 40 pixels apart, rows 36 apart, swaying
+EX@ EY@  its middle in pixels
+FWD      ( speed -- ) a frame forward; its middle stays in x 16 .. 431,
+         as the ship's: its 32 pixels do not get into the panel
+TURN     ( d -- ) its way turned by d
+STEER    ( tx ty rate -- ) turned by rate towards tx ty: the sign of the
+         cross product (cos dy - sin dx) says on which side it lies
+HOME     ( tx ty speed -- f ) a frame straight towards tx ty at speed;
+         within 5 pixels true (the insect does not turn: no circling)
+SETTLE   in its place, state 2
+
+@block title="Star Swarm: flying" type=part
+// flying in, diving, coming back: a frame of insect EI
+CREATE ORDER  12 , 13 , 14 , 15 ,  4 , 5 , 6 , 7 ,  0 , 1 , 2 , 3 ,
+              8 , 9 , 10 , 11 ,  16 , 17 , 18 , 19 ,
+: PHASE ( n -- )  E-PH ]E !  0 E-T ]E ! ;
+: ENTER-STEP ( -- )   // state 1: down, a loop, to its place
+    1 E-T ]E +!
+    E-PH ]E @ CASE
+      0 OF 1024 FWD  E-T ]E @ 28 > IF 1 PHASE THEN ENDOF
+      1 OF E-SD ]E @ 3 * TURN  1024 FWD
+           E-T ]E @ 64 > IF 2 PHASE THEN ENDOF
+      2 OF EI @ SLOT-XY 1024 HOME IF SETTLE THEN ENDOF
+    ENDCASE ;
+VARIABLE BULLET-XT    // ( x y -- ) a bullet, set later
+: DIVE-SPEED ( -- n )  LEVEL @ 40 * 768 + 1280 MIN ;
+: DIVE-STEP ( -- )   // state 3: up and round, then at the ship
+    1 E-T ]E +!
+    E-PH ]E @ 0= IF
+      E-SD ]E @ 2* TURN  768 FWD
+      E-T ]E @ 64 > IF 1 PHASE THEN  EXIT
+    THEN
+    SHIP-X @ 560 2 STEER  DIVE-SPEED FWD
+    STAGE @ 1 = IF
+      E-T ]E @ DUP 12 = SWAP 40 = OR  EY@ 300 < AND IF
+        EX@ EY@ 10 + BULLET-XT @ EXECUTE
+      THEN
+    THEN
+    EY@ 500 > IF
+      5 E-ST ]E !  -24 256 * E-Y ]E !  EI @ SLOT-XY DROP 256 * E-X ]E !
+    THEN ;
+: RETURN-STEP ( -- )   // state 5: from the top back to its place
+    EI @ SLOT-XY 1024 HOME IF SETTLE THEN ;
+: START-ENTRY ( -- )   // state 6 ends: it flies in
+    1 E-ST ]E !  0 PHASE  64 E-A ]E !  -20 256 * E-Y ]E !
+    E-SD ]E @ 0> IF 126 ELSE 321 THEN 256 * E-X ]E ! ;
+: START-DIVE ( -- )
+    3 E-ST ]E !  0 PHASE  192 E-A ]E !
+    EX@ DUP 224 <  SWAP DUP 140 <  SWAP 307 > OR  XOR
+    IF -1 ELSE 1 THEN E-SD ]E !  1200 120 SND ;
+@shadow
+ORDER    the order they fly in: four bees, four moths, the bosses,
+         four moths, four bees; a group of four after the other
+PHASE    ( n -- ) the insect's next phase, its time 0
+ENTER-STEP  flying in (4 pixels a frame): 0 straight down from the top
+         for 28 frames, 1 three quarters of a loop (3/256 of a turn a
+         frame, 64 frames) to its group's side, 2 straight to its place
+BULLET-XT  the word that fires a bullet ( x y -- ): defined with the
+         bullets, after this block
+DIVE-SPEED ( -- n ) 3 pixels a frame, faster each stage (5 at most)
+DIVE-STEP  diving: 0 up and half a loop (START-DIVE; 64 frames, 2/256
+         of a turn a frame), 1 down towards the ship (steering 2/256 a
+         frame, aimed under it), a bullet at the frames 12 and 40 of it
+         while above y 300 (only while the game plays: STAGE 1); off
+         the bottom: back at the top above its place (state 5)
+RETURN-STEP  straight back to its place
+START-ENTRY  ( -- ) at the top: from x 126 (E-SD 1: its loop turns
+         clockwise, to the left) or x 321 (E-SD -1)
+START-DIVE ( -- ) state 3: it turns up, then away from the middle; the
+         half loop is 123 pixels wide, so without that room (x under
+         140 or over 307) towards the middle
+
+@block title="Star Swarm: insects" type=part
+// all 20 insects: a frame, their sprites, the hits
+: E-STEP ( -- )
+    E-ST ]E @ CASE
+      1 OF ENTER-STEP ENDOF
+      2 OF SETTLE ENDOF
+      3 OF DIVE-STEP ENDOF
+      4 OF 1 E-T ]E +!  E-T ]E @ 31 > IF 0 E-ST ]E ! THEN ENDOF
+      5 OF RETURN-STEP ENDOF
+      6 OF -1 E-T ]E +!  E-T ]E @ 1 < IF START-ENTRY THEN ENDOF
+    ENDCASE ;
+: INSECTS ( -- )  20 0 DO I EI !  E-STEP LOOP ;
+: COUNT-ST ( st -- n )
+    0  20 0 DO OVER E-ST I ]P @ = IF 1+ THEN LOOP NIP ;
+: LEFT ( -- n )  20 0 COUNT-ST - ;
+CREATE KPAT  1 , 3 , 5 ,
+: E-LOOK ( -- )   // sprite 10 + EI
+    EI @ 10 +
+    E-ST ]E @ DUP 0= SWAP 6 = OR IF SPRITE-OFF EXIT THEN
+    E-ST ]E @ 4 = IF E-T ]E @ 8 / 9 +
+    ELSE
+      KPAT EI @ KIND ]P @  E-HP ]E @ 1 = EI @ KIND 2 = AND IF 2 + THEN
+      FRAMES @ 16 AND IF 1+ THEN
+    THEN
+    S-ON OR S-X2 OR S-Y2 OR  OVER SPRITE-LOOK!
+    EX@ 16 -  EY@ 16 -  ROT SPRITE-XY ;
+: INSECTS-LOOK ( -- )  20 0 DO I EI ! E-LOOK LOOP ;
+CREATE PTS   50 , 80 , 150 ,    CREATE DPTS  100 , 160 , 400 ,
+: FLYING? ( -- f )
+    E-ST ]E @  DUP 1 = OVER 2 = OR  OVER 3 = OR  SWAP 5 = OR ;
+: BURST ( -- )   // insect EI hit: a boss's first hit, or it bursts
+    EI @ KIND 2 =  E-HP ]E @ 1 > AND IF
+      -1 E-HP ]E +!  900 50 SND EXIT
+    THEN
+    E-ST ]E @ 3 = IF DPTS ELSE PTS THEN EI @ KIND ]P @ ADD-SCORE
+    4 E-ST ]E !  0 E-T ]E !  300 80 SND ;
+@shadow
+E-STEP   a frame of insect EI by its state: flying in, in its place
+         (following the sway), diving, bursting (32 frames: the 4
+         patterns of the fire, 8 frames each), coming back, waiting
+INSECTS  all of them
+COUNT-ST ( st -- n ) how many are in state st;  LEFT ( -- n ) not gone
+KPAT     each kind's first pattern (bee 1, moth 3, boss 5)
+E-LOOK   its sprite (10 + EI): off when gone or waiting; bursting: the
+         fire; else its kind's pattern (a boss hit once: + 2, purple),
+         the wings' frame changing every 16 frames
+INSECTS-LOOK  all 20 sprites
+PTS DPTS the points in the swarm (or flying in) and diving
+FLYING?  ( -- f ) it can be hit: flying in, in its place, diving,
+         coming back
+BURST    hit: a boss with 2 hits to go loses one; else the points (by
+         its kind, diving or not) and it bursts (state 4)
+
+@block title="Star Swarm: ship, shots" type=part
+// the ship (sprite 1), its two shots (2 3), six bullets (4 .. 9)
+CREATE SH-X 2 CELLS ALLOT  CREATE SH-Y 2 CELLS ALLOT  // -1: none
+CREATE BU-X 6 CELLS ALLOT  CREATE BU-Y 6 CELLS ALLOT  // 1/256 px
+CREATE BU-VX 6 CELLS ALLOT CREATE BU-VY 6 CELLS ALLOT
+CREATE BU-ON 6 CELLS ALLOT   VARIABLE HX  VARIABLE HY
+: SHOTS-NONE ( -- )  2 0 DO -1 SH-Y I ]P ! LOOP ;
+: BULLETS-NONE ( -- )  6 0 DO FALSE BU-ON I ]P ! LOOP ;
+: FREE-SHOT ( -- i | -1 )
+    2 0 DO SH-Y I ]P @ 0< IF I UNLOOP EXIT THEN LOOP -1 ;
+: FIRE ( -- )   // a shot, if one of the two is free
+    FREE-SHOT DUP 0< IF DROP EXIT THEN
+    SHIP-X @ SH-X 2 PICK ]P !  SHIP-Y 12 - SH-Y ROT ]P !
+    1800 25 SND ;
+: FREE-BULLET ( -- i | -1 )
+    6 0 DO BU-ON I ]P @ 0= IF I UNLOOP EXIT THEN LOOP -1 ;
+VARIABLE BI
+: (BULLET) ( x y -- )   // a bullet from x y at the ship
+    FREE-BULLET DUP 0< IF DROP 2DROP EXIT THEN  BI !
+    TRUE BU-ON BI @ ]P !
+    DUP 8 LSHIFT BU-Y BI @ ]P !  OVER 8 LSHIFT BU-X BI @ ]P !
+    LEVEL @ 20 * 768 +  DUP BU-VY BI @ ]P !            ( x y vy )
+    SWAP SHIP-Y SWAP - 1 MAX  >R  SWAP SHIP-X @ SWAP -  SWAP R> */
+    -400 MAX 400 MIN BU-VX BI @ ]P ! ;
+' (BULLET) BULLET-XT !
+VARIABLE MX-WAS    // MOUSE-X at the last look
+: SHIP-KEYS ( -- )
+    $50 HELD? $04 HELD? OR IF -4 SHIP-X +! THEN
+    $4F HELD? $07 HELD? OR IF 4 SHIP-X +! THEN
+    MOUSE-X @ DUP MX-WAS @ <> IF DUP SHIP-X ! THEN DROP  // it moved
+    SHIP-X @ 16 MAX 431 MIN  DUP SHIP-X !  DUP MOUSE-X !  MX-WAS !
+    $2C HELD? $52 HELD? OR $1A HELD? OR  F-WAS EDGE?
+    0 MOUSE-CLICK? OR IF FIRE THEN ;
+: HIT-WHO ( -- i | -1 )   // the insect at HX HY
+    20 0 DO I EI !
+      FLYING? IF
+        EX@ HX @ - ABS 12 <  EY@ HY @ - ABS 14 < AND IF
+          I UNLOOP EXIT
+        THEN
+      THEN
+    LOOP -1 ;
+: SHOT-HIT ( s -- )   // shot s against every insect
+    DUP SH-X SWAP ]P @ HX !  DUP SH-Y SWAP ]P @ HY !
+    HIT-WHO DUP 0< IF 2DROP EXIT THEN
+    EI !  BURST  -1 SH-Y ROT ]P ! ;
+: SHOTS ( -- )
+    2 0 DO
+      SH-Y I ]P @ 0< 0= IF
+        -10 SH-Y I ]P +!
+        SH-Y I ]P @ 0< IF -1 SH-Y I ]P ! ELSE I SHOT-HIT THEN
+      THEN
+    LOOP ;
+@shadow
+SH-X SH-Y  our two shots (SH-Y -1: none), 10 pixels a frame up
+BU-X BU-Y BU-VX BU-VY BU-ON  the bullets: place and speed in 1/256
+         pixel, flying;  HX HY  the shot SHOT-HIT looks at
+SHOTS-NONE BULLETS-NONE  none of them
+The loops only find (FREE-SHOT FREE-BULLET HIT-WHO RAMMER DIVER?); what
+is done with the find comes after the loop has ended.
+FREE-SHOT FREE-BULLET ( -- i | -1 ) a free shot, bullet (-1: none)
+FIRE     ( -- ) a shot from the ship's nose, if fewer than two fly
+(BULLET) ( x y -- ) a bullet from x y (BI the free one of six): down 3
+         pixels a frame (faster each stage), sideways so that it comes
+         to the ship's x where the ship is now (at most 1.6 pixels a
+         frame); BULLET-XT holds it, for DIVE-STEP
+MX-WAS   MOUSE-X as SHIP-KEYS left it
+SHIP-KEYS  Left / A, Right / D 4 pixels a frame; the mouse moved
+         (MOUSE-X is not MX-WAS): the ship goes to its x. The ship
+         stays in 16 .. 431 and MOUSE-X is put where the ship is, so
+         keys and mouse agree. Space, Up or W fire (once a press), and
+         the left button (MOUSE-CLICK?: no click is lost between frames)
+HIT-WHO  ( -- i | -1 ) the insect at HX HY (EI set too)
+SHOT-HIT ( s -- ) shot s (its place in HX HY) within 12 pixels across
+         and 14 up or down of an insect that can be hit: it bursts (or
+         the boss is hit), the shot is gone
+SHOTS    a frame of both shots: up, off the top gone, the hits
+
+@block title="Star Swarm: sprites" type=part
+// the bullets fly; the ship hit; the sprites of a frame
+: KILL-SHIP ( -- )
+    FALSE ALIVE !  2 STAGE !  0 WAIT-T !  BULLETS-NONE  100 600 SND ;
+: BULLETS ( -- )
+    6 0 DO
+      BU-ON I ]P @ IF
+        BU-VX I ]P @ BU-X I ]P +!  BU-VY I ]P @ BU-Y I ]P +!
+        BU-Y I ]P @ 8 ARSHIFT 490 >  BU-X I ]P @ 8 ARSHIFT 439 > OR
+        IF FALSE BU-ON I ]P ! THEN
+        ALIVE @ IF
+          BU-X I ]P @ 8 ARSHIFT SHIP-X @ - ABS 8 <
+          BU-Y I ]P @ 8 ARSHIFT SHIP-Y - ABS 12 < AND IF
+            FALSE BU-ON I ]P !  KILL-SHIP
+          THEN
+        THEN
+      THEN
+    LOOP ;
+: RAMMER ( -- i | -1 )   // a diving insect on the ship
+    20 0 DO I EI !
+      E-ST ]E @ 3 = IF
+        EX@ SHIP-X @ - ABS 18 <  EY@ SHIP-Y - ABS 18 < AND IF
+          I UNLOOP EXIT
+        THEN
+      THEN
+    LOOP -1 ;
+: RAMMED ( -- )   // both burst
+    ALIVE @ 0= IF EXIT THEN
+    RAMMER DUP 0< IF DROP EXIT THEN  EI !  BURST KILL-SHIP ;
+: LOOK ( p n -- )  SWAP S-ON OR S-X2 OR S-Y2 OR  SWAP SPRITE-LOOK! ;
+: AT-SPRITE ( x y n -- )  >R 16 - SWAP 16 - SWAP R> SPRITE-XY ;
+: SHIP-LOOK ( -- )
+    ALIVE @ IF  0 1 LOOK  SHIP-X @ SHIP-Y 1 AT-SPRITE  EXIT  THEN
+    STAGE @ 2 =  WAIT-T @ 48 < AND IF
+      WAIT-T @ 12 / 9 + 1 LOOK  SHIP-X @ SHIP-Y 1 AT-SPRITE
+    ELSE 1 SPRITE-OFF THEN ;
+: SHOTS-LOOK ( -- )
+    2 0 DO
+      SH-Y I ]P @ 0< IF I 2 + SPRITE-OFF ELSE
+        13 I 2 + LOOK  SH-X I ]P @ SH-Y I ]P @ I 2 + AT-SPRITE
+      THEN
+    LOOP
+    6 0 DO
+      BU-ON I ]P @ 0= IF I 4 + SPRITE-OFF ELSE
+        14 I 4 + LOOK
+        BU-X I ]P @ 8 ARSHIFT BU-Y I ]P @ 8 ARSHIFT I 4 + AT-SPRITE
+      THEN
+    LOOP ;
+@shadow
+KILL-SHIP  the ship is hit: stage 2, no bullets, a low sound
+BULLETS  a frame of the bullets: they fly, off the bottom or at the
+         panel gone; one within 8 pixels across and 12 up or down of the
+         ship hits it
+RAMMER   ( -- i | -1 ) a diving insect within 18 pixels of the ship
+RAMMED   then both burst
+LOOK     ( p n -- ) sprite n: pattern p, on, twice as big
+AT-SPRITE ( x y n -- ) sprite n's middle at x y
+SHIP-LOOK  sprite 1: the ship; hit: the fire (4 patterns, 12 frames
+         each), then nothing
+SHOTS-LOOK  sprites 2 3 the shots, 4 .. 9 the bullets
+
+@block title="Star Swarm: stages" type=part
+// a stage, a dive now and then, the ship lost, the end
+: NEW-STAGE ( -- )   // 20 insects wait to fly in, group by group
+    1 LEVEL +!  SHOW-LEVEL  SHOTS-NONE BULLETS-NONE
+    20 0 DO
+      ORDER I ]P @ EI !  6 E-ST ]E !
+      I 4 / 90 *  I 3 AND 8 * +  30 + E-T ]E !
+      I 4 / 1 AND IF -1 ELSE 1 THEN E-SD ]E !
+      EI @ KIND 2 = IF 2 ELSE 1 THEN E-HP ]E !
+    LOOP
+    UNSAY  S" STAGE" 22 $E7 BIG-MSG
+    M0 S" STAGE " M+ LEVEL @ M#  M$ 25 $F0 SAY
+    0 STAGE !  0 WAIT-T !  90 DIVE-T ! ;
+: DIVER? ( -- f )   // EI one in its place (8 tries)
+    8 0 DO
+      20 RND EI !  E-ST ]E @ 2 = IF TRUE UNLOOP EXIT THEN
+    LOOP FALSE ;
+: DIVE ( -- )   // now and then one of the swarm dives
+    -1 DIVE-T +!  DIVE-T @ 0> IF EXIT THEN
+    110 LEVEL @ 12 * - 30 MAX  40 RND + DIVE-T !
+    DIVER? IF START-DIVE THEN ;
+: CALM ( -- )   // the divers back at the top, to their places
+    20 0 DO I EI !  E-ST ]E @ 3 = IF
+      5 E-ST ]E !  -24 256 * E-Y ]E !
+    THEN LOOP ;
+: GAME-END ( -- )
+    S" GAME OVER" 24 $A1 BIG-MSG  392 800 SND  3 STAGE !  0 WAIT-T ! ;
+: PLAY-STEP ( -- )   // stage 1
+    SHIP-KEYS SHOTS BULLETS RAMMED DIVE
+    LEFT 0= IF
+      S" STAGE CLEARED" 26 $E7 SAY  5 STAGE !  0 WAIT-T !
+    THEN ;
+: STEP ( -- )
+    1 WAIT-T +!  SWAY-STEP STARS INSECTS
+    STAGE @ CASE
+      0 OF SHIP-KEYS SHOTS  WAIT-T @ 120 > IF UNSAY 1 STAGE ! THEN ENDOF
+      1 OF PLAY-STEP ENDOF
+      2 OF SHOTS  WAIT-T @ 100 > IF
+             -1 LIVES +!  SHOW-LIVES
+             LIVES @ 1 < IF GAME-END ELSE
+               CALM  S" READY" 24 $A4 BIG-MSG  4 STAGE !  0 WAIT-T !
+             THEN
+           THEN ENDOF
+      3 OF WAIT-T @ 240 > IF TRUE GAME-OVER ! THEN ENDOF
+      4 OF WAIT-T @ 90 > IF
+             UNSAY  224 SHIP-X !  TRUE ALIVE !  1 STAGE !
+           THEN ENDOF
+      5 OF WAIT-T @ 100 > IF NEW-STAGE THEN ENDOF
+    ENDCASE ;
+@shadow
+NEW-STAGE  the next stage: the 20 insects wait (state 6) in ORDER, a
+          group of four every 90 frames, 8 frames apart in a group;
+          the groups come from the left and the right in turn; STAGE in
+          big letters (they have no digits), "STAGE n" under it; stage 0
+DIVER?    ( -- f ) EI an insect in its place: 8 random tries
+DIVE      every 110 - 12 x the stage frames (30 at least) and 0 .. 39 at
+          random, one of the swarm dives (8 tries to find one in its
+          place); the first 1.5 seconds after the stage starts, also
+          while later groups still fly in
+CALM      the ship lost: the divers go back to their places
+GAME-END  GAME OVER; stage 3
+PLAY-STEP the ship, the shots, the bullets, the rams, the dives; no
+          insect left: STAGE CLEARED, stage 5
+STEP      the stars, the sway, the insects in every stage; then:
+  0 the stage's start   STAGE n, 2 seconds (the insects fly in, the
+                        ship can move and fire)
+  1 playing             PLAY-STEP
+  2 the ship hit        its fire; after 100 frames a ship less: none
+                        left, GAME OVER; else the divers sent back,
+                        READY
+  3 game over           4 seconds, then GAME ends
+  4 ready               1.5 seconds, then a new ship in the middle
+  5 the stage cleared   100 frames, then the next stage
+
+@block title="Star Swarm: the game" type=part
+// the keys, the frame, a game, the start: SWARM
+: CONTROLS ( -- )   // ESC, P and M; the typed characters dropped
+    DRAIN  $29 HELD? IF TRUE QUIT? ! THEN
+    $13 P-WAS PRESSED? IF
+      PAUSED @ 0= DUP PAUSED !
+      IF S" PAUSED" 30 $F4 SAY ELSE 56 0 DO I 30 G-XY LOOP THEN
+    THEN
+    $10 M-WAS PRESSED? IF MUTE @ 0= MUTE ! THEN ;
+: FRAME ( -- )   // the sprites first: the table is copied at line 522
+    FRAME-WAIT
+    PAUSED @ 0= IF SHIP-LOOK SHOTS-LOOK INSECTS-LOOK THEN
+    CONTROLS  PAUSED @ 0= IF STEP THEN ;
+: NONE ( -- )  20 0 DO 0 E-ST I ]P ! LOOP  SHOTS-NONE BULLETS-NONE ;
+: NEW-GAME ( -- )
+    FRAMES @ SEED !  0 SCORE !  3 LIVES !  0 LEVEL !  20000 EXTRA !
+    FALSE GAME-OVER !  FALSE PAUSED !  SHOW-SCORE SHOW-LIVES
+    224 SHIP-X !  TRUE ALIVE !  TRUE F-WAS !  NONE  NEW-STAGE
+    MOUSE-X @ MX-WAS !  0 MOUSE-CLICK? DROP ;
+: GAME ( -- )
+    NEW-GAME
+    BEGIN FRAME  GAME-OVER @ QUIT? @ OR UNTIL
+    SOUND-OFF ;
+: ATTRACT ( -- f )   // true: Space or Enter, a game; false: ESC
+    QUIT? @ IF FALSE EXIT THEN
+    S" PRESS SPACE OR CLICK" 30 $F4 SAY  TRUE GO-WAS !
+    0 MOUSE-CLICK? DROP
+    BEGIN FRAME-WAIT DRAIN  STARS
+      $29 HELD? IF FALSE EXIT THEN
+      GO-KEY? GO-WAS EDGE?  0 MOUSE-CLICK? OR IF TRUE EXIT THEN
+    AGAIN ;
+: SETUP ( -- )
+    SPRITES-OFF  MOUSE-ON MOUSE-HIDE  0 60 TEXT-WINDOW CLS  GRAPHIC
+    GLYPHS PATTERNS  FRAMES @ SEED !
+    FALSE QUIT? !  FALSE PAUSED !  0 SCORE !  3 LIVES !  1 LEVEL !
+    FALSE ALIVE !  NONE  STARS-NEW PANEL
+    S" STAR" 18 $A4 BIG-MSG  S" SWARM" 21 $A4 BIG-MSG ;
+: (SWARM) ( -- )  SETUP  BEGIN ATTRACT WHILE UNSAY GAME REPEAT ;
+: END-GAME ( -- )
+    SPRITES-OFF SPRITES-SHOW MOUSE-OFF SOUND-OFF DRAIN
+    TEXT 0 60 TEXT-WINDOW CLS ;
+
+FORTH-WORDLIST SET-CURRENT      // SWARM into FORTH
+: SWARM ( -- )   // the game; ESC ends it, the screen text again
+    SCREEN32  ['] (SWARM) CATCH  END-GAME  SCREEN-BACK  THROW ;
+ONLY FORTH DEFINITIONS
+SWARM
+@shadow
+CONTROLS  every frame: ESC ends, P pauses (PAUSED over the field;
+          again: that row's blocks of the field graphics again), M
+          switches the sound off and on; the typed characters dropped
+FRAME     wait for the frame (line 480), at once the sprites of the
+          ship, the shots, the bullets, the insects as the last step
+          left them, then one step of the game. The sprite table is
+          copied at line 522, 1.3 ms after the frame interrupt, and
+          only while HOLD is 0: a step held between SPRITES-HOLD and
+          SPRITES-SHOW that takes longer (the shots' hits, the dives)
+          missed the copy in every frame, and the sprites froze while
+          the game went on. No HOLD here: a late sprite shows a frame
+          later
+NONE      no insects, no shots, no bullets
+NEW-GAME  the score 0, 3 ships, a new ship at 20000, stage 1
+GAME      frames until the game is over (or ESC)
+ATTRACT   ( -- f ) "PRESS SPACE OR CLICK" over the field, the stars
+          falling; Space, Enter or the left button start a game
+SETUP     the screen: the field graphics with its stars, the panel text,
+          font 5, the patterns, the title over the field; the mouse
+          followed (MOUSE-ON: it also sets how far MOUSE-X goes), its
+          pointer hidden (MOUSE-HIDE): the ship is the pointer
+END-GAME  no sprites (SPRITES-SHOW: after an error in a FRAME the table
+          may still be held), the mouse not followed, no sound, the
+          screen all text, blank
+SWARM     in FORTH: the game, round and round; whatever happens (an
+          error too) the screen is text after it. The block's last line
+          starts it: 1800 LOAD loads the game and runs it.

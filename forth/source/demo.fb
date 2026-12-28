@@ -1,0 +1,476 @@
+demo.fb: the flo64 demo, its graphics and text mixed in blocks of 8 x 8.
+
+  make blocks FB=source/demo.fb FIRST=1024 PORT=COM4
+  on the board:  1024 RECEIVE   then  1024 LOAD   (loads it and starts it)
+
+Nine pictures: the title, the palette, lines, circles, boxes, the screen
+split (graphics above, a text window below that scrolls in hardware),
+sprites (24 flying, the mouse's pointer, collisions), the two layers
+(graphics over text, letters over graphics), and the 8 x 8 blocks
+switched between text and graphics, then from the start again: it runs
+until ESC. A key: the next picture. DEMO starts it again. Its words are
+in the vocabulary DEMOS (ALSO DEMOS finds them), DEMO itself in FORTH.
+
+These lines, before the first @block, are a comment: they stay on the PC.
+
+@block title="flo64 demo" type=app
+// flo64 demo: the vocabulary, the variables, waiting for the frames
+[DEFINED] DEMO [IF] DEMO \\S [THEN]       // loaded: only started
+DECIMAL
+VOCABULARY DEMOS
+[UNDEFINED] FLO32 [IF] 1080 LOAD [THEN]
+ALSO FLO32 ALSO DEMOS DEFINITIONS
+
+VARIABLE D-QUIT   VARIABLE D-SKIP   VARIABLE SEED
+VARIABLE TX  VARIABLE TY  VARIABLE TI  VARIABLE TP     // the text
+VARIABLE K   VARIABLE LC  VARIABLE LN
+VARIABLE CX  VARIABLE CY  VARIABLE CC                   // a circle
+VARIABLE VX  VARIABLE VY  VARIABLE VD
+VARIABLE BX  VARIABLE BY  VARIABLE DX  VARIABLE DY      // the ball
+
+: D-KEY? ( -- f )   // a key? then it is taken; ESC: the end
+    KEY? DUP IF DROP EKEY 27 = IF TRUE D-QUIT ! THEN TRUE THEN ;
+: TICK ( n -- )     // wait n frames (60 a second), less after a key
+    D-SKIP @ IF DROP EXIT THEN
+    FRAMES @ +
+    BEGIN
+        PAUSE D-KEY? IF TRUE D-SKIP ! THEN
+        D-SKIP @  FRAMES @ 2 PICK - 0>=  OR
+    UNTIL DROP ;
+: SKIP? ( -- f )  D-SKIP @ ;
+: PACE ( i -- )  3 AND 0= IF 1 TICK THEN ;   // a frame each 4th
+: RND ( n -- u )   // a random number 0 .. n-1
+    SEED @ 1103515245 * 12345 + DUP SEED !
+    15 RSHIFT 65535 AND SWAP MOD ;
+@shadow
+The first line guards the app: when DEMO is there already (the app
+is loaded), a second LOAD only starts it (\\S: no more of the LOAD).
+
+the flo64 demo: block 1024 starts it, LOAD goes on with 1026, 1028, ...
+
+VOCABULARY DEMOS: the demo's words, apart from FORTH's; ALSO SYSTEM
+for FRAMES, the frame counter (60 a second) of the vertical sync.
+
+D-QUIT   ESC was pressed: no more pictures
+D-SKIP   a key was pressed: this picture ends (its loops LEAVE)
+D-KEY?   ( -- f ) a key? it is taken (EKEY), ESC sets D-QUIT
+TICK     ( n -- ) waits for n frames: the drawing goes in step with the
+         screen; a key ends the wait (and every one after it in the
+         picture)
+SKIP?    ( -- f ) the picture is to end
+PACE     ( i -- ) a frame every 4th i: the drawing can be watched
+RND      ( n -- u ) a random number 0 .. n-1 (a linear congruential
+         generator; DEMO seeds it from FRAMES)
+
+@block title="flo64 demo: drawing" type=part
+// drawing: text in its colours, areas of blocks (the rectangles are
+// FORTH's: P-RECT the outline, G-RECT filled, both x y w h colour)
+: INK ( ink paper -- )  TP ! TI ! ;
+: AT ( col row -- )  TY ! TX ! ;
+: CH ( c -- )  TY @ TX @ TI @ TP @ T!  1 TX +! ;
+: TXT ( a n -- )  0 ?DO DUP I + C@ CH LOOP DROP ;
+: CTR ( a n row -- )  OVER 2/ 40 SWAP - SWAP AT TXT ;  // centred
+: CELL ( c -- x )   // a text cell: c in the colours of INK (as T!)
+    COLOURS @ $FF00 AND OR  TP @ 255 AND 16 LSHIFT OR
+    TI @ 24 LSHIFT OR ;
+: BLANKS ( col row w h -- )   // spaces in the colours of INK
+    0 ?DO 2 PICK 2 PICK I + TEXT-CELL  OVER 0 ?DO
+        BL CELL OVER W!  4 + LOOP DROP LOOP DROP 2DROP ;
+: T-AREA ( col row w h -- )   // these blocks show text
+    0 ?DO DUP 0 ?DO 2 PICK I + 2 PICK J + T-XY LOOP LOOP
+    DROP 2DROP ;
+: LABEL ( a n -- )   // the bottom row: text, white on dark grey
+    59 T-ROW  $F0 $30 INK  0 59 80 1 BLANKS  59 CTR ;
+: FRESH ( -- )   // a new picture: all graphics, black, no text
+    FALSE D-SKIP !  0 LAYER  0 60 TEXT-WINDOW  CLS CLG  GRAPHIC ;
+: COL+ ( -- c )  LC @ 1+ DUP LC !  240 MOD 16 + ;
+@shadow
+The rectangles are FORTH's own words: P-RECT ( x y w h c -- ) the
+outline, G-RECT ( x y w h c -- ) filled (by the blitter: the pixels
+are bytes at PIXEL-RAM, 640 a row); both leave
+out what is off the screen.
+INK      ( ink paper -- ) the colours for CH (palette numbers)
+AT       ( col row -- ) where CH writes next
+CH       ( c -- ) a character there, in the colours of INK (T!)
+TXT      ( a n -- ) a string with CH
+CTR      ( a n row -- ) a string centred in a row
+CELL     ( c -- x ) a text cell: c, the font (COLOURS), the paper
+         and the ink of INK, as T! writes it
+BLANKS   ( col row w h -- ) an area of spaces in the colours of INK:
+         a loop over the rows' text cells (TEXT-CELL); FRESH left the
+         text window unscrolled, so a row there is the row the screen
+         shows, as for T!
+T-AREA   ( col row w h -- ) an area of 8 x 8 blocks shows text (T-XY);
+         the rest of the screen stays graphics
+LABEL    ( a n -- ) the bottom row text, the string in it
+FRESH    ( -- ) a new picture: the text window all 60 rows, text and
+         pixels blank, then every block graphics (last: CLS makes
+         the blocks text)
+COL+     ( -- c ) the next colour (16 .. 255: all but the blacks)
+
+The palette: colour $VH has the brightness V and the hue H: 0 grey, 1
+red, 4 yellow, 7 green, 9 cyan, 12 blue, 14 magenta; V 10 is the pure
+colour, above it is paler. $00 transparent, $0F black, $F0 white.
+
+@block title="flo64 demo: circles, title" type=part
+// circles (the midpoint algorithm), the title picture
+: PLOT ( dx dy -- )  CY @ + SWAP CX @ + SWAP CC @ P! ;
+: 4P ( x y -- )   // the four mirror images of a point
+    2DUP PLOT  2DUP NEGATE PLOT
+    2DUP SWAP NEGATE SWAP PLOT  SWAP NEGATE SWAP NEGATE PLOT ;
+: 8P ( x y -- )  2DUP 4P SWAP 4P ;
+: CIRCLE ( xc yc r c -- )
+    CC ! ROT CX ! SWAP CY !
+    DUP VY !  0 VX !  1 SWAP - VD !
+    BEGIN VX @ VY @ <= WHILE
+        VX @ VY @ 8P
+        VD @ 0< IF
+            VX @ 2* 3 + VD +!
+        ELSE
+            VX @ VY @ - 2* 5 + VD +!  -1 VY +!
+        THEN
+        1 VX +!
+    REPEAT ;
+
+: S-TITLE ( -- )
+    FRESH
+    60 0 DO   // 60 rectangles, one inside the other
+        I 4 * K !  K @ K @ 640 K @ 2* - 480 K @ 2* -
+        I 15 MOD $A1 + P-RECT
+        1 TICK  SKIP? IF LEAVE THEN
+    LOOP
+    12 19 56 22 T-AREA  0 0 INK 12 19 56 22 BLANKS
+    $E4 0 INK  S" f l o 6 4" 22 CTR
+    $F0 0 INK
+    S" a 64-bit computer of its own, on a Tang Console" 25 CTR
+    $CA 0 INK
+    S" 640 x 480 pixels, 256 colours, 80 x 60 characters" 27 CTR
+    S" text and graphics mixed, in blocks of 8 x 8 pixels" 28 CTR
+    $D6 0 INK
+    S" written in FORTH: source blocks 1024 .. on the card" 32 CTR
+    S" (these letters are text blocks inside the picture)" 33 CTR
+    $70 0 INK  S" a key: the next picture      ESC: the end" 38 CTR
+    600 TICK ;
+@shadow
+PLOT     ( dx dy -- ) the point at CX + dx, CY + dy in the colour CC
+4P 8P    the points of a circle mirrored into its 4 / 8 parts
+CIRCLE   ( xc yc r c -- ) a circle: the midpoint algorithm walks one
+         eighth of it (x from 0 up to y), VD the error term, 8P draws
+         the other seven parts; P! leaves out what is off the screen
+
+S-TITLE  the title: 60 rectangles drawn one a frame (P-RECT), then
+         an area of 56 x 22 blocks in the middle made text (T-AREA)
+         and written in colours (T!): the letters lie
+         inside the picture, which goes on around them
+
+@block title="flo64 demo: palette, lines" type=part
+// the palette, the lines
+: SWATCH ( i j -- )   // colour 16 j + i as a box of 36 x 24
+    2DUP 16 * + >R  SWAP 40 * 2 +  SWAP 27 * 48 +  36 24 R> G-RECT ;
+: S-PALETTE ( -- )
+    FRESH  0 0 80 6 T-AREA
+    $F0 0 INK  S" the palette: 256 colours" 1 CTR
+    $B0 0 INK
+    S" down: the brightness (the high 4 bits)" 3 CTR
+    S" across: the hue (the low 4 bits), first the greys" 4 CTR
+    16 0 DO
+        16 0 DO I J SWATCH LOOP
+        1 TICK  SKIP? IF LEAVE THEN
+    LOOP
+    400 TICK ;
+
+: RAY ( x y -- )  >R >R 320 236 R> R> COL+ P-LINE ;  // from the middle
+: S-LINES ( -- )
+    FRESH  S" lines: P-LINE draws any slope (Bresenham)" LABEL
+    80 0 DO I 8 * 0 RAY        I PACE  SKIP? IF LEAVE THEN LOOP
+    59 0 DO 639 I 8 * RAY      I PACE  SKIP? IF LEAVE THEN LOOP
+    80 0 DO 632 I 8 * - 471 RAY  I PACE  SKIP? IF LEAVE THEN LOOP
+    59 0 DO 0 464 I 8 * - RAY  I PACE  SKIP? IF LEAVE THEN LOOP
+    400 TICK ;
+@shadow
+SWATCH     ( i j -- ) one colour of the palette as a box, in a grid
+           of 16 x 16 below the text rows
+S-PALETTE  the palette: the rows 0 .. 5 text (T-AREA), the rest the
+           256 colours, a row of 16 a frame
+
+RAY        ( x y -- ) a line from the middle to x y, the next colour
+S-LINES    rays to every 8th point of the edge, 4 a frame, all the
+           colours in turn; the bottom row is text (LABEL)
+
+@block title="flo64 demo: circles, boxes" type=part
+// random circles and boxes
+: S-CIRCLES ( -- )
+    FRESH
+    S" circles: the midpoint algorithm, a P! for each point" LABEL
+    300 0 DO
+        640 RND  472 RND  110 RND 6 +  240 RND 16 +  CIRCLE
+        I 1 AND IF 1 TICK THEN  SKIP? IF LEAVE THEN
+    LOOP
+    300 TICK ;
+: S-BOXES ( -- )
+    FRESH  S" boxes: G-RECT fills them, P-RECT draws the outlines" LABEL
+    600 0 DO
+        640 RND  472 RND  48 RND 4 +  36 RND 4 +  256 RND
+        I 3 AND IF G-RECT ELSE P-RECT THEN
+        I PACE  SKIP? IF LEAVE THEN
+    LOOP
+    300 TICK ;
+@shadow
+S-CIRCLES  300 circles at random, 2 a frame: CIRCLE ( xc yc r c )
+S-BOXES    600 boxes at random, 4 a frame: 3 of 4 filled (G-RECT),
+           the 4th an outline (P-RECT); what lies past the edge is
+           left out
+
+@block title="flo64 demo: split screen" type=part
+// graphics above, a text window below that scrolls in hardware
+: STEP-X ( -- )
+    BX @ DX @ +  DUP 8 < OVER 607 > OR IF
+        DROP DX @ NEGATE DX !  BX @ DX @ +
+    THEN BX ! ;
+: STEP-Y ( -- )
+    BY @ DY @ +  DUP 8 < OVER 287 > OR IF
+        DROP DY @ NEGATE DY !  BY @ DY @ +
+    THEN BY ! ;
+: S-SPLIT ( -- )
+    FRESH  40 20 T-WINDOW     // rows 40 .. 59 text, the window
+    0 0 640 320 $A6 P-RECT     // around the picture (rows 0 .. 39)
+    100 BX !  50 BY !  3 DX !  2 DY !  0 LN !
+    1200 0 DO
+        BX @ BY @ 24 24 0 G-RECT  STEP-X STEP-Y
+        BX @ BY @ 24 24 I 240 MOD 16 + G-RECT
+        I 30 MOD 0= IF
+            CR ." line " LN @ .  1 LN +!
+            ." : rows 40 .. 59 scroll in hardware, the picture stays"
+        THEN
+        1 TICK  SKIP? IF LEAVE THEN
+    LOOP ;
+@shadow
+STEP-X STEP-Y  the ball moves on by DX, DY; at an edge it turns back
+S-SPLIT  T-WINDOW makes the rows 40 .. 59 text and the text window,
+         the rows above graphics: a ball bounces in the picture, a
+         frame at a time (erased, moved, drawn), while CR and ." write
+         lines into the window, which scrolls: the video unit's SCROLL
+         register moves it, no text is copied, and the graphics above
+         do not move
+
+@block title="flo64 demo: sprite patterns" type=part
+// sprites: their patterns, drawn pixel by pixel (PATTERN-PIXEL!)
+CREATE SPX 32 CELLS ALLOT   CREATE SPY 32 CELLS ALLOT   // places
+CREATE SVX 32 CELLS ALLOT   CREATE SVY 32 CELLS ALLOT   // speeds
+CREATE HUES  $A1 , $A7 , $AC , $A4 , $AE , $A9 ,  // red green blue ...
+: SQ ( n -- n*n )  DUP * ;
+: BALL-PIX ( c col row -- colour )   // a pixel of a ball of colour c
+    2* 15 - SWAP 2* 15 -                          ( c dy dx )
+    2DUP 6 + SQ SWAP 6 + SQ + 12 < IF 2DROP DROP $F0 EXIT THEN // shine
+    SQ SWAP SQ +                                  ( c d )
+    DUP 225 < 0= IF 2DROP 0 EXIT THEN             // outside: clear
+    170 > IF DROP $0F THEN ;                       // the rim: black
+: BALL ( c p -- )   // a ball of colour c into pattern p
+    16 0 DO 16 0 DO
+        OVER I J BALL-PIX  I J 3 PICK PATTERN-PIXEL!
+    LOOP LOOP 2DROP ;
+: ROCKET ( p -- )   // a rocket flying right into pattern p
+    >R  0 R@ PATTERN-FILL
+    S"   ++++"            4 R@ (PROW)
+    S"  +####++"          5 R@ (PROW)
+    S" +#########++"      6 R@ (PROW)
+    S" +############+"    7 R@ (PROW)
+    S" +############+"    8 R@ (PROW)
+    S" +#########++"      9 R@ (PROW)
+    S"  +####++"         10 R@ (PROW)
+    S"   ++++"           11 R@ (PROW)
+    $A2 0 7 R@ PATTERN-PIXEL!  $A2 0 8 R@ PATTERN-PIXEL!   // flame
+    $A4 0 6 R@ PATTERN-PIXEL!  $A4 0 9 R@ PATTERN-PIXEL!
+    R> DROP ;
+: SPEED ( -- v )  7 RND 3 -  ?DUP 0= IF 2 THEN ;   // -3 .. 3, not 0
+: SP-SETUP ( -- )   // sprites 1 .. 20 balls (1 .. 4 big), 21 .. 24
+    6 0 DO I CELLS HUES + @ I 1+ BALL LOOP  7 ROCKET   // rockets
+    25 1 DO
+        592 RND I CELLS SPX + !   424 RND I CELLS SPY + !
+        SPEED I CELLS SVX + !     SPEED I CELLS SVY + !
+        0 0  I 21 < IF I 6 MOD 1+ ELSE 7 THEN  I SPRITE
+        I 5 < IF S-X2 S-Y2 OR I SPRITE-SET THEN
+        I 20 > IF 0 I CELLS SVY + ! THEN      // rockets fly level
+    LOOP ;
+@shadow
+The sprites (../display/sprites.v): 32 of 16 x 16 pixels in hardware,
+over the text and the graphics, a byte a pixel (0 transparent), 64
+patterns; sprite 0 is in front, and after MOUSE-ON it is the mouse's
+pointer.
+
+SPX SPY  the sprites' places (x y of the top left corner), a cell each
+SVX SVY  their speeds, pixels a frame
+HUES     the six colours of the balls (patterns 1 .. 6)
+BALL-PIX ( c col row -- colour ) a ball's pixel: inside the circle of
+         radius 7.5 colour c, its rim black ($0F), a white shine up on
+         the left, outside 0 (transparent)
+BALL     ( c p -- ) a ball into pattern p, pixel by pixel
+ROCKET   ( p -- ) a rocket into pattern p with (PROW) (the strings:
+         # white, + black), and an orange and yellow flame
+SPEED    ( -- v ) a random speed, -3 .. 3 but not 0
+SP-SETUP the patterns, then sprites 1 .. 24 at random places with
+         random speeds: balls 1 .. 20 (1 .. 4 twice as big: S-X2
+         S-Y2), rockets 21 .. 24
+
+@block title="flo64 demo: sprites" type=part
+// sprites flying, the mouse's pointer, collisions
+: BOUNCE ( a va lim -- )   // a place on by its speed (at va), turned
+    >R OVER @ OVER @ +  DUP 0< OVER R> > OR IF    // back at 0 and lim
+        DROP DUP @ NEGATE OVER !  OVER @ OVER @ +
+    THEN  NIP SWAP ! ;
+: SP-STEP ( n -- )   // sprite n one frame on
+    DUP CELLS >R
+    R@ SPX +  R@ SVX +  608 BOUNCE
+    R@ SPY +  R@ SVY +  440 BOUNCE  R> DROP
+    DUP 20 > IF                     // a rocket looks where it flies
+        DUP CELLS SVX + @ 0< IF S-HFLIP OVER SPRITE-SET
+        ELSE S-HFLIP OVER SPRITE-CLEAR THEN
+    THEN
+    DUP CELLS SPX + @  OVER CELLS SPY + @  ROT SPRITE-XY ;
+: RECOLOUR ( ss -- )   // a ball that touched a sprite: the next colour
+    21 1 DO
+        DUP 1 I LSHIFT AND IF
+            I SPRITE-LOOK@ 31 AND 6 MOD 1+  I SPRITE-PATTERN
+        THEN
+    LOOP DROP ;
+: S-SPRITES ( -- )
+    FRESH
+    S" sprites: 32 of 16 x 16 in hardware; sprite 0 is the mouse" LABEL
+    300 0 DO 640 RND 472 RND 15 RND 1+ 16 * P! LOOP   // stars
+    20 20 40 7 T-AREA  $F0 $5E INK  20 20 40 7 BLANKS     // a text box
+    S" balls that touch change their colour" 22 CTR
+    S" they fly in front of text and pixels" 24 CTR
+    MOUSE-ON  SP-SETUP  COLLISIONS 2DROP
+    1200 0 DO
+        25 1 DO I SP-STEP LOOP      // all of them, between two frames
+        COLLISIONS DROP RECOLOUR
+        1 TICK  SKIP? IF LEAVE THEN
+    LOOP
+    SPRITES-OFF  MOUSE-OFF ;
+@shadow
+BOUNCE   ( a va lim -- ) the place at a on by the speed at va; past 0
+         or lim the speed turns round and the place goes the other way
+SP-STEP  ( n -- ) sprite n one frame on: x 0 .. 608, y 0 .. 440; a
+         rocket (21 .. 24) flipped (S-HFLIP) when it flies left; then
+         SPRITE-XY. The hardware takes the whole sprite table in the
+         vertical blank (line 522), so all 24 move in the same frame
+RECOLOUR ( ss -- ) the balls whose bit is in ss (COLLISIONS: they
+         touched another sprite, the mouse's pointer too) get the next
+         of the six patterns
+S-SPRITES  stars (P!) and a text box (T-AREA) under them, the mouse
+         on (MOUSE-ON: sprite 0 an arrow), 24 sprites flying for 20 s:
+         each frame they move (SP-STEP), the collisions of the frame
+         before recolour the balls, then 1 TICK waits for the next
+         frame. At the end all sprites off, the mouse too.
+
+@block title="flo64 demo: layers" type=part
+// two layers: each text cell says how it mixes with the graphics
+: UNDER ( -- )   // rows 0 .. 58: text under the graphics (LAYER 2)
+    2 LAYER  59 0 DO
+        I 15 MOD $C1 + 0 INK  0 I AT
+        8 0 DO S" LAYER TWO " TXT LOOP
+    LOOP  0 LAYER ;
+: IN-FRONT ( -- )   // letters over the graphics (LAYER 3)
+    3 LAYER
+    $F0 0 INK  S"  LAYER 3: this is in front of the graphics " 18 CTR
+    $E4 0 INK  BLINK
+    S"  this blinks: the graphics show through " 22 CTR
+    -BLINK  0 LAYER ;
+: BOX-AT ( c -- )  >R  BX @ BY @ 96 72 R> G-RECT ;
+$AB CONSTANT GLASS      // the box's colour: its alpha changes
+: SHADOWS ( -- )   // the 15 blacks $01 .. $0F, darker and darker
+    16 1 DO  I 40 * 8 -  400 32 48 I G-RECT  LOOP ;
+: S-LAYERS ( -- )
+    FRESH  UNDER  IN-FRONT  SHADOWS
+    S" the box's alpha goes 0 .. 255; below, the colours 1 .. 15" LABEL
+    100 BX !  50 BY !  3 DX !  2 DY !
+    1200 0 DO
+        I 511 AND DUP 255 > IF 511 SWAP - THEN GLASS ALPHA!
+        0 BOX-AT  STEP-X STEP-Y  GLASS BOX-AT
+        1 TICK  SKIP? IF LEAVE THEN
+    LOOP ;
+@shadow
+A text cell has a LAYER, bits 13 .. 12 of its word: 0 the text alone,
+1 the graphics alone, 2 the graphics over the text, 3 the ink over the
+graphics, the paper behind them. In 2 and 3 a pixel is mixed with what
+is behind it by its colour's alpha: 0 transparent, 255 solid.
+LAYER ( n -- ) chooses it for what is written from then on.
+
+UNDER    every row but the last full of text, LAYER 2; the pixels are
+         all 0 (FRESH), so all of it shows
+IN-FRONT two lines of LAYER 3; the second blinks, and while it is
+         hidden the graphics show in its place
+BOX-AT   ( c -- ) a box of colour c at the ball's place (BX BY,
+         moved by STEP-X STEP-Y of the split screen)
+SHADOWS  $01 .. $0F are blacks with the alpha 17, 34, .. 255: the
+         text under them gets darker
+S-LAYERS the box is a glass: ALPHA! changes its colour's alpha each
+         frame, no pixel is drawn for that. It is erased with colour 0
+         (alpha 0): the text is there again, not written a second time
+
+@block title="flo64 demo: blocks, DEMO" type=part
+// every 8 x 8 block text or graphics, both kept; DEMO
+// layer 2, behind the graphics: here they are nowhere transparent
+: G-XY ( col row -- )  2 -ROT LAYER-XY ;
+: G-COL ( col -- )  60 0 DO DUP I G-XY LOOP DROP ;
+: TEXT-FILL ( -- )   // every text cell, while the blocks show pixels
+    2 LAYER  60 0 DO
+        0 I AT  I 15 MOD $A1 + 0 INK
+        80 0 DO S" flo64 " DROP I 6 MOD + C@ CH LOOP
+    LOOP  0 LAYER ;
+: CHECKER ( phase -- )   // squares of 4 x 4 blocks, text or graphics
+    59 0 DO 80 0 DO
+        I 4 / J 4 / + OVER + 1 AND IF I J T-XY ELSE I J G-XY THEN
+    LOOP LOOP DROP ;
+: S-BLOCKS ( -- )
+    FRESH
+    12 0 DO
+        16 0 DO I 40 * J 40 * 40 40 I J 7 * + 240 MOD 16 + G-RECT LOOP
+        1 TICK  SKIP? IF LEAVE THEN
+    LOOP
+    TEXT-FILL
+    S" each 8 x 8 block shows text or pixels; both are kept" LABEL
+    60 TICK
+    80 0 DO I T-COL  1 TICK  SKIP? IF LEAVE THEN LOOP  60 TICK
+    80 0 DO I G-COL  1 TICK  SKIP? IF LEAVE THEN LOOP  59 T-ROW
+    8 0 DO I CHECKER  30 TICK  SKIP? IF LEAVE THEN LOOP
+    200 TICK ;
+: S-END ( -- )
+    SPRITES-OFF MOUSE-OFF  GLASS DUP 1+ PAL-START
+    TEXT 0 60 TEXT-WINDOW CLS ;
+: SCENE ( xt -- )  D-QUIT @ IF DROP ELSE EXECUTE THEN ;
+: (DEMO) ( -- )   // the pictures, again and again until ESC
+    FALSE D-QUIT !  FRAMES @ SEED !
+    BEGIN
+        ['] S-TITLE SCENE  ['] S-PALETTE SCENE  ['] S-LINES SCENE
+        ['] S-CIRCLES SCENE  ['] S-BOXES SCENE  ['] S-SPLIT SCENE
+        ['] S-SPRITES SCENE  ['] S-LAYERS SCENE
+        ['] S-BLOCKS SCENE
+    D-QUIT @ UNTIL ;
+
+FORTH-WORDLIST SET-CURRENT      // DEMO into FORTH, DEMOS searched
+: DEMO ( -- )   // the demo; ESC ends it; the screen is text after it
+    SCREEN32  ['] (DEMO) CATCH  S-END  SCREEN-BACK  THROW
+    CR ." the end of the flo64 demo: DEMO shows it again" ;
+ONLY FORTH DEFINITIONS
+DEMO
+@shadow
+TEXT-FILL  writes every text cell ("flo64 flo64 ...", a colour a row)
+           while every block shows pixels: the text is there, unseen.
+           Layer 2: behind the graphics, and here every pixel of
+           those has a colour
+G-XY G-COL graphics there, and the characters stay (FLO32's own G-XY
+           stores a space)
+CHECKER    ( phase -- ) squares of 4 x 4 blocks: text and graphics
+S-BLOCKS   a picture of tiles, then the hidden text: T-COL turns it on
+           a column at a time, G-COL off again, then checkerboards;
+           each text cell says text or pixels for its block, and
+           switching it back shows what was there: nothing is redrawn
+S-END      no sprites, no mouse, GLASS solid again; every block text,
+           the text window all 60 rows, blank
+SCENE      ( xt -- ) a picture, unless ESC was pressed
+(DEMO)     the pictures one after the other, round and round, until
+           ESC (D-QUIT): then the scenes left are passed over
+DEMO       in FORTH: the demo; whatever happens (an error too) the
+           screen is text again after it. The last line of this block
+           starts it: 1024 LOAD loads the demo and runs it.
