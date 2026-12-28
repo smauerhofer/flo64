@@ -147,6 +147,7 @@ G_KBHEAD    = -576              ; the queue KBQ
 G_KBTAIL    = -568
 G_KBTASK    = -560              ; the task that the keyboard's interrupt wakes
 G_SHIFT     = -552              ; a row has 5 << SHIFT bytes
+G_FNUM      = -544              ; FLOAT? ( a n -- 0 | x 1 ): INTERPRET asks it when NUMBER? does not know the word; 0: none
 WL_FORTH    = GP_BASE           ; the word lists: 32 cells each
 WL_COMPUTER = GP_BASE + $100
 WL_SYSTEM   = GP_BASE + $200

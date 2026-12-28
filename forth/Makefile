@@ -1,9 +1,9 @@
 # The FORTH kernel of the flo64 computer (forth.md).
 #
 #   make           build/forth.img, for the boot loader
-#   make test      the whole computer boots the kernel with its tests (test.fs, tasktest.fs, cardtest.fs, loadtest.fs, screentest.fs, filetest.fs, roomtest.fs, dirtest.fs, asmtest.fs, edittest.fs, pairtest.fs) from a card and types at its prompt (typed.txt,
-#                  cardtyped.txt, screentyped.txt, roomtyped.txt), in simulation: Verilator and WSL, 1 minute to build it once, then about 3 minutes
-#                  Beside it 200 random programs, compiled and interpreted: SEED=2 for others; and every instruction of asm.fs against ../computer/asm.py
+#   make test      the whole computer boots the kernel with its tests (test.fs, tasktest.fs, cardtest.fs, loadtest.fs, screentest.fs, filetest.fs, roomtest.fs, dirtest.fs, asmtest.fs, edittest.fs, pairtest.fs, floattest.fs) from a card and types at its prompt (typed.txt,
+#                  cardtyped.txt, screentyped.txt, roomtyped.txt), in simulation: Verilator and WSL, 1 minute to build it once, then 6 to 8 minutes
+#                  Beside it 200 random programs, compiled and interpreted: SEED=2 for others; and every instruction of asm.fs against ../computer/asm.py; and the floats against exact results
 #   make bench     the ticks and instructions of small programs (bench.fs)
 #   make send      build/forth.img to the boot loader over the serial port, then a terminal: PORT=COM4
 #   make install   the same terminal; type INSTALL: build/forth.img goes onto the card, from where it starts then
@@ -21,7 +21,7 @@ FIRST  ?= 1024
 # make file: the file
 FILE   ?= song.mp3
 COMP   := ../computer
-SOURCE := forth.s memmap.inc core.fs tasks.fs wordlists.fs asm.fs editor.fs screen.fs keyboard.fs blocks.fs
+SOURCE := forth.s memmap.inc core.fs tasks.fs wordlists.fs asm.fs float.fs perf.fs editor.fs screen.fs keyboard.fs blocks.fs
 
 .PHONY: all test bench send install blocks system file
 all: build/forth.img
@@ -102,12 +102,25 @@ build/pairtest.img: $(TESTS) edittester.fs pairtest.fs
 	mkdir -p build
 	$(PYTHON) $(COMP)/asm.py forth.s build/pairtest --image -D TEST -D PAIRTEST
 
-# the simulated computer is built and run in ../computer, where its files are; twelve runs side by side
-test: build/test.img build/tasktest.img build/fuzz.img build/cardtest.img build/loadtest.img build/screentest.img build/filetest.img build/roomtest.img build/dirtest.img build/asmtest.img build/edittest.img build/pairtest.img
+# the floats and PERF
+build/funccheck.fs: test.py
+	mkdir -p build
+	$(PYTHON) test.py float
+
+build/floattest.img: $(TESTS) floattest.fs build/funccheck.fs
+	: > build/floattest.bin
+	$(PYTHON) $(COMP)/asm.py forth.s build/floattest --image -D TEST -D FLOATTEST
+
+build/functest.img: $(TESTS) build/funccheck.fs
+	: > build/functest.bin
+	$(PYTHON) $(COMP)/asm.py forth.s build/functest --image -D TEST -D FUNCTEST
+
+# the simulated computer is built and run in ../computer, where its files are; fourteen runs side by side
+test: build/test.img build/tasktest.img build/fuzz.img build/cardtest.img build/loadtest.img build/screentest.img build/filetest.img build/roomtest.img build/dirtest.img build/asmtest.img build/edittest.img build/pairtest.img build/floattest.img build/functest.img
 	$(PYTHON) test.py type
 	$(MAKE) -C $(COMP) build/vl_forth/run build/boot3.hex build/font0.hex
-	$(MAKE) -C $(COMP) run-forth RUN=fuzz & $(MAKE) -C $(COMP) run-forth RUN=tasktest & $(MAKE) -C $(COMP) run-forth RUN=cardtest PLUS="+blocks=../forth/build/demo.blk +bad=7000" & $(MAKE) -C $(COMP) run-forth RUN=loadtest PLUS=+blocks=../forth/build/demo.blk & $(MAKE) -C $(COMP) run-forth RUN=screentest PLUS=+picture=../forth/build/picture.hex & $(MAKE) -C $(COMP) run-forth RUN=filetest PLUS=+blocks=../forth/build/file.blk & $(MAKE) -C $(COMP) run-forth RUN=roomtest PLUS=+blocks=../forth/build/file.blk & $(MAKE) -C $(COMP) run-forth RUN=dirtest PLUS=+blocks=../forth/build/file.blk & $(MAKE) -C $(COMP) run-forth RUN=asmtest & $(MAKE) -C $(COMP) run-forth RUN=edittest & $(MAKE) -C $(COMP) run-forth RUN=pairtest & $(MAKE) -C $(COMP) run-forth RUN=test; wait
-	$(PYTHON) test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt build/asmtest.txt build/edittest.txt build/pairtest.txt
+	$(MAKE) -C $(COMP) run-forth RUN=fuzz & $(MAKE) -C $(COMP) run-forth RUN=tasktest & $(MAKE) -C $(COMP) run-forth RUN=cardtest PLUS="+blocks=../forth/build/demo.blk +bad=7000" & $(MAKE) -C $(COMP) run-forth RUN=loadtest PLUS=+blocks=../forth/build/demo.blk & $(MAKE) -C $(COMP) run-forth RUN=screentest PLUS=+picture=../forth/build/picture.hex & $(MAKE) -C $(COMP) run-forth RUN=filetest PLUS=+blocks=../forth/build/file.blk & $(MAKE) -C $(COMP) run-forth RUN=roomtest PLUS=+blocks=../forth/build/file.blk & $(MAKE) -C $(COMP) run-forth RUN=dirtest PLUS=+blocks=../forth/build/file.blk & $(MAKE) -C $(COMP) run-forth RUN=asmtest & $(MAKE) -C $(COMP) run-forth RUN=edittest & $(MAKE) -C $(COMP) run-forth RUN=pairtest & $(MAKE) -C $(COMP) run-forth RUN=floattest & $(MAKE) -C $(COMP) run-forth RUN=functest & $(MAKE) -C $(COMP) run-forth RUN=test; wait
+	$(PYTHON) test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt build/asmtest.txt build/edittest.txt build/pairtest.txt build/floattest.txt build/functest.txt
 
 bench: build/bench.img
 	$(MAKE) -C $(COMP) run-forth RUN=bench

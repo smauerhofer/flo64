@@ -1,9 +1,10 @@
 # test.py: judges the simulation of the kernel (make test):
 #   python test.py type                typed.txt, cardtyped.txt, screentyped.txt, roomtyped.txt -> build/test.bin, .. for forth_tb.v
 #   python test.py fuzz 200 7          build/fuzz.fs: 200 random programs (7: which ones), compiled and interpreted word by word
+#   python test.py float               build/floatcheck.fs, build/funccheck.fs: numbers and exact results, for float.fs
 #   python test.py asm                 build/asmcheck.fs: every instruction, for asm.fs, and its bytes from ../computer/asm.py
-#   python test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt build/asmtest.txt build/edittest.txt build/pairtest.txt   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
-import os, random, re, sys, zlib
+#   python test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt build/asmtest.txt build/edittest.txt build/pairtest.txt build/floattest.txt build/functest.txt   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
+import math, os, random, re, struct, sys, zlib
 
 sys.path.insert(0, "../computer")
 import asm
@@ -267,6 +268,143 @@ def asmcheck():
     print("%d instructions, %d checks" % (len(kinds), len(out)))
 
 
+def floatcheck():
+    """build/floatcheck.fs: numbers and what float.fs must make of them. Arithmetic, reading and printing: exact, as Python has them.
+    build/funccheck.fs: the functions, worked out here with 420 decimals; NEAR says how many units in the last place may be missing"""
+    import decimal as d
+    d.getcontext().prec = 420
+    D, rnd, out = d.Decimal, random.Random(8), []
+    bits = lambda x: struct.unpack("<Q", struct.pack("<d", x))[0]
+    real = lambda b: struct.unpack("<d", struct.pack("<Q", b))[0]
+    h = lambda x: "$%X" % bits(float(x))
+    pick, uni = rnd.choice, rnd.uniform
+
+    def write(name, lines):
+        open("build/%s.fs" % name, "w", newline="\n").write("%s\nCR TESTS @ . .( tests, ) WRONG @ . .( wrong) CR\n" % "\n".join(lines))
+        print(name, len(lines), "lines")
+
+    def series(x, term):                           # the sum of term(n, the last one) until it no longer matters
+        s = t = x
+        n = 0
+        while abs(t) > abs(s) * D(10) ** -80 + D(10) ** -400:
+            n += 1
+            t = term(n, t)
+            s += t
+        return s
+
+    def atan(x):
+        if x < 0:
+            return -atan(-x)
+        if x > 1:
+            return pi / 2 - atan(1 / x)
+        if x > D("0.1"):
+            return 2 * atan(x / (1 + (1 + x * x).sqrt()))
+        p = x
+        s, n = x, 1
+        while abs(p) > D(10) ** -80 * abs(x) and p:
+            p, n = -p * x * x, n + 2
+            s += p / n
+        return s
+
+    pi = 0
+    for n, k in ((5, 16), (239, -4)):
+        t, s, i = D(1) / n, D(0), 1
+        while t > D(10) ** -418:
+            s, t, i = s + (t if i % 4 == 1 else -t) / i, t / (n * n), i + 2
+        pi += k * s
+
+    def sincos(x):
+        x = D(x)
+        n = int((x / (pi / 2)).to_integral_value())
+        y = x - n * pi / 2
+        s = series(y, lambda i, t: -t * y * y / (2 * i * (2 * i + 1))) if y else y
+        c = series(D(1), lambda i, t: -t * y * y / (2 * i * (2 * i - 1)))
+        return [(s, c), (c, -s), (-s, -c), (-c, s)][n % 4]
+
+    # reading
+    texts = ["0E", "-0E", "1E", "-2E", "1.5E0", "1E-3", ".5E", "1.E5", "+3e+2", "9007199254740993E", "9007199254740993.0000000000000000000000000000001E", "1.7976931348623157E308",
+             "1.7976931348623158079E308", "4.9E-324", "2.4703282292062328E-324", "2.4703282292062327E-324", "2.2250738585072011E-308", "2.2250738585072014E-308", "1E-400", "1E22", "1E23", "123456789012345678901234567890E",
+             "0.000000000000000000000000000000000001E", "1E-99999999", "0E99999999", "8.5E-5000"]
+    # half way between two denormals, with all its digits: also those behind some 750 decide
+    d.getcontext().prec = 1200
+    half = "{:f}".format((2 * 12345 + 1) * D(2) ** -1075)[2:].lstrip("0")
+    shift = len("{:f}".format((2 * 12345 + 1) * D(2) ** -1075)) - 2
+    d.getcontext().prec = 420
+    long = [half + "E-%d" % shift, half + "0" * 80 + "1E-%d" % (shift + 81), half[:-1] + "4" + "9" * 90 + "E-%d" % (shift + 90)]
+    for _ in range(60):
+        texts.append("%s%s%sE%d" % (pick(["", "-"]), rnd.randrange(10 ** rnd.randrange(1, 25)), pick(["", ".", ".%d" % rnd.randrange(10 ** rnd.randrange(1, 12))]), rnd.randrange(-330, 285)))
+    for _ in range(30):                            # those half way between two floats, and beside them
+        m, e = rnd.randrange(2 ** 53, 2 ** 54) | 1, rnd.randrange(-60, 100)
+        texts.append("{:f}E".format(D(m) * D(2) ** e + pick([0, 0, D(10) ** -70, -D(10) ** -70])))
+    texts = [t for t in texts if len(t) < 170]
+    for t in texts:
+        out.append('$%X S" %s" IN' % (bits(float(t + ("0" if t[-1] in "Ee" else ""))), t))
+    for t in long:                                 # longer than a string of S" may be
+        out.append("$%X TEXT %s\n%s" % (bits(float(t)), "\n".join("+T " + t[i:i + 100] for i in range(0, len(t), 100)), "LONG"))
+    # printing: the shortest text that is this number again, as Python's
+    shown = [1.0, 0.1, 100.0, 1e21, 1e22, 1e-6, 1e-7, 123456.789, -0.00125, 5e-324 * 0 + 1.7976931348623157e308, 2.2250738585072014e-308, 1 / 3, 2 / 3, 9007199254740992.0, 0.5, 1e23, 9.5e-5, 4503599627370497.5]
+    shown += [real(rnd.randrange(0x0010000000000000, 0x7FF0000000000000)) for _ in range(40)] + [uni(-1000, 1000) for _ in range(20)] + [round(uni(0, 1e6), rnd.randrange(6)) for _ in range(20)]
+    for v in shown:
+        sign, digits, e = D(repr(v)).normalize().as_tuple()
+        s = "".join(map(str, digits))
+        X = len(s) - 1 + e
+        fs = "-" * sign + s[0] + ("." + s[1:] if len(s) > 1 else "") + "E%d" % X
+        f = fs if not -7 <= X < 21 else "-" * sign + ("{:f}".format(D(s + "E%d" % e)) + ("." if e >= 0 else ""))
+        out.append('%s S" %s" S" %s" OUT' % (h(v), f, fs))
+    # one instruction each: the FPU has its own tests, here only a few numbers
+    for _ in range(12):
+        a, b = uni(-9, 9), uni(-9, 9)
+        out.append("%s %s F+ %s SAME %s %s F- %s SAME %s %s F* %s SAME %s %s F/ %s SAME" % sum(((h(a), h(b), h(v)) for v in (a + b, a - b, a * b, a / b)), ()))
+        out.append("%s %s FMIN %s SAME %s %s FMAX %s SAME %s FSQRT %s SAME" % (h(a), h(b), h(min(a, b)), h(a), h(b), h(max(a, b)), h(abs(a)), h(math.sqrt(abs(a)))))
+        for w, v in (("FLOOR", math.floor(a)), ("FCEIL", math.ceil(a)), ("FTRUNC", math.trunc(a)), ("FROUND", round(a))):
+            out.append("%s %s %s F= TRUE SAME" % (h(a), w, h(v)))
+        out.append("%s SF@! $%X SAME" % (h(a), bits(struct.unpack("<f", struct.pack("<f", a))[0])))
+    write("floatcheck", out)
+    # the functions
+    out = ["VARIABLE WORST", ": NEAR ( r1 r2 n -- )  >R - ABS DUP R@ <= DUP IF OVER WORST @ MAX WORST ! THEN  DUP 0= IF CR OVER . .\"  units: \" THEN CHECKED DROP RDROP ;   // in units in the last place", ">IN @ FROM !"]
+
+    def near(n, call, value):
+        out.append("%s %s %d NEAR" % (call, h(value), n))
+
+    exps = [0.0, 1.0, -1.0, 1e-20, 709.7, -745.0, -720.3, 0.5, 0.34657, 0.34658] + [uni(-20, 20) for _ in range(15)] + [uni(-740, 709) for _ in range(15)]
+    for x in exps:
+        near(2, h(x) + " FEXP", D(x).exp())
+    logs = [1.0, 2.0, 10.0, 0.5, 5e-324, 1e-310, 1.7976931348623157e308, 1.0000000000000002, 0.9999999999999999, 1.4142135623730951, 1.4142135623730954] + [real(rnd.randrange(1, 0x7FF0000000000000)) for _ in range(12)] + [uni(0.5, 2) for _ in range(15)]
+    for x in logs:
+        near(0, h(x) + " FLN", D(x).ln())
+        near(0, h(x) + " FLOG", D(x).log10())
+    for k in list(range(0, 23)) + [100, 200, 307, 308]:
+        near(0, "1E%d FLOG" % k, k)
+    angles = [0.0, 1e-300, 1e-9, 0.7853981633974483, 0.7853981633974484, 1.5707963267948966, 3.141592653589793, 6.283185307179586, 1e22, 1.7976931348623157e308, 6381956970095103.0 * 2.0 ** 797, 100.0, 5.0, 2.0 ** 60]
+    angles += [uni(-7, 7) for _ in range(20)] + [real(rnd.randrange(0x3FF0000000000000, 0x7FF0000000000000)) for _ in range(12)]
+    for x in angles:
+        s, c = sincos(x)
+        near(2, h(x) + " FSIN", s)
+        near(2, h(x) + " FCOS", c)
+        near(4, h(x) + " FTAN", s / c)
+    tans = [0.0, 1.0, -1.0, 0.4374, 0.4376, 2.4374, 2.4376, 1e-9, 1e300] + [uni(-5, 5) for _ in range(20)]
+    for x in tans:
+        near(2, h(x) + " FATAN", atan(D(x)))
+    for _ in range(24):
+        x, y = pick([uni(-3, 3), uni(-1e9, 1e9), pick([-1, 1]) * 1e-200, 0.0]), uni(-3, 3)
+        a = atan(D(y) / D(x)) if x else pi / 2 * (1 if y > 0 else -1)
+        near(3, "%s %s FATAN2" % (h(y), h(x)), a + (0 if x >= 0 else pi if y >= 0 else -pi))
+    for x in [0.0, 1.0, -1.0, 0.5, -0.5, 0.9999999, 1e-9] + [uni(-1, 1) for _ in range(12)]:
+        r = ((1 - D(x)) * (1 + D(x))).sqrt()
+        asin = atan(D(x) / r) if r else pi / 2 * int(x)
+        near(3, h(x) + " FASIN", asin)
+        near(3, h(x) + " FACOS", pi / 2 - asin)
+    powers = [(2.0, 0.5), (10.0, -1.0), (2.0, -1074.0), (2.0, 1023.0), (10.0, 308.0), (1.0000001, 1e9), (0.9999999999, -1e12), (-2.0, 33.0), (-2.0, 34.0), (-3.0, -35.0), (5e-324, 0.25), (-1.5, 3.0), (3.0, 32.0)]
+    powers += [(uni(0, 10), uni(-20, 20)) for _ in range(20)] + [(10 ** uni(-30, 30), uni(-10, 10)) for _ in range(12)]
+    for x, y in powers:
+        v = abs(D(x)) ** D(y)
+        near(3, "%s %s F**" % (h(x), h(y)), v if x > 0 or y % 2 == 0 else -v)
+    for x in [-3.0, 0.0, 22.0, 100.0, -307.0, 0.5, 2.5, -100.25]:
+        near(3 if x % 1 else 0, h(x) + " FALOG", D(10) ** D(x))
+    out.append("CR WORST @ . .( units in the last place)")
+    write("funccheck", out)
+
+
 def like(pattern, text):
     return re.fullmatch("".join({"*": ".*", "?": "."}.get(c) or re.escape(c) for c in pattern), text, re.S) is not None
 
@@ -278,6 +416,10 @@ if sys.argv[1] == "type":
 
 if sys.argv[1] == "fuzz":
     fuzz(int(sys.argv[2]), int(sys.argv[3]))
+    sys.exit()
+
+if sys.argv[1] == "float":
+    floatcheck()
     sys.exit()
 
 if sys.argv[1] == "asm":
@@ -302,7 +444,7 @@ if not t or t[2] != "0" or "<end;" not in tasks:
     wrong += 1
     print("WRONG: the tasks\n" + re.sub(r"\.{9,}", "...", tasks)[:3000])
 blocks = 0
-for name in (sys.argv[6], *sys.argv[9:15], sys.argv[5]):       # (the start is in the last one)
+for name in (sys.argv[6], *sys.argv[9:17], sys.argv[5]):       # (the start is in the last one)
     cards = open(name, encoding="latin1").read()
     c = re.search(r"(\d+) tests, (\d+) wrong", cards)
     blocks += int(c[1]) if c else 0
@@ -342,11 +484,13 @@ words = [w.replace('\\"', '"').replace("\\\\", "\\") for w in words]
 for name in ("core.fs", "tasks.fs", "wordlists.fs", "asm.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "source/file.fb"):
     s = open(name, encoding="utf8").read()
     words += re.findall(r"^: (\S+)", s, re.M) + re.findall(r"^[^:/\s]\S* (?:CONSTANT|\(USER\)) (\S+)", s, re.M) + re.findall(r"^VARIABLE (\S+)", s, re.M)
+for name in ("float.fs", "perf.fs"):               # (several to a line)
+    words += re.findall(r"(?<!\S)(?::|CODE|CONSTANT|VARIABLE|CREATE|WHOLE:) (\S+)", re.sub(r"//.*", "", open(name, encoding="utf8").read()))
 words += [w for w in re.findall(r"(?<= )[A-Z0-9]+,(?= |$)", re.sub(r"(?s)(?<!\S): .*?\s;(?!\S)", "", re.sub(r"//.*", "", open("asm.fs", encoding="utf8").read())))]     # those of SERIES and SPLIT:
-used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "roomtyped.txt")).upper().split())
-# the helpers in wordlists.fs, screen.fs, keyboard.fs and blocks.fs are tested through the words that use them, and not always by name
+used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "floattest.fs", "build/floatcheck.fs", "build/funccheck.fs", "roomtyped.txt")).upper().split())
+# the helpers in wordlists.fs, screen.fs, keyboard.fs, blocks.fs, float.fs and perf.fs are tested through the words that use them, and not always by name
 source = helpers = ""
-for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs"):
+for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "float.fs", "perf.fs"):
     s = re.sub(r"// .*", "", open(name, encoding="utf8").read())
     source += s
     helpers += "".join(re.findall(r"^SYSTEM-WORDLIST (?:CURRENT !|SET-CURRENT)$(.*?)^\S+-WORDLIST (?:CURRENT !|SET-CURRENT)$", s, re.M | re.S))
@@ -357,7 +501,7 @@ s = open("editor.fs", encoding="utf8").read()      # and the editor's
 helpers += "\n" + s[s.index("VOCABULARY EDITOR"):s.index("FORTH-WORDLIST SET-CURRENT")]
 s = re.sub(r"//.*", "", open("asm.fs", encoding="utf8").read())      # and the assembler's, but for the instructions
 used |= {w for w in re.findall(r"^: (\S+[^,\s])\s|VARIABLE (\S+)", s, re.M) for w in w if s.split().count(w) > 1} | set("LE, INS, JUMP, JUMPM, SHORTEST, LOCAL, OPEN,".split())
-used |= {w for w in re.findall(r"^: (\S+)|(?:VARIABLE|CONSTANT|CREATE) (\S+)", helpers, re.M) for w in w if source.split().count(w) > 1} | {"'AUTOLOAD", "(EVAL)", ".ERROR"}
+used |= {w for w in re.findall(r"^: (\S+)|(?:VARIABLE|CONSTANT|CREATE|CODE) (\S+)", helpers, re.M) for w in w if source.split().count(w) > 1} | {"'AUTOLOAD", "(EVAL)", ".ERROR", "'FLOAT", "WHOLE:", ".PERF", "PERF-IO"}
 # (these are used through DOES>, S", .", ABORT")
 missing = [w for w in words if w not in used and w not in ('(DOES>)', '(S")', '(.")', '(ABORT")')]
 if missing:

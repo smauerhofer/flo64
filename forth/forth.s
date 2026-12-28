@@ -1714,6 +1714,7 @@ fill:   CMPI2   r1, 0
         GLOBV   w_card, "CARD", G_CARD
         .chain  SYSTEM
         GLOBV   w_gauto, "'AUTOLOAD", G_AUTOLOAD
+        GLOBV   w_fnum, "'FLOAT", G_FNUM
         .chain  COMPUTER
         GLOBV   w_millis, "MILLIS", G_MILLIS
         .chain  SYSTEM
@@ -2751,7 +2752,18 @@ undefined:
         OVER
         CALL    w_number
         CMPI2   T, 0
+        B       NE, @known
+        LDR3    r0, r30, G_FNUM         ; perhaps a float
+        CMPI2   r0, 0
         B       EQ, undefined
+        DROP
+        OVER
+        OVER
+        PUSHR   r0
+        CALL    w_execute
+        CMPI2   T, 0
+        B       EQ, undefined
+@known:
         CMPI2   T, 1
         DROP
         B       NE, @double
@@ -4520,6 +4532,8 @@ tasks_end:
 screen_text:
         .incbin "wordlists.fs"
         .incbin "asm.fs"
+        .incbin "float.fs"
+        .incbin "perf.fs"
         .incbin "screen.fs"
         .incbin "keyboard.fs"
 screen_end:
@@ -4566,6 +4580,13 @@ test_text:
         .incbin "edittester.fs"
         .incbin "pairtest.fs"
 .else
+.ifdef FUNCTEST
+        .incbin "build/funccheck.fs"
+.else
+.ifdef FLOATTEST
+        .incbin "floattest.fs"
+        .incbin "build/floatcheck.fs"
+.else
 .ifdef ROOMTEST
         .incbin "roomtest.fs"
 .else
@@ -4573,6 +4594,8 @@ test_text:
         .incbin "dirtest.fs"
 .else
         .incbin "test.fs"
+.endif
+.endif
 .endif
 .endif
 .endif

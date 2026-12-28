@@ -82,7 +82,7 @@ SYSTEM-WORDLIST CURRENT !
   >R 0 R@ -1024 U!
   R@ 32 - @ DUP R@ -1008 U! DUP 1+ R@ -976 U! 2047 - R@ -984 U!      // S0: PSP, PSPH, PSPL
   R@ 24 - @ DUP R@ -1000 U! DUP 1+ R@ -960 U! 1535 - R@ -968 U!      // R0: RSP, RSPH, RSPL, 64 cells for INTR and EXC below
-  0 R@ -992 U! 0 R@ -928 U! 0 R@ -680 U! 0 R@ -672 U!                // FP, FST, MS-LEFT, TASK-ERROR
+  0 R@ -992 U! $1C00 R@ -928 U! 0 R@ -680 U! 0 R@ -672 U!            // FP, FST (TRUE FTRAPS), MS-LEFT, TASK-ERROR
   10 R@ -128 U! 0 R@ -120 U! 0 R@ -40 U! R@ 56 - @ R@ -104 U!        // BASE, STATE, HANDLER, HLD
   OPERATOR 8 - R@ 8 - 96 MOVE                                        // CURRENT, #ORDER, CONTEXT, 'KEY, 'EMIT
   R@ 104 + @ ?DUP IF FREE DROP THEN  R@ 952 - 24 0 FILL  R> 96 + 32 0 FILL ;   // no Lisp stack

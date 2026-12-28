@@ -1,11 +1,9 @@
 // bench.fs: small programs whose ticks and instructions are counted (make bench; ../cpu/perf.md). Only in an image for the simulation.
 
-$70004000 CONSTANT PERF-IO
-: COUNTER ( off -- n )  PERF-IO + @ ;
 : BENCH ( "name" -- )  \ runs it once for the caches, then counts
   >IN @ PARSE-NAME TYPE >IN ! '  DUP EXECUTE DROP
-  7 PERF-IO W!  EXECUTE  0 PERF-IO W!
-  ."  result " .  ." ticks " $08 COUNTER .  ." instructions " $58 COUNTER .  ." jumps " $60 COUNTER .  ." stack " $68 COUNTER . CR ;
+  PERF-START EXECUTE PERF-STOP
+  ."  result " .  ." ticks " 1 PERF@ .  ." instructions " 11 PERF@ .  ." jumps " 12 PERF@ .  ." stack " 13 PERF@ . CR ;
 
 // ---- the programs, each ( -- result )
 CREATE FLAGS 2048 ALLOT

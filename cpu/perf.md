@@ -76,7 +76,7 @@ stop cost a few ticks themselves: measure an empty word and subtract it.
 With MAIN = 1 the handlers' ticks are left out, but not what they do to the caches: the
 program may miss lines that a handler has pushed out.
 
-FORTH gets flo32's words: `xt PERF` runs a word and shows the counts; `PERF-START`,
+FORTH has flo32's words (`../forth/float.md`): `xt PERF` runs a word and shows the counts; `PERF-START`,
 `PERF-STOP`, `PERF@`, `.PERF`.
 
 ## How it is built

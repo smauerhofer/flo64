@@ -6,7 +6,7 @@
 //   SDSC; 3 and a byte: from the keyboard's module; 4 and n: wait n milliseconds of FORTH; 5 and 0: the picture's clock starts, and the next
 //   whole picture goes into the file of +picture=, a line rrggbb for each dot. The end: a last prompt
 // The board's register says 5 MHz, so FORTH's millisecond has 5000 ticks, a tenth of a real one.
-// What the computer says goes to the output. Simulated time is limited to 0.7 s, 35 million ticks; test.py judges.
+// What the computer says goes to the output. Simulated time is limited to 0.8 s, 40 million ticks; test.py judges.
 `timescale 1ns/1ps
 module forth_tb;
     localparam BAUD = 5_000_000;                   // 10 ticks a bit, for a short simulation
@@ -88,5 +88,5 @@ module forth_tb;
         if (g2 == 10 && g1 == ">" && g == " ") prompts = 1;
         $fflush;
     end
-    initial begin #700_000_000 done("TIME IS UP"); end
+    initial begin #800_000_000 done("TIME IS UP"); end
 endmodule

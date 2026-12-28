@@ -4,7 +4,7 @@ The description. It takes over flo32's FORTH (`../../flo32/forth`)
 and says what changes with 64-bit cells, lines of 32 bytes and flo64's devices. What is not
 named here stays as in flo32: its `README.md`, `dictionary.md`, `memory.md` and `tasks.md`.
 
-What the user decided is at the end ("Decided"). **Built so far:** steps 1 to 7 of "The steps", tried in simulation only; the rest of this file is the plan.
+What the user decided is at the end ("Decided"). **Built so far:** steps 1 to 8 of "The steps", tried in simulation only; the rest of this file is the plan.
 
 ## In short
 
@@ -200,11 +200,11 @@ This is the most frequent change in flo32's sources, beside `4 *` in place of `C
 A float is a cell on the parameter stack; there is no float stack (`../cpu/fpu.md`). So `DUP`, `SWAP`, `@`
 and `!` are for floats too.
 
-- One instruction each: `F+ F- F* F/ FSQRT FNEGATE FABS FMIN FMAX S>F F>S FLOOR FCEIL`; and
-  `F< F> F= F<= F>= F0= F0<`.
+- One instruction each: `F+ F- F* F/ FSQRT FNEGATE FABS FMIN FMAX S>F F>S FMA`; and
+  `F< F> F= F<> F<= F>= F0= F0<`.
 - `SF@` and `SF!` for 32 bits in memory.
 - `1.5E0`, `-2E`, `1E-3` in the input are floats, if `BASE` is ten: a number with an `E`.
-- In FORTH: `F.` `FS.` `>FLOAT`, `FSIN FCOS FATAN FEXP FLN` and the like. They come after the core.
+- In FORTH: `F.` `FS.` `>FLOAT`, `FSIN FCOS FATAN FEXP FLN` and the like. All of them: `float.md`.
 - **A flag decides what an error does** (too big, by 0, invalid): `TRUE FTRAPS` and it THROWs, `FALSE FTRAPS`
   and the result is infinity or NaN and the program goes on. `FTRAPS?` ( -- f ) tells. The flag is in the processor: the
   enable bits OF, DZ and NV of FST, so it costs no time. Each task has its own; a new one and OPERATOR start with
@@ -379,7 +379,7 @@ graphics, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, 
 | `core.fs` | the core's words written in FORTH: `D.` `>NUMBER` `VALUE` `DEFER` `CASE` and theirs |
 | `asm.fs` | the vocabulary ASSEMBLER, `CODE`: `assembler.md` |
 | `editor.fs` | `EKEY`, `LIST+`, the block editor `EDIT`: `editor.md` |
-| `float.fs` | not written yet: more words in FORTH, in the image as text |
+| `float.fs`, `perf.fs` | the floats, `PERF`: `float.md` |
 | `tasks.fs` | the FORTH heap, the tasks, `MS` |
 | `screen.fs`, `keyboard.fs` | the screen's words that need no speed; characters from the USB keyboard |
 | `wordlists.fs` | word lists, `VOCABULARY`, the search order |
@@ -391,8 +391,9 @@ graphics, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, 
 | `filetest.fs`, `roomtest.fs`, `dirtest.fs`, `roomtyped.txt` | the tests of the directories, in three images; what is typed behind `roomtest.fs`. The word lists' tests are in `tasktest.fs` and `typed.txt` |
 | `asmtest.fs` | the tests of the assembler; behind them `build/asmcheck.fs`, made by `test.py`: every instruction, and its bytes from `../computer/asm.py` |
 | `edittest.fs`, `pairtest.fs`, `edittyped.txt` | the tests of the editor, two images; `edittester.fs` is what they share |
+| `floattest.fs` | the tests of the floats and of `PERF`; behind them `build/floatcheck.fs`, and in another image `build/funccheck.fs`, both made by `test.py`: numbers and the exact results |
 | `test.fs`, `typed.txt` | the tests: in the image, only for the simulation; and what is typed at the prompt, with the answers |
-| `tester.fs` | `T{ .. -> .. }T` |
+| `tester.fs` | `T{ .. -> .. }T`, and `CHECKED` for the checks that `test.py` makes |
 | `bench.fs` | small programs whose ticks are counted (`make bench`) |
 | `forth_tb.v`, `test.py` | the test bench; what judges its output, and makes the random programs |
 | `Makefile` | `make`, `make test`, `make send PORT=COM4`, `make install PORT=COM4`, `make blocks FB=file.fb FIRST=1024 PORT=COM4`, `make system PORT=COM4`, `make file FILE=song.mp3 PORT=COM4` |
@@ -409,15 +410,15 @@ words after it into another list, `.threads SYSTEM` lays down the 32 cells of a 
 **The test** runs the whole computer with Verilator, as `make test` in `../computer`. The tests are FORTH text in the image,
 not typed over the serial port: a character there takes 4,400 ticks. The kernel answers on UART0 with the number of errors, and the test bench
 reads it. flo32 needed 0.3 s at 42 MHz to compile its own FORTH sources, 13 million ticks; the computer's test program had
-0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are twelve
-images, which run side by side: 14 to 31 million ticks each, 4 minutes together.
+0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are fourteen
+images, which run side by side: 17 to 34 million ticks each, 6 to 8 minutes together.
 
 **No bitstream**, until the board is there.
 
 ## The core, as it is built
 
-`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs`, `blocks.fs` and `editor.fs`, 95 KB, and `source/file.fb`: 997 words. `make test` boots the kernel from a card on the simulated computer: 1621 tests (`T{ 3 4 + -> 7 }T`) and
-106 typed lines, 0 wrong (2026-12-28). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
+`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs`, `blocks.fs`, `editor.fs`, `float.fs` and `perf.fs`, 113 KB, and `source/file.fb`: 1118 words. `make test` boots the kernel from a card on the simulated computer: 2433 tests (`T{ 3 4 + -> 7 }T`) and
+110 typed lines, 0 wrong (2026-12-28). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
 Where it differs from flo32, or from the plan above:
 
 - `NUMBER?` ( a n -- 0 | x 1 | lo hi 2 ) gives how many cells the number has; flo32: -1 for one.
@@ -472,7 +473,7 @@ Where it differs from flo32, or from the plan above:
 **200 random programs** run beside the tests: each is interpreted word by word, where the peephole has nothing to do, and compiled as two words;
 both must leave the same stack. `make test SEED=2` takes others. Two sets were right; a kernel with one wrong rule, made to try this, gave 11 errors.
 
-Not tested: the errors of the Lisp stack and heap and of the floats, as no word can cause them yet; an input queue that runs over; a branch that
+Not tested: the errors of the Lisp stack and heap, as no word can cause them yet; an input queue that runs over; a branch that
 is too far.
 
 ### The tasks, as they are built
@@ -500,7 +501,7 @@ facilities `SCREEN SERIAL KEYS`; in COMPUTER are `MS MILLIS CPU-HZ CYCLES`. flo3
 - `HERE` is 0 in a task: only OPERATOR compiles.
 
 Tested: 68 tests, and `.TASKS` at the prompt. In the simulation the board's register says 5 MHz, so a millisecond has 5000 ticks. Four mistakes put in on purpose (registers not
-taken back, PAUSE with E = 0, the second waiting task as in flo32, a limit not loaded) were all found. Not tested: two tasks with floats, or with Lisp stacks.
+taken back, PAUSE with E = 0, the second waiting task as in flo32, a limit not loaded) were all found. Not tested: two tasks with Lisp stacks.
 
 ### The card and the blocks, as they are built
 
@@ -652,8 +653,27 @@ Each is tested in simulation before the next one.
 6. **Done** (2026-12-28): the screen, the keyboard ("The screen and the keyboard, as they are built").
 7. **Done** (2026-12-28): the word lists and the directories ("The word lists and the directories, as they are built"), the
    assembler in FORTH (`assembler.md`), and the block editor with `LIST+` (`editor.md`).
-8. Floats; `PERF`.
+8. **Done** (2026-12-28): floats, `PERF` ("The floats, as they are built").
 9. The devices' words, then the apps, guarded.
+
+## The floats, as they are built
+
+`float.md` describes them for their user. How they are made:
+
+- **The interpreter** asks `NUMBER?` first. What it does not know goes to the word in `'FLOAT` ( a n -- 0 | x 1 ), which `float.fs` sets to `FLOAT?`: so
+  `forth.s` knows nothing of floats, and the text before `float.fs` compiles without them.
+- **Reading and printing** are exact: `BIG` is a whole number of up to 128 cells, multiplied and divided by powers of ten 10^19 at a time; `STICKY` remembers whether
+  anything was cut off below, which decides at a half. `PACK` makes a float of 64 bits and an exponent, also a denormal one.
+  Of a number with some 790 digits and more the rest goes only into `STICKY`. `SHORTEST` tries 15, 16 and 17 digits and reads them back. The three words use the same variables
+  and do no `PAUSE`, so tasks do not disturb each other.
+- **The functions** use fdlibm's polynomials. `LN2` gives the logarithm as the sum of two floats, thanks to `FMA`; so `FLOG` is right for powers of ten, and
+  `F**` stays exact for large exponents. `REDUCE` takes an angle modulo pi/2 with whole numbers: it multiplies by those 256 bits of 2/pi that matter.
+- `FLOOR` and its like convert to a cell and back, but leave a float from 2^52 on as it is.
+- Errors come from real instructions: `FLN` of 0 divides by 0. So `FTRAPS` works for functions without another flag. `FEXP` multiplies in two steps, so that
+  a result too big is one for the processor too.
+
+Tested: 387 checks of reading, printing, arithmetic, errors and `PERF`, and 425 of the functions. Of eight mistakes put in on purpose seven were found at once; for the
+eighth, `FLOG` without the second part of 1/ln 10, the test had to become stricter: `FLN` and `FLOG` must now give the nearest float.
 
 ## Decided
 

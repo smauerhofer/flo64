@@ -1,0 +1,241 @@
+// float.fs: floats (float.md): IEEE 754 doubles, one cell each, on the parameter stack. In the image as text; COLD compiles it behind asm.fs.
+
+ALSO ASSEMBLER
+FORTH-WORDLIST CURRENT !
+// ================================================================ one instruction each
+CODE F+ ( r1 r2 -- r )  FADD, END-INLINE   CODE F- ( r1 r2 -- r )  FSUB, END-INLINE   CODE F* ( r1 r2 -- r )  FMUL, END-INLINE
+CODE F/ ( r1 r2 -- r )  FDIV, END-INLINE   CODE FMIN ( r1 r2 -- r )  FMIN, END-INLINE   CODE FMAX ( r1 r2 -- r )  FMAX, END-INLINE
+CODE FSQRT ( r -- r' )  FSQRT, END-INLINE   CODE FNEGATE ( r -- -r )  FNEG, END-INLINE   CODE FABS ( r -- |r| )  FABS, END-INLINE
+CODE S>F ( n -- r )  ITOF, END-INLINE   CODE F>S ( r -- n )  FTOIZ, END-INLINE   // towards 0
+CODE FMA ( r1 r2 r3 -- r )  R0 T MOVR, DROP, R0 S T FMA3, NIP, T R0 MOVR, END-INLINE   // r1 * r2 + r3, rounded once
+CODE F< ( r1 r2 -- f )  FCMP, NIP, FLT SET, END-INLINE   CODE F> ( r1 r2 -- f )  FCMP, NIP, FGT SET, END-INLINE
+CODE F= ( r1 r2 -- f )  FCMP, NIP, FEQ SET, END-INLINE   CODE F<> ( r1 r2 -- f )  FCMP, NIP, FNE SET, END-INLINE
+CODE F<= ( r1 r2 -- f )  FCMP, NIP, FLE SET, END-INLINE   CODE F>= ( r1 r2 -- f )  FCMP, NIP, FGE SET, END-INLINE
+CODE F0< ( r -- f )  R0 0 MOVI2, T R0 FCMP2, FLT SET, END-INLINE   CODE F0= ( r -- f )  R0 0 MOVI2, T R0 FCMP2, FEQ SET, END-INLINE
+CODE SF@ ( a -- r )  T T LDRW, FWIDE, END-INLINE   CODE SF! ( r a -- )  SWAP, FNARROW, SWAP, S T STRW, DROP, DROP, END-INLINE   // 32 bits in memory
+
+// ---- what an error does: FST (../cpu/fpu.md)
+SYSTEM-WORDLIST CURRENT !
+CODE FST@ ( -- x )  DUP, T FST MOVR, END-INLINE   CODE FST! ( x -- )  FST T MOVR, DROP, END-INLINE
+CODE FTOID ( r -- n )  FTOID, END-INLINE   CODE FTOIU ( r -- n )  FTOIU, END-INLINE   CODE FTOI ( r -- n )  FTOI, END-INLINE
+PREVIOUS
+FORTH-WORDLIST CURRENT !
+: FTRAPS ( f -- )  $1C00 AND FST@ $1C00 INVERT AND OR FST! ;   // true: too big, by 0 and invalid THROW; false: infinity or NaN
+: FTRAPS? ( -- f )  FST@ $1C00 AND 0<> ;
+: FERRORS@ ( -- n )  FST@ 31 AND ;   // 1 rounded, 2 too small, 4 too big, 8 by 0, 16 invalid: all since FERRORS-CLEAR
+: FERRORS-CLEAR ( -- )  FST@ -32 AND FST! ;
+TRUE FTRAPS
+
+$7FF0000000000000 CONSTANT INFINITY   $7FF8000000000000 CONSTANT NAN
+: WHOLE: ( xt "name" -- )  CREATE ,  DOES> @ OVER FABS $4330000000000000 F< IF EXECUTE S>F ELSE DROP THEN ;   // (from 2^52 on all are whole)
+' FTOID WHOLE: FLOOR   ' FTOIU WHOLE: FCEIL   ' FTOI WHOLE: FROUND   ' F>S WHOLE: FTRUNC   // FROUND: a half to the even one
+
+// ================================================================ large whole numbers, for exact conversions
+SYSTEM-WORDLIST CURRENT !
+CREATE BIG 128 CELLS ALLOT   VARIABLE BIG#   // its cells, the lowest first, and how many; the highest is not 0
+VARIABLE STICKY   // not 0: something was cut off below
+: BIG[] ( i -- a )  CELLS BIG + ;
+: BIG* ( u c -- )   // BIG * u + c
+  BIG# @ 0 ?DO OVER I BIG[] @ UM* ROT 0 D+ SWAP I BIG[] ! LOOP  NIP ?DUP IF BIG# @ BIG[] ! 1 BIG# +! THEN ;
+: BIG/ ( u -- )
+  0 BIG# @ BEGIN DUP WHILE 1- >R  R@ BIG[] @ SWAP 2 PICK UM/MOD R@ BIG[] ! R> REPEAT  DROP STICKY @ OR STICKY ! DROP
+  BEGIN BIG# @ DUP IF 1- BIG[] @ 0= THEN WHILE -1 BIG# +! REPEAT ;
+: BIG! ( u -- )  DUP 0 BIG[] ! 0<> 1 AND BIG# !  0 STICKY ! ;
+: BIG-CELLS ( n -- )  0 BIG[] OVER BIG[] BIG# @ CELLS MOVE  0 BIG[] OVER CELLS ERASE  BIG# +! ;   // * 2 ^ 64 n
+: TENS ( n xt -- )   // BIG * or / 10 ^ n, by xt ( u -- )
+  >R BEGIN DUP WHILE DUP 19 MIN 1 OVER 0 ?DO 10 * LOOP R@ EXECUTE - REPEAT RDROP DROP ;
+: *BIG ( u -- )  0 BIG* ;
+: BIG-SCALE ( k -- e )   // BIG * 10 ^ k = the new BIG * 2 ^ e, but for STICKY
+  DUP 0< 0= IF ['] *BIG TENS 0 EXIT THEN  NEGATE DUP 5 * 96 / 3 + DUP BIG-CELLS SWAP ['] BIG/ TENS -64 * ;
+: BIG-TOP ( -- u e )   // BIG = u * 2 ^ e, u with its top bit; the rest makes STICKY
+  BIG# @ 1- DUP BIG[] @ DUP CLZ  ( i hi z )
+  2 PICK IF 2 PICK 1- BIG[] @ ELSE 0 THEN  ( i hi z next )
+  2DUP SWAP LSHIFT STICKY @ OR STICKY !
+  1 RSHIFT 63 2 PICK - RSHIFT >R  SWAP OVER LSHIFT R> OR  ( i z u )
+  2 PICK 1- 0 MAX 0 ?DO I BIG[] @ STICKY @ OR STICKY ! LOOP  -ROT SWAP 64 * SWAP - ;
+: CUT-OFF ( u n -- u' )   // u / 2 ^ n, 1 .. 63, with STICKY rounded to the nearest, a half to the even one
+  1 OVER 1- LSHIFT >R  2DUP RSHIFT -ROT 1 SWAP LSHIFT 1- AND  ( q r )
+  DUP R@ U> SWAP R> = 2 PICK 1 AND STICKY @ OR 0<> AND OR IF 1+ THEN ;
+: PACK ( f u e -- r )   // u * 2 ^ e as a float, f: negative; u with its top bit. Too big: infinity
+  63 +  DUP 1023 > IF 2DROP INFINITY ELSE
+    DUP -1022 < IF -1022 OVER - 11 + NIP DUP 64 > IF 2DROP 0 ELSE
+      OVER 1 AND STICKY @ OR STICKY !  >R 1 RSHIFT R> 1- CUT-OFF THEN
+    ELSE 1022 + 52 LSHIFT SWAP 11 CUT-OFF + THEN THEN
+  SWAP IF $8000000000000000 OR THEN ;
+: UNPACK ( r -- u e )  DUP 52 RSHIFT 2047 AND  SWAP $FFFFFFFFFFFFF AND  OVER IF $10000000000000 OR THEN  SWAP 1 MAX 1075 - ;   // |r| = u * 2 ^ e
+
+// ================================================================ floats in
+VARIABLE F-EXP   VARIABLE F-ANY
+: NEXT-IS? ( a n c -- a' n' f )  OVER 0= IF DROP 0 EXIT THEN  2 PICK C@ = DUP IF >R 1 /STRING R> THEN ;
+: SIGN? ( a n -- a' n' f )  '-' NEXT-IS? DUP 0= IF DROP '+' NEXT-IS? DROP 0 THEN ;
+: E? ( a n -- a' n' f )  'E' NEXT-IS? DUP 0= IF DROP 'e' NEXT-IS? THEN ;
+: DECIMALS ( a n step -- a' n' )   // digits into BIG; those behind some 790 can only make STICKY
+  >R BEGIN DUP WHILE OVER C@ '0' - DUP 10 U< WHILE
+    BIG# @ 42 < IF 10 SWAP BIG* ELSE STICKY @ OR STICKY ! 1 F-EXP +! THEN
+    R@ F-EXP +! TRUE F-ANY ! 1 /STRING
+  REPEAT DROP THEN RDROP ;
+: EXPONENT ( a n -- a' n' )
+  SIGN? >R 0 -ROT BEGIN DUP WHILE OVER C@ '0' - DUP 10 U< WHILE >R ROT 10 * R> + 99999 MIN -ROT 1 /STRING REPEAT DROP THEN
+  ROT R> IF NEGATE THEN F-EXP +! ;
+FORTH-WORDLIST CURRENT !
+: >FLOAT ( a n -- r -1 | 0 )   // the nearest float; 0: this is none, or too big. Nothing but spaces: 0
+  BEGIN DUP WHILE OVER C@ BL = WHILE 1 /STRING REPEAT THEN  DUP 0= IF 2DROP 0 TRUE EXIT THEN
+  0 BIG! 0 F-EXP ! 0 F-ANY !
+  SIGN? >R 0 DECIMALS '.' NEXT-IS? IF -1 DECIMALS THEN  F-ANY @ 0= IF RDROP 2DROP 0 EXIT THEN
+  E? IF EXPONENT THEN  NIP IF RDROP 0 EXIT THEN
+  R> BIG# @ 0= F-EXP @ -1200 < OR IF 0 ELSE
+    F-EXP @ 400 > IF INFINITY ELSE 0 F-EXP @ BIG-SCALE BIG-TOP ROT + PACK THEN THEN
+  DUP INFINITY = IF 2DROP 0 EXIT THEN  SWAP IF FNEGATE THEN TRUE ;
+SYSTEM-WORDLIST CURRENT !
+: FLOAT? ( a n -- 0 | r 1 )   // for INTERPRET: a number with an E, if BASE is ten
+  BASE @ 10 <> IF 2DROP 0 EXIT THEN
+  0 2 PICK 2 PICK 0 ?DO COUNT $DF AND 'E' = ROT OR SWAP LOOP DROP 0= IF 2DROP 0 EXIT THEN  >FLOAT 1 AND ;
+' FLOAT? 'FLOAT !
+
+// ================================================================ floats out
+: LOG10 ( u e -- n )  63 + SWAP CLZ - 30103 * S>D 100000 FM/MOD NIP ;   // of u * 2 ^ e: rounded down, perhaps 1 too small
+: DIGITS ( r n -- u k )   // r > 0 is nearly u * 10 ^ k, u with n digits, 1 .. 17, rounded to the nearest
+  OVER UNPACK LOG10 OVER - 1+ SWAP  ( r k n )
+  BEGIN
+    2 PICK UNPACK SWAP BIG!  2 PICK NEGATE BIG-SCALE + BIG-TOP ROT + NEGATE CUT-OFF  ( r k n u )
+    1 2 PICK 0 DO 10 * LOOP OVER U<= WHILE DROP SWAP 1+ SWAP
+  REPEAT NIP ROT DROP SWAP ;
+: UNDIGITS ( u k -- r )  SWAP BIG! 0 SWAP BIG-SCALE BIG-TOP ROT + PACK ;
+FORTH-WORDLIST CURRENT !
+VARIABLE PRECISION   17 PRECISION !   // how many digits F. and FS. show at most
+SYSTEM-WORDLIST CURRENT !
+: SHORTEST ( r -- u k )   // as few digits as say exactly which float it is, from 15 on; without the zeros at the end
+  PRECISION @ 1 MAX 17 MIN DUP 15 MIN  ( r p n )
+  BEGIN 2 PICK OVER DIGITS  ( r p n u k )  3 PICK 3 PICK > IF 2DUP UNDIGITS 5 PICK <> ELSE 0 THEN WHILE 2DROP 1+ REPEAT
+  2>R 2DROP DROP 2R>  BEGIN OVER 10 /MOD SWAP 0= WHILE ROT DROP SWAP 1+ REPEAT DROP ;
+: #N ( u n -- u' )  0 ?DO 0 # DROP LOOP ;
+: LENGTH ( u -- n )  0 BEGIN 1+ SWAP 10 U/ SWAP OVER 0= UNTIL NIP ;
+: FTEXT ( r xt -- a n )   // xt ( u k -- ) puts the number together, from its end on, as # does
+  BASE @ >R DECIMAL <#  OVER $7FFFFFFFFFFFFFFF AND  ( r xt |r| )
+  DUP INFINITY > IF 2DROP DROP 'n' HOLD 'a' HOLD 'n' HOLD ELSE
+    DUP INFINITY = IF 2DROP 'f' HOLD 'n' HOLD 'i' HOLD ELSE
+      DUP IF SHORTEST ELSE 0 THEN ROT EXECUTE THEN
+    0< IF '-' HOLD THEN THEN
+  0 0 #> R> BASE ! ;
+: E-FORM ( u k -- )   // 1.25E-3
+  OVER LENGTH 1- DUP >R + DUP ABS 0 #S 2DROP 0< IF '-' HOLD THEN 'E' HOLD  R> DUP >R #N R> IF '.' HOLD THEN 0 # 2DROP ;
+: POINT-FORM ( u k -- )   // 0.00125, 1250.
+  OVER 0= OVER 3 PICK LENGTH + -6 22 WITHIN OR 0= IF E-FORM EXIT THEN
+  DUP 0< IF NEGATE #N '.' HOLD ELSE '.' HOLD 0 ?DO '0' HOLD LOOP THEN 0 #S 2DROP ;
+FORTH-WORDLIST CURRENT !
+: F. ( r -- )  ['] POINT-FORM FTEXT TYPE SPACE ;   // far from 1 as FS.
+: FS. ( r -- )  ['] E-FORM FTEXT TYPE SPACE ;
+: F.R ( r w -- )  >R ['] POINT-FORM FTEXT R> OVER - SPACES TYPE ;
+
+// ================================================================ exponential functions and logarithms
+// The polynomials are those of Sun's fdlibm. LN2 gives the logarithm as two floats, so that F** has some 60 bits to work with.
+3.141592653589793E CONSTANT PI
+SYSTEM-WORDLIST CURRENT !
+CODE POLY ( z a n -- r )   // the n floats at a, the highest power first
+  R0 T MOVR, DROP, R1 T MOVR, DROP, R3 R1 LDR,
+  BEGIN, R0 DECR, NE WHILE, R1 INCWR, R2 R1 LDR, R2 R3 T FMA3, R3 R2 MOV2, REPEAT, T R3 MOVR, RET, END-CODE
+CREATE LN-TAB
+  1.479819860511658591E-1 , 1.531383769920937332E-1 , 1.818357216161805012E-1 , 2.222219843214978396E-1 , 2.857142874366239149E-1 ,
+  3.999999999940941908E-1 , 6.666666666666735130E-1 , 1E , 6.93147180369123816490E-1 , 1.90821492927058770002E-10 ,
+CODE LN-SUM ( m k -- hi lo )   // ln m + k * ln 2, for m = 0.7 .. 1.42; k a whole float
+  R10 T MOVR, DROP, R0 T MOVR, R20 LN-TAB LDA,  R1 R20 56 LDR3, R11 R20 64 LDR3, R12 R20 72 LDR3,
+  R2 R0 R1 FSUB3, R3 R0 R1 FADD3,  R4 R3 R1 FSUB3, R4 R0 R4 FSUB3,   // f = m - 1, t = m + 1, and what t lacks
+  R5 R2 R3 FDIV3,  R6 R2 MOV2, R6 R5 R3 FNMA3, R6 R5 R4 FNMA3, R6 R6 R3 FDIV3,   // s = f / t, and what s lacks
+  R7 R5 R5 FMUL3,  R8 R20 LDR, R14 6 MOVI2,
+  BEGIN, R20 INCWR, R9 R20 LDR, R9 R8 R7 FMA3, R8 R9 MOV2, R14 DECR, EQ UNTIL,
+  R8 R8 R7 FMUL3, R8 R8 R5 FMUL3,  R8 R8 R6 FADD3, R8 R8 R6 FADD3, R8 R12 R10 FMA3,   // all that is small
+  R5 R5 R5 FADD3,  R9 R11 R10 FMUL3,  R3 R9 R5 FADD3, R4 R3 R9 FSUB3, R4 R5 R4 FSUB3, R8 R8 R4 FADD3,
+  R0 R3 R8 FADD3, R1 R0 R3 FSUB3, R1 R8 R1 FSUB3,  T R0 MOVR, DUP, T R1 MOVR, RET, END-CODE
+: LN2 ( r -- hi lo )   // of r > 0, finite; the sum of the two is the logarithm
+  0 SWAP DUP $10000000000000 U< IF 18014398509481984E F* NIP -54 SWAP THEN   // a very small one: * 2 ^ 54
+  DUP 52 RSHIFT 1023 - ROT +  SWAP $FFFFFFFFFFFFF AND $3FF0000000000000 OR   ( e m )
+  DUP 1.4142135623730951E F> IF 0.5E F* SWAP 1+ SWAP THEN  SWAP S>F LN-SUM ;
+CREATE EXP-TAB   4.13813679705723846039E-8 , -1.65339022054652515390E-6 , 6.61375632143793436117E-5 , -2.77777777770155933842E-3 , 1.66666666666666019037E-1 ,
+CODE EXP-SUM ( h l x c -- r )   // 1 + (h + (l + x * c / (2 - c))), x = h + l
+  R0 T MOVR, DROP, R5 T MOVR, DROP, R1 T MOVR, DROP, R2 $4000000000000000 LDA, R3 $3FF0000000000000 LDA,
+  R2 R2 R0 FSUB3, R4 R5 R0 FMUL3, R4 R4 R2 FDIV3, R4 R4 R1 FADD3, R4 T R4 FADD3, T R3 R4 FADD3, RET, END-CODE
+: 2^ ( n -- r )  1023 + 52 LSHIFT ;
+: EXP2 ( hi lo -- r )   // e ^ (hi + lo); hi no NaN
+  SWAP -1000E FMAX 1000E FMIN  DUP 1.4426950408889634E F* FTOI DUP >R S>F  ( lo hi k )
+  DUP >R FNEGATE 6.93147180369123816490E-1 ROT FMA   ( lo h )
+  SWAP R> FNEGATE 1.90821492927058770002E-10 ROT FMA   ( h l )
+  2DUP F+  DUP DUP DUP F*  DUP EXP-TAB 5 POLY F* F- >R  ( h l x )
+  R> EXP-SUM  R> DUP 1 ARSHIFT TUCK - 2^ SWAP 2^ ROT F* F* ;
+FORTH-WORDLIST CURRENT !
+: FEXP ( r -- e^r )  DUP DUP F= IF 0 EXP2 THEN ;
+: FLN ( r -- ln-r )
+  DUP DUP F= 0= OVER INFINITY = OR IF EXIT THEN  DUP F0= IF DROP -1E 0 F/ EXIT THEN  DUP F0< IF DROP 0 0 F/ EXIT THEN  LN2 F+ ;
+: FLOG ( r -- log10-r )
+  DUP 0 F> OVER INFINITY <> AND 0= IF FLN EXIT THEN
+  LN2 OVER 4.3429448190325182E-1 F* >R   ( hi lo )
+  4.3429448190325182E-1 F* OVER 1.098319650216765E-17 F* F+ SWAP 4.3429448190325182E-1 R@ FNEGATE FMA F+ R> F+ ;
+SYSTEM-WORDLIST CURRENT !
+: WHOLE? ( r -- f )  DUP FTRUNC F= ;
+: ODD? ( r -- f )  DUP FABS 9007199254740992E F< IF F>S 1 AND 0<> ELSE DROP 0 THEN ;
+: POWER ( r u -- r^u )  1E BEGIN OVER WHILE OVER 1 AND IF 2 PICK F* THEN SWAP 1 RSHIFT TUCK IF ROT DUP F* -ROT THEN REPEAT NIP NIP ;
+: POSITIVE** ( r1 r2 -- r )   // r1 > 0
+  OVER INFINITY = IF NIP F0< IF 0 ELSE INFINITY THEN EXIT THEN
+  >R LN2 OVER R@ F*   ( hi lo p )
+  DUP FABS 1000E F< 0= IF NIP NIP RDROP 0 EXP2 EXIT THEN
+  ROT R@ 2 PICK FNEGATE FMA   ( lo p e )  ROT R> F* F+ EXP2 ;
+FORTH-WORDLIST CURRENT !
+: F** ( r1 r2 -- r1^r2 )
+  DUP F0= IF 2DROP 1E EXIT THEN  2DUP F+ DUP DUP F= 0= IF NIP NIP EXIT THEN DROP
+  DUP WHOLE? OVER 0 33E WITHIN AND IF F>S POWER EXIT THEN   // (floats >= 0 are in the order of the whole numbers)
+  OVER F0= IF NIP F0< IF 1E 0 F/ ELSE 0 THEN EXIT THEN
+  OVER F0< IF DUP WHOLE? 0= IF 2DROP 0 0 F/ EXIT THEN  DUP ODD? >R SWAP FNEGATE SWAP POSITIVE** R> IF FNEGATE THEN EXIT THEN
+  POSITIVE** ;
+: FALOG ( r -- 10^r )  DUP WHOLE? OVER FABS 308.5E F< AND IF F>S 1 SWAP UNDIGITS ELSE 10E SWAP F** THEN ;
+
+// ================================================================ angles, in radians
+SYSTEM-WORDLIST CURRENT !
+CREATE 2/PI   // its bits behind the point
+  $A2F9836E4E441529 , $FC2757D1F534DDC0 , $DB6295993C439041 , $FE5163ABDEBBC561 , $B7246E3A424DD2E0 , $06492EEA09D1921C , $FE1DEB1CB129A73E ,
+  $E88235F52EBB4484 , $E99C7026B45F7E41 , $3991D639835339F4 , $9C845F8BBDF9283B , $1FF897FFDE05980F , $EF2F118B5A0A6D1F , $6D367ECF27CB09B7 ,
+  $4F463F669E5FEA2D , $7527BAC7EBE5F17B , $3D0739F78A5292EA , $6BFB5FB11F8D5D08 , $56033046FC7B6BAB , $F0CFBC209AF4361D ,
+: REDUCE ( r -- x n )   // r > 0: r = x + n * pi / 2, |x| <= pi / 4, n modulo 4: r * 2/pi with the bits that count, so also for a large r
+  UNPACK DUP 2 - 0 MAX 6 RSHIFT  ( m e c )
+  BIG 8 CELLS ERASE  4 0 DO DUP 3 I - + CELLS 2/PI + @ I BIG[] ! LOOP  4 BIG# !
+  4 + 64 * SWAP -  SWAP *BIG   ( s )   // BIG * 2 ^ -s
+  1 OVER NEGATE 63 AND LSHIFT *BIG  63 + 6 RSHIFT  ( i )   // now BIG[i] is the whole part
+  DUP BIG[] @ SWAP DUP 2 - BIG[] @ SWAP 1- BIG[] @   ( n f )
+  DUP 0< DUP >R IF DNEGATE THEN  2DUP OR 0= IF 2DROP 0 ELSE
+    DUP 0= IF DROP 0 SWAP 64 ELSE 0 THEN >R   ( f z )
+    DUP CLZ DUP R> + >R  DUP >R LSHIFT SWAP 1 RSHIFT 63 R> - RSHIFT OR   ( n u )
+    $C90FDAA22168C235 UM* DUP 0< IF -63 ELSE D2* -64 THEN R> -  1 STICKY !  ROT DROP R@ -ROT PACK THEN
+  SWAP R> 1 AND + 3 AND ;
+CREATE SIN-TAB   1.58969099521155010221E-10 , -2.50507602534068634195E-8 , 2.75573137070700676789E-6 , -1.98412698298579493134E-4 ,
+  8.33333333332248946124E-3 , -1.66666666666666324348E-1 ,
+CREATE COS-TAB   -1.13596475577881948265E-11 , 2.08757232129817482790E-9 , -2.75573143513906633035E-7 , 2.48015872894767294178E-5 ,
+  -1.38888888888741095749E-3 , 4.16666666666666019037E-2 ,
+: SIN-COS ( x -- s c )   // |x| <= pi / 4
+  DUP DUP F*  2DUP DUP SIN-TAB 6 POLY F* OVER F* F+  ( x z s )   ROT DROP SWAP
+  DUP DUP F* OVER COS-TAB 6 POLY F*  SWAP 0.5E F*  1E OVER F-   ( s t h w )
+  1E OVER F- ROT F- ROT F+ F+ ;
+FORTH-WORDLIST CURRENT !
+: FSINCOS ( r -- sin cos )
+  DUP FABS INFINITY F< 0= IF DUP F- DUP EXIT THEN
+  DUP F0< SWAP FABS  DUP 0.7853981633974483E F> IF REDUCE ELSE 0 THEN  >R SIN-COS   ( f s c )
+  R@ 1 AND IF SWAP FNEGATE THEN  R> 2 AND IF FNEGATE SWAP FNEGATE SWAP THEN   ( f .. )
+  ROT IF SWAP FNEGATE SWAP THEN ;
+: FSIN ( r -- r' )  FSINCOS DROP ;
+: FCOS ( r -- r' )  FSINCOS NIP ;
+: FTAN ( r -- r' )  FSINCOS F/ ;
+SYSTEM-WORDLIST CURRENT !
+CREATE ATAN-TAB   1.62858201153657823623E-2 , -3.65315727442169155270E-2 , 4.97687799461593236017E-2 , -5.83357013379057348645E-2 ,
+  6.66107313738753120669E-2 , -7.69187620504482999495E-2 , 9.09088713343650656196E-2 , -1.11111104054623557880E-1 , 1.42857142725034663711E-1 ,
+  -1.99999999998764832476E-1 , 3.33333333333329318027E-1 ,
+: ATAN1 ( lo hi x -- r )   // hi + lo + atan x, |x| < 0.44
+  DUP DUP F* DUP ATAN-TAB 11 POLY F* OVER F* ( lo hi x t )  3 PICK F- F- F+ NIP ;
+: ATAN+ ( r -- r' )   // r >= 0
+  DUP 0.4375E F< IF 0 0 ROT ATAN1 EXIT THEN
+  DUP 2.4375E F< IF 3.061616997868383E-17 0.7853981633974483E ROT DUP 1E F- SWAP 1E F+ F/ ATAN1 EXIT THEN
+  6.123233995736766E-17 1.5707963267948966E ROT -1E SWAP F/ ATAN1 ;
+FORTH-WORDLIST CURRENT !
+: FATAN ( r -- r' )  DUP DUP F= IF DUP FABS ATAN+ SWAP 0< IF FNEGATE THEN THEN ;
+: FATAN2 ( y x -- r )   // the angle of the point x y, -pi .. pi
+  2DUP FABS SWAP FABS 2DUP F= OVER F0= AND IF 2DROP DROP EXIT THEN   ( y x |x| |y| )
+  2DUP F< IF F/ ATAN+ 1.5707963267948966E SWAP F-  6.123233995736766E-17 F+ ELSE SWAP F/ ATAN+ THEN   ( y x a )
+  SWAP F0< IF PI SWAP F- 1.2246467991473532E-16 F+ THEN  SWAP 0< IF FNEGATE THEN ;
+: FASIN ( r -- r' )  1E OVER F- 1E 2 PICK F+ F* FSQRT FATAN2 ;
+: FACOS ( r -- r' )  1E OVER F- 1E 2 PICK F+ F* FSQRT SWAP FATAN2 ;

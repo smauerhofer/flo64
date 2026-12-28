@@ -104,9 +104,9 @@ operation, and others still run on. With OF, UF or NX it goes through all stages
 A quiet NaN going through an operation sets no flag, nor does a compare with one; a
 signalling NaN (the mantissa's top bit is 0) sets NV.
 
-## Later
+## In software
 
-Sine, logarithm, reading and printing floats and the like are software, in FORTH.
+Sine, logarithm, reading and printing floats and the like are in FORTH: `../forth/float.md`.
 
 ## Tested
 
