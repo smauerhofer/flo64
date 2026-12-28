@@ -425,7 +425,8 @@ irq_sound:
         POPR    r0
         RTI
 
-; ---------------------------------------------------------------- the keyboard: its reports into the queue KBQ, as they are; the task
+; ---------------------------------------------------------------- the mouse, while it is followed (mouse.fs), and
+; the keyboard: its reports into the queue KBQ, as they are; the task
 ; KEYBOARD (keyboard.fs) makes characters of them. When KBQ is full a report takes the place of the last one: the last state is right
 irq_kbd:
         PUSHR   r0
@@ -437,7 +438,89 @@ irq_kbd:
         DUP
         LIT     KBD
         MOVR    r0, T
-        LIT     KBQ
+        LDRW3   T, r0, $10              ; STATUS
+        LSRI    2                       ; C = MOUSE
+        B       CC, @keys
+        LDR3    T, r30, G_MOUSE
+        CMPI2   T, 0
+        B       EQ, @keys
+        ; ---- the mouse: what it did since the last time
+        LDR3    r2, r0, 8
+        LDR3    r3, r30, G_COLS
+        MOVI2   r5, 0
+        MOVR    T, r3                   ; the picture has 8 * COLS dots a line
+        LSLI    3
+        DEC
+        MOVR    r4, T
+        MOVR    T, r2
+        LSLI    48
+        ASRI    48
+        LDR3    r1, r30, G_MX
+        ADDR    T, r1
+        MOVR    r1, T
+        MIN2    r1, r4
+        MAX2    r1, r5
+        STR3    r1, r30, G_MX
+        MOVR    T, r3                   ; and 9 / 2 * COLS lines
+        LSLI    3
+        ADDR    T, r3
+        LSRI    1
+        DEC
+        MOVR    r4, T
+        MOVR    T, r2
+        LSLI    32
+        ASRI    48
+        LDR3    r3, r30, G_MY
+        ADDR    T, r3
+        MOVR    r3, T
+        MIN2    r3, r4
+        MAX2    r3, r5
+        STR3    r3, r30, G_MY
+        MOVR    T, r2
+        LSLI    16
+        ASRI    48
+        LDR3    r4, r30, G_MWHEEL
+        ADDR    T, r4
+        STR3    T, r30, G_MWHEEL
+        MOVR    T, r2
+        LSLI    8
+        LSRI    56
+        STR3    T, r30, G_MBUT
+        MOVR    T, r2
+        LSRI    56                      ; the buttons that went down
+        MOVR    r2, T
+        CMPI2   r2, 0
+        B       EQ, @show
+        STR3    r1, r30, G_MCLICKX
+        STR3    r3, r30, G_MCLICKY
+        .rept   3
+        MOVI2   r5, 1
+        AND2    r5, r2
+        LDR3    T, r30, G_MCLICKS + 8 * #
+        ADDR    T, r5
+        STR3    T, r30, G_MCLICKS + 8 * #
+        MOVR    T, r2
+        LSRI    1
+        MOVR    r2, T
+        .endr
+@show:  LDR3    T, r30, G_MOUSE
+        LSRI    2                       ; C = the pointer
+        B       CC, @keys
+        LDR3    r4, r30, G_MHOTY
+        SUB2    r3, r4
+        LDR3    r4, r30, G_MHOTX
+        SUB2    r1, r4
+        LIT     $FFFF
+        MOVR    r4, T
+        AND2    r1, r4
+        MOVR    T, r3
+        LSLI    16
+        ADDR    T, r1
+        MOVR    r3, T
+        LIT     VIDEO + V_SPRITES
+        MOVR    r4, T
+        STRW    r3, r4                  ; sprite 0: y and x
+@keys:  LIT     KBQ
         MOVR    r3, T
         MOVI2   r5, KBQ_SIZE - 1
         LDR3    r1, r30, G_KBHEAD
@@ -1840,6 +1923,7 @@ fill:   CMPI2   r1, 0
         GLOBV   w_kbtail, "KB-TAIL", G_KBTAIL
         GLOBV   w_kbtask, "'KEYBOARD", G_KBTASK
         GLOBV   w_snd, "SND-VARS", G_SND
+        GLOBV   w_mouse, "MOUSE-VARS", G_MOUSE
         GLOBV   w_wtop, "W-TOP", G_WTOP
         GLOBV   w_wrows, "W-ROWS", G_WROWS
         HEAD    w_rowaddr, "ROW-ADDR", 0, 0
@@ -4651,6 +4735,7 @@ screen_text:
         .incbin "graphics.fs"
         .incbin "sound.fs"
         .incbin "keyboard.fs"
+        .incbin "mouse.fs"
 screen_end:
 blocks_text:
         .incbin "blocks.fs"
@@ -4704,6 +4789,10 @@ test_text:
 .ifdef PLAYTEST
         .incbin "playtest.fs"
 .else
+.ifdef MOUSETEST
+        .incbin "edittester.fs"
+        .incbin "mousetest.fs"
+.else
 .ifdef FUNCTEST
         .incbin "build/funccheck.fs"
 .else
@@ -4718,6 +4807,7 @@ test_text:
         .incbin "dirtest.fs"
 .else
         .incbin "test.fs"
+.endif
 .endif
 .endif
 .endif

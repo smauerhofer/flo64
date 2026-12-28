@@ -8,8 +8,8 @@
 | `u LIST+` | prints a source block and its shadow block side by side; u is one of the two |
 | `EKEY` ( -- x ) | the next key: a character, or a key without one: `K-UP K-DOWN K-RIGHT K-LEFT K-HOME K-END K-INSERT K-DELETE K-PRIOR K-NEXT K-F1` (Fn is `K-F1 n + 1-`) |
 
-The keys come from the USB keyboard or from a terminal at the serial port; the editor draws on the screen only. The mouse comes with
-step 9 of `forth.md`.
+The keys come from the USB keyboard or from a terminal at the serial port; the editor draws on the screen only. The USB mouse
+works beside them.
 
 ## Two blocks at once
 
@@ -56,6 +56,17 @@ EDIT always holds two blocks: the source block and its shadow block. It works on
 | arrows, Home, End | End: behind the line's last character |
 | Backspace, Delete | the character on the left, at the cursor |
 | Enter, Tab | the start of the next line, the next column that is a multiple of 8 |
+
+## The mouse
+
+| | what |
+|---|---|
+| a click into the text or a title | the cursor goes there, also into the other block |
+| a click on the last row | the key that is written there: F1 to F12, PgUp, PgDn |
+| the wheel | the cursor 3 lines up or down |
+
+Only the left button counts. While a number is asked for (F4, F11) clicks do nothing. The editor always shows the arrow; at its end the pointer, sprite 0 and
+the mouse are as before.
 
 **A block marked NEW may hold something else than source**, a font or a file: F2 makes a source block of it, and what was in it is lost. The volume (block 0)
 and directory blocks cannot be edited.

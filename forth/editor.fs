@@ -161,11 +161,12 @@ CREATE ED-DIGITS 72 ALLOT   // ....+....1 ..
   ED-S @ IF S"   source " ED-TYPE ED-BLKS @ ELSE S"   shadow " ED-TYPE ED-BLKS CELL+ @ THEN 7 ED-.R
   S"   " ED-TYPE ED-BUF 44 + W@ IF ED-BUF 52 + W@ ED-STAMP ELSE S" never written" ED-TYPE THEN
   80 ED-TO ED-BRIGHT ED-MSG 2@ ED-TYPE 160 ED-TO ;
-: ED-FKEY ( a n u -- )  ED-KEYNUM 'F' ED-EMIT 0 ED-.R ED-KEYNAME BL ED-EMIT ED-TYPE BL ED-EMIT ED-RULE BL ED-EMIT ;
+CREATE ED-KEY-COLS 13 CELLS ALLOT   // where they begin, for the mouse
+: ED-FKEY ( a n u -- )  ED-X @ OVER 1- CELLS ED-KEY-COLS + !  ED-KEYNUM 'F' ED-EMIT 0 ED-.R ED-KEYNAME BL ED-EMIT ED-TYPE BL ED-EMIT ED-RULE BL ED-EMIT ;
 : ED-FKEYS ( -- )
   0 44 ED-AT S" Title" 1 ED-FKEY S" Save" 2 ED-FKEY S" Restore" 3 ED-FKEY S" Next" 4 ED-FKEY S" +Line" 5 ED-FKEY S" -Line" 6 ED-FKEY
   S" Type" 7 ED-FKEY ED-VIEW @ IF S" Alone" ELSE S" Both" THEN 8 ED-FKEY S" Lang" 9 ED-FKEY
-  ED-S @ IF S" Source" ELSE S" Shadow" THEN 10 ED-FKEY S" Set" 11 ED-FKEY S" Exit" 12 ED-FKEY  ED-KEYNUM S" PgUp PgDn" ED-TYPE  160 ED-TO ;
+  ED-S @ IF S" Source" ELSE S" Shadow" THEN 10 ED-FKEY S" Set" 11 ED-FKEY S" Exit" 12 ED-FKEY  ED-X @ ED-KEY-COLS 96 + !  ED-KEYNUM S" PgUp PgDn" ED-TYPE  160 ED-TO ;
 : ED-SCROLL ( -- )   // the cursor's line must show
   ED-VIEW @ 0= IF EXIT THEN  ED-TOP @ ED-ROW @ 2DUP MIN SWAP 40 - MAX  DUP ED-TOP @ <> IF -1 ED-ALL? ! THEN ED-TOP ! DROP ;
 : ED-BLANK-ROWS ( -- )  43 30 DO 0 I ED-AT ED-NORMAL 160 ED-TO LOOP ;
@@ -205,6 +206,7 @@ CREATE ED-DIGITS 72 ALLOT   // ....+....1 ..
     DUP 8 = OVER 127 = OR IF DROP 2SWAP DROP 10 / 0 2SWAP ELSE
     DUP NUMERAL? IF '0' - >R 2SWAP IF DROP 0 THEN DUP 100000000 < IF 10 * R> + ELSE RDROP THEN 0 2SWAP ELSE DROP THEN THEN
   AGAIN ;
+: ED-ASK ( a n u0 -- u -1 | 0 )  ED-ASK 0 MOUSE-CLICK? DROP ;   // (what was clicked meanwhile does not count)
 : ED-NEXT ( -- )   // F4
   S" next block (0: none): " ED-BUF 36 + W@ ED-ASK IF DUP ED-BUF 36 + W@ <> IF ED-BUF 36 + W! ED-CHANGE ELSE DROP THEN THEN ;
 : ED-SHADOW ( -- )   // F11: the source block's shadow block, from both sides
@@ -249,17 +251,55 @@ CREATE ED-TITLE-KEYS
   DUP 32 127 WITHIN OVER 160 256 WITHIN OR 0= IF DROP EXIT THEN
   ED-TITLE? @ IF ED-TITLE ED-TCOL @ + C! ED-T-RIGHT ED-CHANGE ELSE ED-PUT THEN ;
 
+// ================================================================ the mouse: a click of the left button puts the cursor there, or is a key of the
+// last row; the wheel moves the cursor by 3 lines
+VARIABLE ED-WHEEL   // MOUSE-WHEEL as it was seen
+: ED-CLICK-SIDE ( col -- f )   // to the side at this column; 0: there is none
+  ED-VIEW @ 0= IF DROP -1 EXIT THEN
+  80 / DUP CELLS ED-BLKS + @ 0= IF DROP 0 EXIT THEN  DUP ED-S @ <> IF ED-GO-SIDE ELSE DROP THEN -1 ;
+: ED-CLICK-TITLE ( col -- )
+  ED-VIEW @ 0= OVER 79 > AND IF DROP EXIT THEN  DUP ED-CLICK-SIDE 0= IF DROP EXIT THEN
+  ED-LEFT - ED-TITLE-AT - ED-TCOL!  -1 ED-TITLE? ! ;
+: ED-CLICK-TEXT ( col row -- )
+  2 -  OVER ED-CLICK-SIDE 0= IF 2DROP EXIT THEN
+  ED-VIEW @ IF ED-TOP @ + ELSE DUP 27 > IF 2DROP EXIT THEN OVER 80 / 28 * + THEN  ED-ROW !
+  80 MOD 4 - ED-COL!  0 ED-TITLE? ! ;
+: ED-CLICK-KEY ( col -- )
+  DUP ED-KEY-COLS 96 + @ - DUP 0< 0= IF
+    NIP DUP 5 < IF DROP K-PRIOR ELSE 9 < IF K-NEXT ELSE EXIT THEN THEN ED-KEY EXIT THEN DROP
+  0 12 0 DO OVER I CELLS ED-KEY-COLS + @ < 0= IF DROP I THEN LOOP NIP K-F1 + ED-KEY ;
+: ED-CLICK ( col row -- )
+  DUP 44 = IF DROP ED-CLICK-KEY EXIT THEN  0 0 ED-SAY 0 ED-ARMED? !
+  DUP 0= IF DROP ED-CLICK-TITLE EXIT THEN  DUP 2 43 WITHIN IF ED-CLICK-TEXT ELSE 2DROP THEN ;
+: ED-ROLL ( n -- )  -3 * ED-ROW @ + 0 MAX 55 MIN ED-ROW !  0 ED-TITLE? !  0 0 ED-SAY ;   // the wheel, n steps
+: ED-EVENT ( -- )   // the next key, click or step of the wheel
+  BEGIN
+    KEY? IF EKEY ED-KEY EXIT THEN
+    0 MOUSE-CLICK? IF CLICK-CELL ED-CLICK EXIT THEN
+    MOUSE-WHEEL @ DUP ED-WHEEL @ - ?DUP IF SWAP ED-WHEEL ! ED-ROLL EXIT THEN DROP
+    PAUSE
+  AGAIN ;
+CREATE ED-MOUSE-WAS 7 CELLS ALLOT   // MOUSE-VARS, MOUSE-HOT, S-CTRL, sprite 0, MOUSE-IMAGE
+: ED-MOUSE-ON ( -- )   // an arrow where the mouse was; if it was not followed, in the middle
+  MOUSE-VARS @ ED-MOUSE-WAS !  MOUSE-HOT ED-MOUSE-WAS CELL+ 16 MOVE  S-CTRL @ ED-MOUSE-WAS 24 + !  MOUSE-IMAGE @ ED-MOUSE-WAS 48 + !
+  4 0 DO I 4 * 0 SPR + W@ I 4 * ED-MOUSE-WAS 32 + + W! LOOP
+  MOUSE-VARS @ IF ARROW 0 0 MOUSE-POINTER ELSE MOUSE-ON THEN  0 MOUSE-CLICK? DROP  MOUSE-WHEEL @ ED-WHEEL ! ;
+: ED-MOUSE-OFF ( -- )   // all of it as it was
+  ED-MOUSE-WAS @ DUP IF MOUSE-VARS ! ELSE DROP MOUSE-OFF THEN  ED-MOUSE-WAS CELL+ MOUSE-HOT 16 MOVE
+  4 0 DO I 4 * ED-MOUSE-WAS 32 + + W@ I 4 * 0 SPR + W! LOOP  ED-MOUSE-WAS 24 + @ S-CTRL!  ED-MOUSE-WAS 48 + @ MOUSE-IMAGE ! ;
+
 // ================================================================ the screen, as it was before
 CREATE ED-SCREEN 28800 ALLOT
 CREATE ED-WAS 6 CELLS ALLOT   // the text window, the cursor, the columns, the colours
 : ED-SCREEN-ROW ( i -- a1 a2 n )  DUP ROW-ADDR SWAP 640 * ED-SCREEN + COLUMNS 4 * ;
 : ED-KEEP ( -- )
   TEXT-WINDOW@ ED-WAS 2!  COL @ ROW @ ED-WAS 16 + 2!  COLUMNS ED-WAS 32 + !  COLOURS @ ED-WAS 40 + !
-  ROWS 0 DO I ED-SCREEN-ROW MOVE LOOP  160-COLUMNS $A6000800 COLOURS ! 0 ROWS TEXT-WINDOW ;
+  ROWS 0 DO I ED-SCREEN-ROW MOVE LOOP  160-COLUMNS $A6000800 COLOURS ! 0 ROWS TEXT-WINDOW  ED-MOUSE-ON ;
 : ED-GIVE-BACK ( -- )
+  ED-MOUSE-OFF
   ED-WAS 32 + @ 80 = IF 80-COLUMNS THEN  ED-WAS 40 + @ COLOURS !  ED-WAS 2@ TEXT-WINDOW
   ROWS 0 DO I ED-SCREEN-ROW >R SWAP R> MOVE LOOP  ED-WAS 16 + 2@ AT-XY ;
-: ED-STEP ( -- )  ED-DRAW ED-CURSOR-XY AT-XY EKEY ED-KEY ;
+: ED-STEP ( -- )  ED-DRAW ED-CURSOR-XY AT-XY ED-EVENT ;
 : ED-LOOP ( -- )  0 ED-DONE? ! 0 ED-ARMED? ! -1 ED-INSERT? !  BEGIN ED-STEP ED-DONE? @ UNTIL ;
 
 FORTH-WORDLIST SET-CURRENT

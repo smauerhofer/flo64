@@ -1,0 +1,33 @@
+# mousetyped.txt: what the simulation types behind mousetest.fs, as screentyped.txt; {kb}<m dx dy wheel buttons> is a report of the mouse
+MOUSE-ON
++{kb}<40><m 10 -20 0 0><m 100 5 1 1><m -127 -127 -3 3><m 0 0 0 0>
+|  ok
+MOUSE@ . . . MOUSE-WHEEL @ . 0 MOUSE-CLICK? . 1 MOUSE-CLICK? . 2 MOUSE-CLICK? . 0 MOUSE-CLICK? . CLICK-XY . .
+| 0 218 623 -2 -1 -1 0 0 218 623  ok
+ALSO SYSTEM 0 SPRITE-XY@ . . PREVIOUS
++{kb}<40><m 0 0 0 4>
+| 218 623  ok
+2 MOUSE-BUTTON? . 0 MOUSE-BUTTON? . MOUSE-CELL . . 1270 8 MOUSE-XY!
++{kb}<40><m 100 -100 0 0>
+| -1 0 13 77  ok
+MOUSE@ . . .
+| 0 0 1279  ok
+80-COLUMNS
++{kb}<40><m -1 100 0 0><m 0 127 0 0><m 0 127 0 0><m 0 127 0 0>
+|  ok
+MOUSE@ . . . 160-COLUMNS 5 5 MOUSE-XY! ALSO SYSTEM ARROW PREVIOUS 2 9 MOUSE-POINTER
++{kb}<40><m 1 2 0 0>
+| 0 359 639  ok
+MOUSE@ . . . ALSO SYSTEM 0 SPRITE-XY@ . . PREVIOUS MOUSE-HIDE
++{kb}<40><m 1 1 0 0>
+| 0 7 6 -2 4  ok
+MOUSE@ . . . ALSO SYSTEM 0 SPRITE-XY@ . . PREVIOUS MOUSE-OFF
++{kb}<40><m 50 50 0 1>
+| 0 8 7 -2 4  ok
+MOUSE@ . . . MOUSE-ON MOUSE@ . . . 0 MOUSE-CLICK? .
+| 0 8 7 0 360 640 0  ok
+320 180 MOUSE-XY! 1110 EDIT
++{kb}SQ<250><m -80 -40 0 0><m 0 0 0 1><m 0 0 0 0><20>x<20><m 0 0 -1 0><20>y<F2><20><F12>
+|  ok
+ALSO SYSTEM 1110 0 SRC-LINE 2 TYPE 1110 6 SRC-LINE 26 + C@ EMIT 1110 9 SRC-LINE 27 + C@ EMIT PREVIOUS
+| SQxy ok

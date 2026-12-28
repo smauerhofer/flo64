@@ -303,8 +303,8 @@ INTR 0 or an error at a push starts at entry 0: COLD again.
 | device | number | handler |
 |---|---|---|
 | timer 0 | 2 | `MILLIS`, wakes tasks in `MS`, and KEYBOARD when a held key is to repeat |
-| video frame | 4 | `FRAMES`; with step 9 the mouse's pointer |
-| keyboard | 8 | the reports into a queue; wakes the task KEYBOARD (the mouse: step 9) |
+| video frame | 4 | `FRAMES` |
+| keyboard | 8 | the reports into a queue; wakes the task KEYBOARD; follows the mouse (`mouse.md`) |
 | UART0 | 14 | received bytes into the input queue; the output queue into the FIFO, 16 at a time |
 
 Others are off until a word turns them on (`UART1-OPEN`, the sound, Ethernet). Handlers are short and
@@ -367,7 +367,7 @@ show ticks for each instruction, the misses of the caches, and what the program 
 
 ## The words
 
-flo32's (`reference.md` there), plus those named above. Not there yet: the mouse, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, when the core stands.
+flo32's (`reference.md` there), plus those named above. Not there yet: UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, when the core stands.
 
 ## Building
 
@@ -380,6 +380,7 @@ flo32's (`reference.md` there), plus those named above. Not there yet: the mouse
 | `editor.fs` | `EKEY`, `LIST+`, the block editor `EDIT`: `editor.md` |
 | `graphics.fs` | pictures, layers, sprites, the copper: `graphics.md` |
 | `sound.fs` | tones, samples, sounds without gaps: `sound.md` |
+| `mouse.fs` | the mouse and its pointer: `mouse.md` |
 | `float.fs`, `perf.fs` | the floats, `PERF`: `float.md` |
 | `tasks.fs` | the FORTH heap, the tasks, `MS` |
 | `screen.fs`, `keyboard.fs` | the screen's words that need no speed; characters from the USB keyboard |
@@ -394,6 +395,7 @@ flo32's (`reference.md` there), plus those named above. Not there yet: the mouse
 | `edittest.fs`, `pairtest.fs`, `edittyped.txt` | the tests of the editor, two images; `edittester.fs` is what they share |
 | `gfxtest.fs`, `gfxtyped.txt` | the tests of the graphics; what is typed behind them. `test.py` looks at the picture |
 | `soundtest.fs`, `playtest.fs` | the tests of the sound and of `PLAY`; `test.py` compares each sample that goes out |
+| `mousetest.fs`, `mousetyped.txt` | the tests of the mouse, and of the editor with it; what is typed and moved behind them |
 | `floattest.fs` | the tests of the floats and of `PERF`; behind them `build/floatcheck.fs`, and in another image `build/funccheck.fs`, both made by `test.py`: numbers and the exact results |
 | `test.fs`, `typed.txt` | the tests: in the image, only for the simulation; and what is typed at the prompt, with the answers |
 | `tester.fs` | `T{ .. -> .. }T`, and `CHECKED` for the checks that `test.py` makes |
@@ -413,15 +415,15 @@ words after it into another list, `.threads SYSTEM` lays down the 32 cells of a 
 **The test** runs the whole computer with Verilator, as `make test` in `../computer`. The tests are FORTH text in the image,
 not typed over the serial port: a character there takes 4,400 ticks. The kernel answers on UART0 with the number of errors, and the test bench
 reads it. flo32 needed 0.3 s at 42 MHz to compile its own FORTH sources, 13 million ticks; the computer's test program had
-0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are seventeen
-images, nine at a time (`SIDE=9`): 20 to 38 million ticks each (the bench stops at 40), 14 minutes together.
+0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are eighteen
+images, nine at a time (`SIDE=9`): 21 to 40 million ticks each (the bench stops at 60), 15 minutes together.
 
 **No bitstream**, until the board is there.
 
 ## The core, as it is built
 
-`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs`, `blocks.fs`, `editor.fs`, `float.fs`, `perf.fs`, `graphics.fs` and `sound.fs`, 136 KB, and `source/file.fb`: 1321 words. `make test` boots the kernel from a card on the simulated computer: 2524 tests (`T{ 3 4 + -> 7 }T`) and
-114 typed lines, 0 wrong (2026-12-28). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
+`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs`, `blocks.fs`, `editor.fs`, `float.fs`, `perf.fs`, `graphics.fs`, `sound.fs` and `mouse.fs`, 142 KB, and `source/file.fb`: 1361 words. `make test` boots the kernel from a card on the simulated computer: 2549 tests (`T{ 3 4 + -> 7 }T`) and
+126 typed lines, 0 wrong (2026-12-28). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
 Where it differs from flo32, or from the plan above:
 
 - `NUMBER?` ( a n -- 0 | x 1 | lo hi 2 ) gives how many cells the number has; flo32: -1 for one.
@@ -561,7 +563,7 @@ The characters, scrolling and the cursor are in `forth.s`, the rest in `screen.f
 | `KEY-DELAY`, `KEY-RATE` ( -- a ) | 500 and 33 ms: when a held key repeats, and how often; `0 KEY-DELAY !`: never |
 
 - **EMIT writes to both**, UART0 and the screen. At column 160 the screen goes on in the next row by itself.
-- **After COLD** the screen is clear, green on black (`$A6`, 0, as flo32), and the graphics, the sprites, the copper and the sound are off.
+- **After COLD** the screen is clear, green on black (`$A6`, 0, as flo32), and the graphics, the sprites, the copper, the sound and the mouse are off.
 - Scrolling writes one row. The text window's OFFSET counts from the next picture on, so for up to 1/60 s the new row is seen at the top.
 - **The cursor** flashes while a task waits in KEY. Different from flo32: when another task writes meanwhile, the cursor moves along and leaves no
   flashing cell behind.
@@ -580,7 +582,7 @@ Eight mistakes put in on purpose: six were found at once (scrolling without the 
 other two (a flashing cell left behind, "too many keys" taken as keys) after two tests had been made sharper.
 Not tested: 80 columns as a picture, only its registers and cells; a real keyboard and a real monitor.
 
-Not there yet: the mouse (step 9). The graphics: `graphics.md`.
+The graphics: `graphics.md`; the mouse: `mouse.md`.
 
 ### The word lists and the directories, as they are built
 
@@ -634,7 +636,7 @@ COLD needs 1.8 million ticks more for it, 0.04 s at 50 MHz.
 
 ### The editor, as it is built
 
-`editor.md` describes it. It is flo32's in its keys and colours, written anew for two blocks at a time and 160 columns; its mouse waits for step 9.
+`editor.md` describes it. It is flo32's in its keys and colours, written anew for two blocks at a time and 160 columns, with the mouse.
 It is the first part of the kernel that uses `CODE`.
 
 Tested in simulation: 43 tests, most of them of several keys: what is then on the screen, in the copies and on the card; and EDIT from the USB keyboard. Among
@@ -657,7 +659,7 @@ Each is tested in simulation before the next one.
 7. **Done** (2026-12-28): the word lists and the directories ("The word lists and the directories, as they are built"), the
    assembler in FORTH (`assembler.md`), and the block editor with `LIST+` (`editor.md`).
 8. **Done** (2026-12-28): floats, `PERF` ("The floats, as they are built").
-9. The devices' words, then the apps, guarded. **Done** (2026-12-28): the graphics (`graphics.md`), the sound (`sound.md`). To come: the mouse, the serial devices, Ethernet.
+9. The devices' words, then the apps, guarded. **Done** (2026-12-28): the graphics (`graphics.md`), the sound (`sound.md`), the mouse (`mouse.md`). To come: the serial devices, Ethernet.
 
 ## The floats, as they are built
 

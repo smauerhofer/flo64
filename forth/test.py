@@ -45,7 +45,8 @@ def script(name):
 
 def keyboard(text):
     """What the keyboard's module sends when this is typed, in pairs of bytes for the bench. <F1>: a key by its name; <+Shift>, <-Shift>: only down,
-    only up; <20>: 20 milliseconds; <many>: a report with too many keys, <gone>: the keyboard is pulled out"""
+    only up; <20>: 20 milliseconds; <many>: a report with too many keys, <gone>: the keyboard is pulled out,
+    <m 5 -3 1 2>: the mouse: dx, dy, the wheel, the buttons"""
     names = "Enter Esc BS Tab Space - = [ ] \\ # ; ' ` , . / Caps F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Print Scroll Pause Ins Home PgUp Del End PgDn \
 Right Left Down Up Num K/ K* K- K+ KEnter K1 K2 K3 K4 K5 K6 K7 K8 K9 K0 K. ISO".split()
     code = dict([(c, 4 + i) for i, c in enumerate("abcdefghijklmnopqrstuvwxyz1234567890")] + [(n, 40 + i) for i, n in enumerate(names)])
@@ -61,6 +62,9 @@ Right Left Down Up Num K/ K* K- K+ KEnter K1 K2 K3 K4 K5 K6 K7 K8 K9 K0 K. ISO".
         name, up = token.strip("<>") if len(token) > 1 else token, True
         if len(token) > 1 and name.isdigit():
             out += bytes([4, int(name)])
+        elif name.startswith("m "):
+            dx, dy, wheel, buttons = (int(n) & 255 for n in name[2:].split())
+            out += b"".join(bytes([3, b]) for b in (0x57, 0xAB, 2, buttons, dx, dy, wheel))
         elif name == "many":
             out += report([1] * 6)
         elif name == "gone":
@@ -536,7 +540,7 @@ def like(pattern, text):
 
 
 if sys.argv[1] == "type":
-    for name, out in (("typed.txt", "test"), ("cardtyped.txt", "cardtest"), ("screentyped.txt", "screentest"), ("roomtyped.txt", "roomtest"), ("edittyped.txt", "pairtest"), ("gfxtyped.txt", "gfxtest")):
+    for name, out in (("typed.txt", "test"), ("cardtyped.txt", "cardtest"), ("screentyped.txt", "screentest"), ("roomtyped.txt", "roomtest"), ("edittyped.txt", "pairtest"), ("gfxtyped.txt", "gfxtest"), ("mousetyped.txt", "mousetest")):
         open("build/%s.bin" % out, "wb").write(b"".join(d for _, d, _ in script(name)))
     sys.exit()
 
@@ -574,7 +578,7 @@ if not t or t[2] != "0" or "<end;" not in tasks:
     wrong += 1
     print("WRONG: the tasks\n" + re.sub(r"\.{9,}", "...", tasks)[:3000])
 blocks = 0
-for name in (sys.argv[6], *sys.argv[9:18], sys.argv[19], sys.argv[21], sys.argv[5]):       # (the start is in the last one)
+for name in (sys.argv[6], *sys.argv[9:18], sys.argv[19], sys.argv[21], sys.argv[23], sys.argv[5]):       # (the start is in the last one)
     cards = open(name, encoding="latin1").read()
     c = re.search(r"(\d+) tests, (\d+) wrong", cards)
     blocks += int(c[1]) if c else 0
@@ -598,7 +602,7 @@ if shown != want:
     wrong += 1
     print("WRONG: the picture\n  expected\n%s\n  shown\n%s" % ("\n".join(want), "\n".join(shown)))
 lines = 0
-for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.txt", screen), ("roomtyped.txt", open(sys.argv[10], encoding="latin1").read()), ("edittyped.txt", open(sys.argv[14], encoding="latin1").read()), ("gfxtyped.txt", open(sys.argv[17], encoding="latin1").read())):
+for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.txt", screen), ("roomtyped.txt", open(sys.argv[10], encoding="latin1").read()), ("edittyped.txt", open(sys.argv[14], encoding="latin1").read()), ("gfxtyped.txt", open(sys.argv[17], encoding="latin1").read()), ("mousetyped.txt", open(sys.argv[23], encoding="latin1").read())):
     answers = re.split(r"(?:^|(?<=\n))> ", said)[1:]
     for i, (typed, _, want) in enumerate(script(name)):
         got = answers[i].partition("\n")[2] if i < len(answers) else "(nothing)"
@@ -616,13 +620,13 @@ words = [w.replace('\\"', '"').replace("\\\\", "\\") for w in words]
 for name in ("core.fs", "tasks.fs", "wordlists.fs", "asm.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "source/file.fb"):
     s = open(name, encoding="utf8").read()
     words += re.findall(r"^: (\S+)", s, re.M) + re.findall(r"^[^:/\s]\S* (?:CONSTANT|\(USER\)) (\S+)", s, re.M) + re.findall(r"^VARIABLE (\S+)", s, re.M)
-for name in ("float.fs", "perf.fs", "graphics.fs", "sound.fs"):               # (several to a line)
+for name in ("float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs"):               # (several to a line)
     words += re.findall(r"(?<!\S)(?::|CODE|CONSTANT|VARIABLE|CREATE|USER|WHOLE:) (\S+)", re.sub(r"//.*", "", open(name, encoding="utf8").read()))
 words += [w for w in re.findall(r"(?<= )[A-Z0-9]+,(?= |$)", re.sub(r"(?s)(?<!\S): .*?\s;(?!\S)", "", re.sub(r"//.*", "", open("asm.fs", encoding="utf8").read())))]     # those of SERIES and SPLIT:
-used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "floattest.fs", "build/floatcheck.fs", "build/funccheck.fs", "gfxtest.fs", "gfxtyped.txt", "roomtyped.txt", "soundtest.fs", "playtest.fs")).upper().split())
+used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "floattest.fs", "build/floatcheck.fs", "build/funccheck.fs", "gfxtest.fs", "gfxtyped.txt", "roomtyped.txt", "soundtest.fs", "playtest.fs", "mousetest.fs", "mousetyped.txt")).upper().split())
 # the helpers in wordlists.fs, screen.fs, keyboard.fs, blocks.fs, float.fs and perf.fs are tested through the words that use them, and not always by name
 source = helpers = ""
-for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "float.fs", "perf.fs", "graphics.fs", "sound.fs"):
+for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs"):
     s = re.sub(r"// .*", "", open(name, encoding="utf8").read())
     source += s
     helpers += "".join(re.findall(r"^SYSTEM-WORDLIST (?:CURRENT !|SET-CURRENT)$(.*?)^\S+-WORDLIST (?:CURRENT !|SET-CURRENT)$", s, re.M | re.S))
@@ -633,7 +637,7 @@ s = open("editor.fs", encoding="utf8").read()      # and the editor's
 helpers += "\n" + s[s.index("VOCABULARY EDITOR"):s.index("FORTH-WORDLIST SET-CURRENT")]
 s = re.sub(r"//.*", "", open("asm.fs", encoding="utf8").read())      # and the assembler's, but for the instructions
 used |= {w for w in re.findall(r"^: (\S+[^,\s])\s|VARIABLE (\S+)", s, re.M) for w in w if s.split().count(w) > 1} | set("LE, INS, JUMP, JUMPM, SHORTEST, LOCAL, OPEN,".split())
-used |= {w for w in re.findall(r"^: (\S+)|(?:VARIABLE|CONSTANT|CREATE|CODE|USER) (\S+)", helpers, re.M) for w in w if source.split().count(w) > 1} | {"'AUTOLOAD", "(EVAL)", ".ERROR", "'FLOAT", "SND-VARS", "WHOLE:", ".PERF", "PERF-IO"}
+used |= {w for w in re.findall(r"^: (\S+)|(?:VARIABLE|CONSTANT|CREATE|CODE|USER) (\S+)", helpers, re.M) for w in w if source.split().count(w) > 1} | {"'AUTOLOAD", "(EVAL)", ".ERROR", "'FLOAT", "SND-VARS", "MOUSE-VARS", "WHOLE:", ".PERF", "PERF-IO"}
 # (these are used through DOES>, S", .", ABORT")
 missing = [w for w in words if w not in used and w not in ('(DOES>)', '(S")', '(.")', '(ABORT")')]
 if missing:
