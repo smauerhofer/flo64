@@ -578,7 +578,7 @@ if not t or t[2] != "0" or "<end;" not in tasks:
     wrong += 1
     print("WRONG: the tasks\n" + re.sub(r"\.{9,}", "...", tasks)[:3000])
 blocks = 0
-for name in (sys.argv[6], *sys.argv[9:18], sys.argv[19], sys.argv[21], sys.argv[23], sys.argv[5]):       # (the start is in the last one)
+for name in (sys.argv[6], *sys.argv[9:18], sys.argv[19], sys.argv[21], sys.argv[23], sys.argv[24], sys.argv[5]):       # (the start is in the last one)
     cards = open(name, encoding="latin1").read()
     c = re.search(r"(\d+) tests, (\d+) wrong", cards)
     blocks += int(c[1]) if c else 0
@@ -620,13 +620,13 @@ words = [w.replace('\\"', '"').replace("\\\\", "\\") for w in words]
 for name in ("core.fs", "tasks.fs", "wordlists.fs", "asm.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "source/file.fb"):
     s = open(name, encoding="utf8").read()
     words += re.findall(r"^: (\S+)", s, re.M) + re.findall(r"^[^:/\s]\S* (?:CONSTANT|\(USER\)) (\S+)", s, re.M) + re.findall(r"^VARIABLE (\S+)", s, re.M)
-for name in ("float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs"):               # (several to a line)
+for name in ("float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs", "devices.fs"):               # (several to a line)
     words += re.findall(r"(?<!\S)(?::|CODE|CONSTANT|VARIABLE|CREATE|USER|WHOLE:) (\S+)", re.sub(r"//.*", "", open(name, encoding="utf8").read()))
 words += [w for w in re.findall(r"(?<= )[A-Z0-9]+,(?= |$)", re.sub(r"(?s)(?<!\S): .*?\s;(?!\S)", "", re.sub(r"//.*", "", open("asm.fs", encoding="utf8").read())))]     # those of SERIES and SPLIT:
-used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "floattest.fs", "build/floatcheck.fs", "build/funccheck.fs", "gfxtest.fs", "gfxtyped.txt", "roomtyped.txt", "soundtest.fs", "playtest.fs", "mousetest.fs", "mousetyped.txt")).upper().split())
+used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "floattest.fs", "build/floatcheck.fs", "build/funccheck.fs", "gfxtest.fs", "gfxtyped.txt", "roomtyped.txt", "soundtest.fs", "playtest.fs", "mousetest.fs", "mousetyped.txt", "devtest.fs")).upper().split())
 # the helpers in wordlists.fs, screen.fs, keyboard.fs, blocks.fs, float.fs and perf.fs are tested through the words that use them, and not always by name
 source = helpers = ""
-for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs"):
+for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs", "devices.fs"):
     s = re.sub(r"// .*", "", open(name, encoding="utf8").read())
     source += s
     helpers += "".join(re.findall(r"^SYSTEM-WORDLIST (?:CURRENT !|SET-CURRENT)$(.*?)^\S+-WORDLIST (?:CURRENT !|SET-CURRENT)$", s, re.M | re.S))

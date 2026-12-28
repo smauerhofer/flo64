@@ -238,8 +238,8 @@ and `!` are for floats too.
 | `0_2000` | 4 KB | the input queue |
 | `0_3000` | 4 KB | UART0's output queue |
 | `0_4000` | 4 KB | the keyboard's reports, 64 of 8 bytes |
-| `0_5000` | 12 KB | LEAVE stack, `S"`'s buffer, from `0_5800` the buffers' table, from `0_6000` the CRC-32's table |
-| `0_8000` | 32 KB | free |
+| `0_5000` | 12 KB | LEAVE stack, `S"`'s buffer, from `0_5800` the buffers' table, from `0_6000` the CRC-32's table, from `0_6800` the records of the interrupts (`devices.md`) |
+| `0_8000` | 32 KB | the received bytes of UART1 to 8, 4 KB each |
 | `1_0000` | 64 KB | the 16 block buffers, 4 KB each |
 | `2_0000` | 32 KB | the interrupts' return stack |
 | `2_8000` | 32 KB | the interrupts' parameter stack |
@@ -306,8 +306,9 @@ INTR 0 or an error at a push starts at entry 0: COLD again.
 | video frame | 4 | `FRAMES` |
 | keyboard | 8 | the reports into a queue; wakes the task KEYBOARD; follows the mouse (`mouse.md`) |
 | UART0 | 14 | received bytes into the input queue; the output queue into the FIFO, 16 at a time |
+| UART1 to 8, timers 1 to 3, the interrupt inputs | 15 to 22; 3, 23, 24; 32 to 49 | one for all: counts, keeps the bytes, wakes the task that waits (`devices.md`) |
 
-Others are off until a word turns them on (`UART1-OPEN`, the sound, Ethernet). Handlers are short and
+Others are off until a word turns them on (`UART-OPEN`, the sound, Ethernet). Handlers are short and
 do not SETE.
 
 **The keyboard**, unlike in flo32: the handler only keeps the report. A task makes characters of it (the US layout, the
@@ -367,7 +368,7 @@ show ticks for each instruction, the misses of the caches, and what the program 
 
 ## The words
 
-flo32's (`reference.md` there), plus those named above. Not there yet: UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, when the core stands.
+flo32's (`reference.md` there), plus those named above. Not there yet: Ethernet.
 
 ## Building
 
@@ -381,6 +382,7 @@ flo32's (`reference.md` there), plus those named above. Not there yet: UART1 to 
 | `graphics.fs` | pictures, layers, sprites, the copper: `graphics.md` |
 | `sound.fs` | tones, samples, sounds without gaps: `sound.md` |
 | `mouse.fs` | the mouse and its pointer: `mouse.md` |
+| `devices.fs` | UART1 to 8, SPI, I2C, the timers, the interrupt inputs, the clock: `devices.md` |
 | `float.fs`, `perf.fs` | the floats, `PERF`: `float.md` |
 | `tasks.fs` | the FORTH heap, the tasks, `MS` |
 | `screen.fs`, `keyboard.fs` | the screen's words that need no speed; characters from the USB keyboard |
@@ -396,6 +398,7 @@ flo32's (`reference.md` there), plus those named above. Not there yet: UART1 to 
 | `gfxtest.fs`, `gfxtyped.txt` | the tests of the graphics; what is typed behind them. `test.py` looks at the picture |
 | `soundtest.fs`, `playtest.fs` | the tests of the sound and of `PLAY`; `test.py` compares each sample that goes out |
 | `mousetest.fs`, `mousetyped.txt` | the tests of the mouse, and of the editor with it; what is typed and moved behind them |
+| `devtest.fs` | the tests of the devices; what is connected to them is in `forth_tb.v` |
 | `floattest.fs` | the tests of the floats and of `PERF`; behind them `build/floatcheck.fs`, and in another image `build/funccheck.fs`, both made by `test.py`: numbers and the exact results |
 | `test.fs`, `typed.txt` | the tests: in the image, only for the simulation; and what is typed at the prompt, with the answers |
 | `tester.fs` | `T{ .. -> .. }T`, and `CHECKED` for the checks that `test.py` makes |
@@ -415,14 +418,14 @@ words after it into another list, `.threads SYSTEM` lays down the 32 cells of a 
 **The test** runs the whole computer with Verilator, as `make test` in `../computer`. The tests are FORTH text in the image,
 not typed over the serial port: a character there takes 4,400 ticks. The kernel answers on UART0 with the number of errors, and the test bench
 reads it. flo32 needed 0.3 s at 42 MHz to compile its own FORTH sources, 13 million ticks; the computer's test program had
-0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are eighteen
-images, nine at a time (`SIDE=9`): 21 to 40 million ticks each (the bench stops at 60), 15 minutes together.
+0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are nineteen
+images, nine at a time (`SIDE=9`): 23 to 43 million ticks each (the bench stops at 60), 15 minutes together.
 
 **No bitstream**, until the board is there.
 
 ## The core, as it is built
 
-`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs`, `blocks.fs`, `editor.fs`, `float.fs`, `perf.fs`, `graphics.fs`, `sound.fs` and `mouse.fs`, 142 KB, and `source/file.fb`: 1361 words. `make test` boots the kernel from a card on the simulated computer: 2549 tests (`T{ 3 4 + -> 7 }T`) and
+`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs`, `blocks.fs`, `editor.fs`, `float.fs`, `perf.fs`, `graphics.fs`, `sound.fs`, `mouse.fs` and `devices.fs`, 154 KB, and `source/file.fb`: 1444 words. `make test` boots the kernel from a card on the simulated computer: 2595 tests (`T{ 3 4 + -> 7 }T`) and
 126 typed lines, 0 wrong (2026-12-28). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
 Where it differs from flo32, or from the plan above:
 
@@ -531,7 +534,7 @@ EMPTY-BUFFERS FLUSH BLOCKS DAMAGED? LOAD THRU \S ?\S \\S ?\\S LIST LINE NEW-SOUR
 - **An error in a block says where**: `nosuch ? in block 600 line 5`; line 0 is the first, as in `LIST`. New against flo32. (Only if the
   same line has caught the same error in a block before, it names that place.)
 - `EVALUATE` sets BLK to 0 while it runs, as FORTH 2012 wants, so a `//` in its text goes to the end of the text's line, not of the block's.
-- **The time** in a source block is `NOW`, the seconds since 2020-01-01. Until the real-time clock has its words, it counts from COLD, or from what `NOW!` sets.
+- **The time** in a source block is `NOW`, the seconds since 2020-01-01. COLD takes it from the real-time clock (`devices.md`); without one it counts from COLD, or from what `NOW!` sets.
 - **Over the serial port** a bad image is -263, also when no byte comes for half a second; the rest of it is read and thrown away, so FORTH does not
   interpret it. `send.py` puts a header with load = 0 around a file that is no program; `INSTALL` and the boot loader refuse such a one.
 - `NEW-VOLUME` on a card below 256 MB: SOURCE ends where the card ends.
@@ -659,7 +662,7 @@ Each is tested in simulation before the next one.
 7. **Done** (2026-12-28): the word lists and the directories ("The word lists and the directories, as they are built"), the
    assembler in FORTH (`assembler.md`), and the block editor with `LIST+` (`editor.md`).
 8. **Done** (2026-12-28): floats, `PERF` ("The floats, as they are built").
-9. The devices' words, then the apps, guarded. **Done** (2026-12-28): the graphics (`graphics.md`), the sound (`sound.md`), the mouse (`mouse.md`). To come: the serial devices, Ethernet.
+9. The devices' words, then the apps, guarded. **Done** (2026-12-28): the graphics (`graphics.md`), the sound (`sound.md`), the mouse (`mouse.md`), the serial devices with the timers, the interrupt inputs and the clock (`devices.md`). To come: Ethernet.
 
 ## The floats, as they are built
 

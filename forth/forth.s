@@ -84,8 +84,12 @@
         .endr
         .org    BASE + 8 * (IRQ_TIMER0 + 64)
         GOTO    irq_timer0
-        .org    BASE + 8 * (3 + 64)
-        GOTO    irq_none
+        .rept   1
+        .org    BASE + 8 * (# + 3 + 64)
+        DUP
+        LIT     # + 3
+        GOTO    irq_event
+        .endr
         .org    BASE + 8 * (IRQ_SOUND + 64)
         GOTO    irq_sound
         .rept   2
@@ -102,8 +106,24 @@
         GOTO    irq_kbd
         .org    BASE + 8 * (IRQ_UART0 + 64)
         GOTO    irq_uart0
-        .rept   177                     ; and 128 .. 255: INTR of a program
-        .org    BASE + 8 * (# + 79)
+        .rept   10
+        .org    BASE + 8 * (# + 15 + 64)
+        DUP
+        LIT     # + 15
+        GOTO    irq_event
+        .endr
+        .rept   7
+        .org    BASE + 8 * (# + 89)
+        GOTO    irq_none
+        .endr
+        .rept   18
+        .org    BASE + 8 * (# + 32 + 64)
+        DUP
+        LIT     # + 32
+        GOTO    irq_event
+        .endr
+        .rept   142                     ; and 128 .. 255: INTR of a program
+        .org    BASE + 8 * (# + 114)
         GOTO    irq_none
         .endr
         .org    BASE + $800
@@ -297,6 +317,108 @@ irq_uart0:
         POPR    r1
         POPR    r0
         RTI
+
+; ---------------------------------------------------------------- UART1 to 8, timers 1 to 3, the interrupt inputs (devices.fs): interrupt T.
+; Its record in EVENTS: how often it came, or how many bytes; the task that waits; what is seen; the bytes that were lost
+irq_event:
+        PUSHR   r0                      ; (through T)
+        MOV2    r0, S
+        PUSHR   r1
+        PUSHR   r2
+        PUSHR   r3
+        PUSHR   r4
+        PUSHR   r5
+        PUSHR   r6
+        PUSHR   r7
+        DUP
+        MOV2    r1, r0
+        MOVR    T, r1
+        LSLI    5
+        MOVR    r2, T
+        LIT     EVENTS
+        MOVR    r0, T
+        ADD2    r2, r0                  ; the record
+        CMPI2   r1, 32
+        B       HS, @xint
+        CMPI2   r1, 15
+        B       LO, @timer1
+        CMPI2   r1, 23
+        B       LO, @uart
+        ADDI2   r1, -21                 ; 23, 24: timers 2, 3
+        GOTO    @timer
+@timer1:
+        MOVI2   r1, 1
+@timer: MOVR    T, r1
+        LSLI    4
+        MOVR    r1, T
+        LIT     TIMERS
+        MOVR    r0, T
+        ADD2    r0, r1
+        MOVI2   r3, 3                   ; F, OVR
+        STRW3   r3, r0, 12
+@count: LDR3    r3, r2, 0
+        INCR    r3
+        STR3    r3, r2, 0
+@wake:  LDR3    r1, r2, 8
+        CMPI2   r1, 0
+        B       EQ, @end
+        MOVI2   r3, 1
+        STR3    r3, r1, U_STATUS
+@end:   DROP
+        POPR    r7
+        POPR    r6
+        POPR    r5
+        POPR    r4
+        POPR    r3
+        POPR    r2
+        POPR    r1
+        POPR    r0
+        DROP                            ; the number
+        RTI
+@xint:  MOVI2   r4, 1
+        LSL2    r4, r1
+        LIT     IRQC
+        MOVR    r0, T
+        LDR3    r3, r0, $10             ; IRQ_EDGE
+        AND2    r3, r4
+        CMPI2   r3, 0
+        B       NE, @edge
+        STR3    r4, r0, $30             ; by level: off, until the program has served the device
+        GOTO    @count
+@edge:  STR3    r4, r0, 0               ; its flag away
+        GOTO    @count
+@uart:  MOVR    T, r1
+        LSLI    12
+        MOVR    r1, T
+        LIT     UART0 - (14 << 12)
+        MOVR    r0, T
+        ADD2    r0, r1                  ; its registers
+        LIT     UARTQ - (15 << 12)
+        MOVR    r5, T
+        ADD2    r5, r1                  ; its queue
+        LIT     4095
+        MOVR    r7, T
+        LDR3    r3, r2, 0
+        LDR3    r6, r2, 16
+@rx:    LDRW3   T, r0, 0
+        MOVR    r4, T
+        LSRI    9                       ; C = VALID
+        B       CC, @rxend
+        SUB3    r1, r3, r6
+        CMP2    r7, r1
+        B       LO, @lost               ; the queue is full
+        MOV2    r1, r3
+        AND2    r1, r7
+        ADD2    r1, r5
+        STRB    r4, r1
+        INCR    r3
+        GOTO    @rx
+@lost:  LDR3    T, r2, 24
+        INC
+        STR3    T, r2, 24
+        GOTO    @rx
+@rxend: STR3    r3, r2, 0
+        GOTO    @wake
 
 ; ---------------------------------------------------------------- the video unit: a picture is over
 irq_frame:
@@ -4739,6 +4861,7 @@ screen_text:
 screen_end:
 blocks_text:
         .incbin "blocks.fs"
+        .incbin "devices.fs"
         .incbin "editor.fs"
 blocks_end:
 .ifdef TEST
@@ -4793,6 +4916,9 @@ test_text:
         .incbin "edittester.fs"
         .incbin "mousetest.fs"
 .else
+.ifdef DEVTEST
+        .incbin "devtest.fs"
+.else
 .ifdef FUNCTEST
         .incbin "build/funccheck.fs"
 .else
@@ -4807,6 +4933,7 @@ test_text:
         .incbin "dirtest.fs"
 .else
         .incbin "test.fs"
+.endif
 .endif
 .endif
 .endif

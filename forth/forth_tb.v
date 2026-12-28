@@ -13,16 +13,33 @@ module forth_tb;
     localparam BAUD = 5_000_000;                   // 10 ticks a bit, for a short simulation
     localparam SIZE = 8388608;                 // 8 MB: the ranges BOOT .. SOURCE
     reg  clk = 0, reset = 1, line = 1, s2 = 0, kbd = 1;
-    wire back;                                     // UART1's wires are connected
-    wire [8:2] others;
+    // what is connected (devtest.fs): UART1 to itself, 2 and 3 to each other; the sending wires of 4 and 5 to the interrupt inputs 1 and 2;
+    // SPI bus 0: a flash is device 5; bus 1: MOSI to MISO, its other wires to the interrupt inputs 10 .. 14; I2C: devices $68 (a clock whose
+    // time is lost) and $57 on bus 0, $50 on bus 1
+    wire [8:1] ut;
+    wire       s0_clk, s0_mosi, s0_en_n, s0_miso, s1_clk, s1_mosi, s1_en_n, c0_low, d0_low, c1_low, d1_low;
+    wire [2:0] s0_dev, s1_dev;
+    tri1       c0, d0, c1, d1;
+    assign c0 = c0_low ? 1'b0 : 1'bz;
+    assign d0 = d0_low ? 1'b0 : 1'bz;
+    assign c1 = c1_low ? 1'b0 : 1'bz;
+    assign d1 = d1_low ? 1'b0 : 1'bz;
+    i2c_model #(.ADDRESS(7'h68)) rtc (.scl(c0), .sda(d0));
+    i2c_model #(.ADDRESS(7'h57)) eeprom (.scl(c0), .sda(d0));
+    i2c_model #(.ADDRESS(7'h50)) other (.scl(c1), .sda(d1));
+    flash_model #(.SIZE(256)) flash (.sclk(s0_clk), .cs_n(s0_en_n | s0_dev != 5), .mosi(s0_mosi), .miso(s0_miso));
+    integer q;
+    initial begin rtc.mem[15] = 8'h80; #1 for (q = 0; q < 256; q = q + 1) flash.mem[q] = q * 7 + 3; end
     wire tx, sd_clk, sd_mosi, sd_cs_n, sd_miso;
     always #10 clk = !clk;
     computer #(.VERSION(32'h2026_1224), .BAUD(BAUD), .KBD_BAUD(BAUD), .BRD_HZ(5_000_000), .SD_HZ(1_600_000), .INIT0("build/boot0.hex"), .INIT1("build/boot1.hex"),
         .INIT2("build/boot2.hex"), .INIT3("build/boot3.hex"),
         .FONT0("build/font0.hex"), .FONT1("build/font1.hex"), .FONT2("build/font2.hex"), .FONT3("build/font3.hex"), .PALETTE("../display/palette.hex")) dut (
-        .clk(clk), .reset(reset), .buttons({s2, 1'b0}), .led(), .uart_rx(line), .uart_tx(tx), .uarts_rx({7'h7F, back}), .uarts_tx({others, back}),
-        .sd_clk(sd_clk), .sd_mosi(sd_mosi), .sd_cs_n(sd_cs_n), .sd_miso(sd_miso), .spi0_miso(1'b1), .spi1_miso(1'b1),
-        .flash_clk(), .flash_mosi(), .flash_cs_n(), .flash_miso(1'b1), .xint(18'h3FFFF), .i2c0_scl(1'b1), .i2c0_sda(1'b1), .i2c1_scl(1'b1), .i2c1_sda(1'b1), .kbd_rx(kbd),
+        .clk(clk), .reset(reset), .buttons({s2, 1'b0}), .led(), .uart_rx(line), .uart_tx(tx), .uarts_rx({5'h1F, ut[2], ut[3], ut[1]}), .uarts_tx(ut),
+        .sd_clk(sd_clk), .sd_mosi(sd_mosi), .sd_cs_n(sd_cs_n), .sd_miso(sd_miso), .spi0_miso(s0_miso), .spi1_miso(s1_mosi),
+        .spi0_clk(s0_clk), .spi0_mosi(s0_mosi), .spi0_en_n(s0_en_n), .spi0_dev(s0_dev), .spi1_clk(s1_clk), .spi1_mosi(s1_mosi), .spi1_en_n(s1_en_n), .spi1_dev(s1_dev),
+        .flash_clk(), .flash_mosi(), .flash_cs_n(), .flash_miso(1'b1), .xint({3'h7, s1_clk, s1_en_n, s1_dev, 7'h7F, ut[5], ut[4], 1'b1}),
+        .i2c0_scl(c0), .i2c0_sda(d0), .i2c1_scl(c1), .i2c1_sda(d1), .i2c0_scl_low(c0_low), .i2c0_sda_low(d0_low), .i2c1_scl_low(c1_low), .i2c1_sda_low(d1_low), .kbd_rx(kbd),
         .eth_ref_clk(1'b0), .eth_crs_dv(1'b0), .eth_rxd(2'b00), .eth_mdi(1'b1));
     sd_model #(.SIZE(SIZE)) card (.sclk(sd_clk), .cs_n(sd_cs_n), .mosi(sd_mosi), .miso(sd_miso));
     initial dut.video.clocks.still = 1;            // the picture's clock stands: nobody looks yet

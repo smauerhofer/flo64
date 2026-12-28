@@ -94,9 +94,11 @@ SYSTEM-WORDLIST CURRENT !
   OPERATOR 1016 - @ OVER -1016 U! DUP OPERATOR -1016 U!              // into the ring behind OPERATOR
   DOES> ( -- task ) @ ;
 : (UNHOOK) ( task a -- task )  2DUP @ = IF 0 SWAP ! ELSE DROP THEN ;
+$3BF06800 CONSTANT EVENTS   EVENTS 2048 ERASE
+: EVENT ( k -- a )  5 LSHIFT EVENTS + ;   // the record of interrupt k (devices.fs): its second cell is a task that waits for it
 : LET-GO ( task -- task )   // it waits for no key, no room; it owns nothing
   IN-WAIT (UNHOOK) OUT-WAIT (UNHOOK) SCREEN (UNHOOK) SERIAL (UNHOOK) KEYS (UNHOOK) CARD (UNHOOK)
-  'KEYBOARD (UNHOOK) ;
+  'KEYBOARD (UNHOOK)  64 0 DO I EVENT CELL+ (UNHOOK) LOOP ;
 FORTH-WORDLIST CURRENT !
 : TASK ( "name" -- )   // HOLD and PAD have 256 bytes each
   512 (TASK) DUP 1280 + 2DUP SWAP -56 U! OVER -48 U! BUILD ;
