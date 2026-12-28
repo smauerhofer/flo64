@@ -86,12 +86,16 @@ SYSTEM-WORDLIST CURRENT !
   10 R@ -128 U! 0 R@ -120 U! 0 R@ -40 U! R@ 56 - @ R@ -104 U!        // BASE, STATE, HANDLER, HLD
   OPERATOR 8 - R@ 8 - 96 MOVE                                        // CURRENT, #ORDER, CONTEXT, 'KEY, 'EMIT
   R@ 104 + @ ?DUP IF FREE DROP THEN  R@ 952 - 24 0 FILL  R> 96 + 32 0 FILL ;   // no Lisp stack
-: (TASK) ( bufs "name" -- task )   // from the FORTH heap: the user area, the buffers, two stacks of 2 KB each
+: NEW-TASK ( bufs -- task )   // from the FORTH heap: the user area, the buffers, two stacks of 2 KB each; not yet in the ring
   DUP 6144 + DUP ALLOCATE ABORT" TASK: no room in the FORTH heap"
   DUP ROT 0 FILL 1024 + SWAP
-  OVER 1024 + + 2040 + 2DUP SWAP -24 U! 2048 + OVER -32 U!
-  >R CREATE R@ , HERE 40 - R@ 88 U! R>
-  OPERATOR 1016 - @ OVER -1016 U! DUP OPERATOR -1016 U!              // into the ring behind OPERATOR
+  OVER 1024 + + 2040 + 2DUP SWAP -24 U! 2048 + OVER -32 U! ;
+: ENTER ( task -- )  OPERATOR 1016 - @ OVER -1016 U! OPERATOR -1016 U! ;   // into the ring behind OPERATOR
+: SMALL ( task -- )  DUP 1280 + 2DUP SWAP -56 U! OVER -48 U! BUILD ;   // HOLD and PAD
+: UNNAMED ( xt -- task )   // what TASK makes, for a word xt that is there already
+  512 NEW-TASK TUCK 88 U! DUP ENTER DUP SMALL ;
+: (TASK) ( bufs "name" -- task )
+  NEW-TASK  CREATE DUP , HERE 40 - OVER 88 U!  DUP ENTER
   DOES> ( -- task ) @ ;
 : (UNHOOK) ( task a -- task )  2DUP @ = IF 0 SWAP ! ELSE DROP THEN ;
 $3BF06800 CONSTANT EVENTS   EVENTS 2048 ERASE
@@ -101,7 +105,7 @@ $3BF06800 CONSTANT EVENTS   EVENTS 2048 ERASE
   'KEYBOARD (UNHOOK)  64 0 DO I EVENT CELL+ (UNHOOK) LOOP ;
 FORTH-WORDLIST CURRENT !
 : TASK ( "name" -- )   // HOLD and PAD have 256 bytes each
-  512 (TASK) DUP 1280 + 2DUP SWAP -56 U! OVER -48 U! BUILD ;
+  512 (TASK) SMALL ;
 : TERMINAL ( "name" -- )   // with TIB and WORD's buffer too: it can interpret
   3072 (TASK) DUP 1024 + OVER -72 U! DUP 2048 + OVER -64 U!
   DUP 3072 + 2DUP SWAP -56 U! OVER -48 U! BUILD ;

@@ -92,10 +92,12 @@
         .endr
         .org    BASE + 8 * (IRQ_SOUND + 64)
         GOTO    irq_sound
-        .rept   2
-        .org    BASE + 8 * (# + 70)
+        .org    BASE + 8 * (6 + 64)
+        DUP
+        LIT     6
+        GOTO    irq_event
+        .org    BASE + 8 * (7 + 64)
         GOTO    irq_none
-        .endr
         .rept   5
         .org    BASE + 8 * (# + 73)
         GOTO    irq_none
@@ -318,7 +320,7 @@ irq_uart0:
         POPR    r0
         RTI
 
-; ---------------------------------------------------------------- UART1 to 8, timers 1 to 3, the interrupt inputs (devices.fs): interrupt T.
+; ---------------------------------------------------------------- UART1 to 8, timers 1 to 3, the interrupt inputs (devices.fs), Ethernet (net.fs): interrupt T.
 ; Its record in EVENTS: how often it came, or how many bytes; the task that waits; what is seen; the bytes that were lost
 irq_event:
         PUSHR   r0                      ; (through T)
@@ -340,6 +342,8 @@ irq_event:
         ADD2    r2, r0                  ; the record
         CMPI2   r1, 32
         B       HS, @xint
+        CMPI2   r1, 6                   ; Ethernet: off until NETWORK has taken all frames
+        B       EQ, @xint
         CMPI2   r1, 15
         B       LO, @timer1
         CMPI2   r1, 23
@@ -4862,6 +4866,7 @@ screen_end:
 blocks_text:
         .incbin "blocks.fs"
         .incbin "devices.fs"
+        .incbin "net.fs"
         .incbin "editor.fs"
 blocks_end:
 .ifdef TEST
@@ -4916,6 +4921,10 @@ test_text:
         .incbin "edittester.fs"
         .incbin "mousetest.fs"
 .else
+.ifdef NETTEST
+        .incbin "build/netframes.fs"
+        .incbin "nettest.fs"
+.else
 .ifdef DEVTEST
         .incbin "devtest.fs"
 .else
@@ -4933,6 +4942,7 @@ test_text:
         .incbin "dirtest.fs"
 .else
         .incbin "test.fs"
+.endif
 .endif
 .endif
 .endif

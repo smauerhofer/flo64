@@ -478,6 +478,123 @@ def soundfiles():
     open("build/sound.blk", "wb").write(out)
 
 
+US, PEER, ROUTER = bytes.fromhex("021122334455"), bytes.fromhex("0a5b6c7d8e9f"), bytes.fromhex("0affeeddccbb")
+ALL = b"\xff" * 6
+
+
+def netsum(b):
+    b += b"\0" * (len(b) & 1)
+    s = sum(struct.unpack(">%dH" % (len(b) // 2), b))
+    while s >> 16:
+        s = (s & 0xFFFF) + (s >> 16)
+    return s ^ 0xFFFF
+
+
+def ip4(s):
+    return bytes(map(int, s.split(".")))
+
+
+def packet(dst, src, proto, to, frm, data, options=b"", frag=0x4000, wrong=0, ident=0, longer=0):
+    """a frame with an IP packet"""
+    h = lambda c: struct.pack(">BBHHHBBH", 0x45 + len(options) // 4, 0, 20 + len(options) + len(data) + longer, ident, frag, 64, proto, c) + ip4(frm) + ip4(to) + options
+    return dst + src + b"\x08\0" + h(netsum(h(0)) ^ wrong) + data
+
+
+def icmp(kind, ident, seq, data, wrong=0):
+    m = lambda c: struct.pack(">BBHHH", kind, 0, c, ident, seq) + data
+    return m(netsum(m(0)) ^ wrong)
+
+
+def udp(to, frm, dport, sport, data, wrong=0, none=False, n=0):
+    n = n or 8 + len(data)
+    m = lambda c: struct.pack(">HHHH", sport, dport, n, c) + data
+    c = netsum(ip4(frm) + ip4(to) + struct.pack(">HH", 17, n) + m(0)) or 0xFFFF
+    return m(0 if none else c ^ wrong)
+
+
+def arp(dst, src, op, smac, sip, tmac, tip):
+    return dst + src + struct.pack(">HHHBBH", 0x806, 1, 0x800, 6, 4, op) + smac + ip4(sip) + tmac + ip4(tip)
+
+
+def zerosum():
+    """two bytes whose UDP checksum is 0, which goes out as $FFFF"""
+    return udp("10.0.0.9", "10.0.0.7", 777, 5000, b"\0\0")[6:8]
+
+
+def netframes():
+    """build/netframes.fs: frames from others, that nettest.fs sends so that they come back to it"""
+    me, peer = "10.0.0.7", "10.0.0.9"
+    echo = lambda **k: packet(US, PEER, 1, me, peer, icmp(8, 0x1234, 5, bytes(range(33)), k.pop("bad", 0)), **k)
+    dgram = lambda text, u={}, **k: packet(US, PEER, 17, me, peer, udp(me, peer, 5000, 777, text, **u), **k)
+    frames = {
+        "ARP-ASKS": arp(ALL, PEER, 1, PEER, peer, bytes(6), me), "ARP-OTHER": arp(ALL, PEER, 1, PEER, "10.0.0.8", bytes(6), "10.0.0.77"),
+        "ARP-ROUTER": arp(ALL, ROUTER, 1, ROUTER, "10.0.0.1", bytes(6), me), "ARP-ODD": arp(ALL, PEER, 1, PEER, "10.0.0.8", bytes(6), me).replace(b"\x06\x04", b"\x06\x05"),
+        "ECHO": echo(), "ECHO-OPTIONS": echo(options=b"\x01\x01\x01\0"), "ECHO-BAD": echo(bad=0x100), "ECHO-HEAD": echo(wrong=1), "ECHO-PART": echo(frag=0x2000),
+        "ECHO-LONG": echo(longer=40), "ECHO-ALL": packet(ALL, PEER, 1, "10.0.0.255", peer, icmp(8, 1, 2, b"abcd")), "ECHO-OTHER": packet(US, PEER, 1, "10.0.0.8", peer, icmp(8, 1, 2, b"abcd")),
+        "UDP-GOOD": dgram(b"hello"), "UDP-NOSUM": dgram(b"nosum", {"none": True}), "UDP-BAD": dgram(b"wrong", {"wrong": 1}), "UDP-LONG": dgram(b"wrong", {"n": 200}),
+        "UDP-SHORT": dgram(b"short", {"none": True, "n": 33}, longer=20), "UDP-EMPTY": dgram(b""), "UDP-OPTIONS": dgram(b"options!", options=b"\x01\x01\x01\0")}
+    options = bytes.fromhex("3501") + b"%c" + bytes.fromhex("00 3604 0a000001 3304 00015180 0104 ffffff00 0308 0a000001 0a000002 ff")
+    with open("build/netframes.fs", "w", newline="\n") as f:
+        for name, b in list(frames.items()) + [("DH-GIVES", options.replace(b"%c", b"\2")), ("ZERO-SUM", zerosum())]:
+            f.write("CREATE %s %d ,\n" % (name, len(b)))
+            for i in range(0, len(b), 24):
+                f.write(" ".join("%d C," % c for c in b[i:i + 24]) + "\n")
+    return frames
+
+
+def netcheck(name):
+    """all frames that went out: each must be right in itself, and the answers to netframes() are these"""
+    wrong, seen = 0, []
+    injected = set(netframes().values())
+    for i, l in enumerate(open(name).read().split()):
+        b = bytes.fromhex(l)
+        def bad(what):
+            print("WRONG: frame %d: %s: %s" % (i, what, l[:200]))
+            return 1
+        if b[:8] != b"\x55" * 7 + b"\xd5" or len(b) < 72 or zlib.crc32(b[8:-4]) != struct.unpack("<I", b[-4:])[0]:
+            wrong += bad("preamble, length or checksum")
+            continue
+        b = b[8:-4]
+        if any(b == x + bytes(max(0, 60 - len(x))) for x in injected):
+            continue
+        if b[6:12] != US:
+            wrong += bad("not from us")
+        if b[12:14] == b"\x08\x06":
+            seen.append(b[:42])
+            continue
+        n = struct.unpack(">H", b[16:18])[0]
+        if b[12:15] != b"\x08\0\x45" or netsum(b[14:34]) or n + 14 > len(b) or b[22] != 64:
+            wrong += bad("the IP header")
+            continue
+        p, frm, to = b[34:14 + n], b[26:30], b[30:34]
+        if b[23] == 17 and (struct.unpack(">H", p[4:6])[0] != len(p) or p[6:8] == b"\0\0" or netsum(frm + to + b"\0\x11" + p[4:6] + p)) or b[23] == 1 and netsum(p):
+            wrong += bad("the checksum or the length of UDP or ICMP")
+        seen.append(b[:18] + b"\0\0" + b[20:24] + b"\0\0" + b[26:14 + n])      # without its number and the header's checksum
+    def want(what, f, times=1):
+        if f[12:14] == b"\x08\0":
+            f = f[:18] + b"\0\0" + f[20:24] + b"\0\0" + f[26:]
+        if seen.count(f) != times:
+            print("WRONG: %s: %d times, not %d" % (what, seen.count(f), times))
+            return 1
+        return 0
+    me, peer, data = "10.0.0.7", "10.0.0.9", bytes(range(33))
+    wrong += want("ARP to all", arp(ALL, US, 1, US, me, bytes(6), me)) + want("ARP to itself", arp(US, US, 2, US, me, US, me))
+    wrong += want("ARP's answer", arp(PEER, US, 2, US, me, PEER, peer)) + want("ARP's answer to the router", arp(ROUTER, US, 2, US, me, ROUTER, "10.0.0.1"))
+    wrong += want("ARP for nobody", arp(ALL, US, 1, US, me, bytes(6), "10.0.0.55"), 4)
+    wrong += want("the echo", packet(PEER, US, 1, peer, me, icmp(0, 0x1234, 5, data)), 2)
+    wrong += sum(f[23] == 1 and f[34] == 0 and f[:6] == PEER for f in seen) != 2
+    wrong += want("UDP to the peer", packet(PEER, US, 17, peer, me, udp(peer, me, 777, 5000, b"Hallo"))) + want("UDP through the router", packet(ROUTER, US, 17, "8.8.4.4", me, udp("8.8.4.4", me, 53, 5000, b"Hallo")))
+    wrong += want("a checksum of 0", packet(PEER, US, 17, peer, me, udp(peer, me, 777, 5000, zerosum())))
+    wrong += want("UDP to all", packet(ALL, US, 17, "10.0.0.255", me, udp("10.0.0.255", me, 777, 5000, b"")))
+    dh = [f[42:] for f in seen if f[34:38] == b"\0\x44\0\x43" and f[:6] == ALL and f[26:34] == bytes(4) + b"\xff" * 4]
+    head = lambda x: b"\1\1\6\0" + x[4:8] + b"\0\0\x80\0" + bytes(16) + US + bytes(202) + bytes.fromhex("63825363")
+    tail = [bytes.fromhex("350101 37020103 ff"), bytes.fromhex("350103 36040a000001 32040a00000c 37020103 ff")]
+    if len(dh) != 2 or any(x != (head(x) + t).ljust(300, b"\0") for x, t in zip(dh, tail)) or dh[0][4:8] != dh[1][4:8]:
+        wrong += 1
+        print("WRONG: DHCP's messages: " + " ".join(x.hex() for x in dh)[:1500])
+    return int(wrong)
+
+
 def soundcheck(name, files):
     """what the bench has heard against what soundtest.fs plays, or playtest.fs (files): the sounds in their order, each sample"""
     heard = [int(l, 16) for l in open(name).read().split() if len(l) == 8]
@@ -544,6 +661,9 @@ if sys.argv[1] == "type":
         open("build/%s.bin" % out, "wb").write(b"".join(d for _, d, _ in script(name)))
     sys.exit()
 
+if sys.argv[1] == "net":
+    netframes()
+    sys.exit()
 if sys.argv[1] == "sound":
     soundfiles()
     sys.exit()
@@ -578,7 +698,7 @@ if not t or t[2] != "0" or "<end;" not in tasks:
     wrong += 1
     print("WRONG: the tasks\n" + re.sub(r"\.{9,}", "...", tasks)[:3000])
 blocks = 0
-for name in (sys.argv[6], *sys.argv[9:18], sys.argv[19], sys.argv[21], sys.argv[23], sys.argv[24], sys.argv[5]):       # (the start is in the last one)
+for name in (sys.argv[6], *sys.argv[9:18], sys.argv[19], sys.argv[21], sys.argv[23], sys.argv[24], sys.argv[25], sys.argv[5]):       # (the start is in the last one)
     cards = open(name, encoding="latin1").read()
     c = re.search(r"(\d+) tests, (\d+) wrong", cards)
     blocks += int(c[1]) if c else 0
@@ -613,6 +733,7 @@ for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.
             print("WRONG: %s\n  expected %r\n  got      %r" % (typed, pattern, got))
 wrong += gfxcheck(sys.argv[18])
 wrong += soundcheck(sys.argv[20], False) + soundcheck(sys.argv[22], True)
+wrong += netcheck(sys.argv[26])
 # every word must be used somewhere
 source = open("forth.s", encoding="utf8").read()
 words = re.findall(r'^\s+(?:HEAD|USERV|GLOBV|COMPARE|LOADW|STOREW|COMMA)\s+w_\w+, "((?:\\.|[^"\\])+)"', source, re.M)
@@ -620,13 +741,13 @@ words = [w.replace('\\"', '"').replace("\\\\", "\\") for w in words]
 for name in ("core.fs", "tasks.fs", "wordlists.fs", "asm.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "source/file.fb"):
     s = open(name, encoding="utf8").read()
     words += re.findall(r"^: (\S+)", s, re.M) + re.findall(r"^[^:/\s]\S* (?:CONSTANT|\(USER\)) (\S+)", s, re.M) + re.findall(r"^VARIABLE (\S+)", s, re.M)
-for name in ("float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs", "devices.fs"):               # (several to a line)
+for name in ("float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs", "devices.fs", "net.fs"):               # (several to a line)
     words += re.findall(r"(?<!\S)(?::|CODE|CONSTANT|VARIABLE|CREATE|USER|WHOLE:) (\S+)", re.sub(r"//.*", "", open(name, encoding="utf8").read()))
 words += [w for w in re.findall(r"(?<= )[A-Z0-9]+,(?= |$)", re.sub(r"(?s)(?<!\S): .*?\s;(?!\S)", "", re.sub(r"//.*", "", open("asm.fs", encoding="utf8").read())))]     # those of SERIES and SPLIT:
-used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "floattest.fs", "build/floatcheck.fs", "build/funccheck.fs", "gfxtest.fs", "gfxtyped.txt", "roomtyped.txt", "soundtest.fs", "playtest.fs", "mousetest.fs", "mousetyped.txt", "devtest.fs")).upper().split())
+used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "floattest.fs", "build/floatcheck.fs", "build/funccheck.fs", "gfxtest.fs", "gfxtyped.txt", "roomtyped.txt", "soundtest.fs", "playtest.fs", "mousetest.fs", "mousetyped.txt", "devtest.fs", "nettest.fs")).upper().split())
 # the helpers in wordlists.fs, screen.fs, keyboard.fs, blocks.fs, float.fs and perf.fs are tested through the words that use them, and not always by name
 source = helpers = ""
-for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs", "devices.fs"):
+for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs", "devices.fs", "net.fs"):
     s = re.sub(r"// .*", "", open(name, encoding="utf8").read())
     source += s
     helpers += "".join(re.findall(r"^SYSTEM-WORDLIST (?:CURRENT !|SET-CURRENT)$(.*?)^\S+-WORDLIST (?:CURRENT !|SET-CURRENT)$", s, re.M | re.S))

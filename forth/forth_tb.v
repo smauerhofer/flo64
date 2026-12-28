@@ -6,7 +6,7 @@
 //   SDSC; 3 and a byte: from the keyboard's module; 4 and n: wait n milliseconds of FORTH; 5 and 0: the picture's clock starts, and the next
 //   whole picture goes into the file of +picture=, a line rrggbb for each dot. The end: a last prompt
 // The board's register says 5 MHz, so FORTH's millisecond has 5000 ticks, a tenth of a real one.
-//   +sound=file: the samples that go out
+//   +sound=file: the samples that go out     +net: the Ethernet module is there     +frames=file: the frames that go out, a line of hex each
 // What the computer says goes to the output. Simulated time is limited to 1.2 s, 60 million ticks; test.py judges.
 `timescale 1ns/1ps
 module forth_tb;
@@ -28,6 +28,22 @@ module forth_tb;
     i2c_model #(.ADDRESS(7'h57)) eeprom (.scl(c0), .sda(d0));
     i2c_model #(.ADDRESS(7'h50)) other (.scl(c1), .sda(d1));
     flash_model #(.SIZE(256)) flash (.sclk(s0_clk), .cs_n(s0_en_n | s0_dev != 5), .mosi(s0_mosi), .miso(s0_miso));
+    wire       e_clk, e_dv, e_en, e_mdc, e_mdo, e_on;
+    wire [1:0] e_rxd, e_txd;
+    tri1       e_mdio;
+    assign     e_mdio = e_on ? e_mdo : 1'bz;
+    phy_model #(.ADDRESS(1)) phy (.ref_clk(e_clk), .crs_dv(e_dv), .rxd(e_rxd), .tx_en(e_en), .txd(e_txd), .mdc(e_mdc), .mdio(e_mdio));
+    initial phy.present = $test$plusargs("net") != 0;
+    integer    frames = 0, e_n = 0;
+    reg [7:0]  e_b = 0;
+    reg [8*64-1:0] name4;
+    initial if ($value$plusargs("frames=%s", name4)) frames = $fopen(name4, "w");
+    always @(posedge e_clk) if (frames != 0) begin
+        if (e_en) begin
+            e_b = {e_txd, e_b[7:2]}; e_n = e_n + 1;
+            if (e_n % 4 == 0) $fwrite(frames, "%02x", e_b);
+        end else if (e_n != 0) begin $fwrite(frames, "\n"); e_n = 0; $fflush; end
+    end
     integer q;
     initial begin rtc.mem[15] = 8'h80; #1 for (q = 0; q < 256; q = q + 1) flash.mem[q] = q * 7 + 3; end
     wire tx, sd_clk, sd_mosi, sd_cs_n, sd_miso;
@@ -40,7 +56,7 @@ module forth_tb;
         .spi0_clk(s0_clk), .spi0_mosi(s0_mosi), .spi0_en_n(s0_en_n), .spi0_dev(s0_dev), .spi1_clk(s1_clk), .spi1_mosi(s1_mosi), .spi1_en_n(s1_en_n), .spi1_dev(s1_dev),
         .flash_clk(), .flash_mosi(), .flash_cs_n(), .flash_miso(1'b1), .xint({3'h7, s1_clk, s1_en_n, s1_dev, 7'h7F, ut[5], ut[4], 1'b1}),
         .i2c0_scl(c0), .i2c0_sda(d0), .i2c1_scl(c1), .i2c1_sda(d1), .i2c0_scl_low(c0_low), .i2c0_sda_low(d0_low), .i2c1_scl_low(c1_low), .i2c1_sda_low(d1_low), .kbd_rx(kbd),
-        .eth_ref_clk(1'b0), .eth_crs_dv(1'b0), .eth_rxd(2'b00), .eth_mdi(1'b1));
+        .eth_ref_clk(e_clk), .eth_crs_dv(e_dv), .eth_rxd(e_rxd), .eth_tx_en(e_en), .eth_txd(e_txd), .eth_mdc(e_mdc), .eth_mdo(e_mdo), .eth_mdo_on(e_on), .eth_mdi(e_mdio));
     sd_model #(.SIZE(SIZE)) card (.sclk(sd_clk), .cs_n(sd_cs_n), .mosi(sd_mosi), .miso(sd_miso));
     initial dut.video.clocks.still = 1;            // the picture's clock stands: nobody looks yet
 

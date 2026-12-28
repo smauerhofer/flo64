@@ -40,8 +40,8 @@ MODEL    := ../ddr3/model.v ../spi/sd_model.v ../spi/flash_model.v ../i2c/i2c_mo
 MODEL    += ../display/model.v ../audio/model.v ../net/phy_model.v
 PINS     := $(addprefix ../display/,clocks.v hdmi.v packets.v tmds.v) ../audio/pll.v
 FONTS    := build/font0.hex
-# a run in WSL, 10 minutes at most
-VRUN     := MSYS_NO_PATHCONV=1 wsl -- timeout 600
+# a run in WSL, 15 minutes at most
+VRUN     := MSYS_NO_PATHCONV=1 wsl -- timeout 900
 BITFILE  := build/$(NAME).fs
 
 .PHONY: all test test-asm test-icarus screen test-nocard test-boot run-forth hello board tries load burn burn-image send

@@ -105,5 +105,8 @@ T{ 2 2 XINT-MODE 0 1 XINT-MODE 1 XINT-ON 2 XINT-ON WATCHES 3 MS SEEN2 @ 4 PULSE 
 // debounced: a short pulse is none, one of 13 ms is one
 T{ -1 1 XINT-FILTER 0 1 XINT-MODE 1 XINT-ON 4 PULSE 1 XINT? $7000C004 W@ 1 4 UART-BAUD 0 4 UART-EMIT 1 XINT-WAIT XINT@ 2 AND 0 1 XINT-FILTER $7000C004 W@ -> 0 2 0 0 }T
 
+// ---------------------------------------------------------------- no Ethernet module here (nettest.fs has one)
+T{ S" NET-ON" TRY TX-READY 1 IP>MAC ETH-CLOCK? S" .NET" TRY -> -2 0 0 0 0 }T
+
 ONLY FORTH DEFINITIONS
 CR TESTS @ . .( tests, ) WRONG @ . .( wrong) CR

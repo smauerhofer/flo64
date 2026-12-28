@@ -1,8 +1,8 @@
 # The FORTH kernel of the flo64 computer (forth.md).
 #
 #   make           build/forth.img, for the boot loader
-#   make test      the whole computer boots the kernel with its tests (test.fs, tasktest.fs, cardtest.fs, loadtest.fs, screentest.fs, filetest.fs, roomtest.fs, dirtest.fs, asmtest.fs, edittest.fs, pairtest.fs, floattest.fs, gfxtest.fs, soundtest.fs, playtest.fs, mousetest.fs, devtest.fs) from a card and types at its prompt (typed.txt,
-#                  cardtyped.txt, screentyped.txt, roomtyped.txt, gfxtyped.txt, mousetyped.txt), in simulation: Verilator and WSL, 1 minute to build it once, then about 15 minutes
+#   make test      the whole computer boots the kernel with its tests (test.fs, tasktest.fs, cardtest.fs, loadtest.fs, screentest.fs, filetest.fs, roomtest.fs, dirtest.fs, asmtest.fs, edittest.fs, pairtest.fs, floattest.fs, gfxtest.fs, soundtest.fs, playtest.fs, mousetest.fs, devtest.fs, nettest.fs) from a card and types at its prompt (typed.txt,
+#                  cardtyped.txt, screentyped.txt, roomtyped.txt, gfxtyped.txt, mousetyped.txt), in simulation: Verilator and WSL, 1 minute to build it once, then 20 to 25 minutes
 #                  Beside it 200 random programs, compiled and interpreted: SEED=2 for others; and every instruction of asm.fs against ../computer/asm.py; and the floats against exact results
 #   make bench     the ticks and instructions of small programs (bench.fs)
 #   make send      build/forth.img to the boot loader over the serial port, then a terminal: PORT=COM4
@@ -21,7 +21,7 @@ FIRST  ?= 1024
 # make file: the file
 FILE   ?= song.mp3
 COMP   := ../computer
-SOURCE := forth.s memmap.inc core.fs tasks.fs wordlists.fs asm.fs float.fs perf.fs editor.fs screen.fs graphics.fs sound.fs keyboard.fs mouse.fs blocks.fs devices.fs
+SOURCE := forth.s memmap.inc core.fs tasks.fs wordlists.fs asm.fs float.fs perf.fs editor.fs screen.fs graphics.fs sound.fs keyboard.fs mouse.fs blocks.fs devices.fs net.fs
 
 .PHONY: all test bench send install blocks system file
 all: build/forth.img
@@ -144,10 +144,19 @@ build/devtest.img: $(TESTS) devtest.fs
 	: > build/devtest.bin
 	$(PYTHON) $(COMP)/asm.py forth.s build/devtest --image -D TEST -D DEVTEST
 
-# the simulated computer is built and run in ../computer, where its files are: nineteen runs, SIDE of them at a time (the computer has 8 cores;
-# with all at once each is too slow for the limit of 10 minutes), the long ones first
+# the network: the module sends back what goes out, so the computer talks to itself; test.py makes some frames and reads all that went out
+build/netframes.fs: test.py
+	mkdir -p build
+	$(PYTHON) test.py net
+
+build/nettest.img: $(TESTS) nettest.fs build/netframes.fs
+	: > build/nettest.bin
+	$(PYTHON) $(COMP)/asm.py forth.s build/nettest --image -D TEST -D NETTEST
+
+# the simulated computer is built and run in ../computer, where its files are: twenty runs, SIDE of them at a time (the computer has 8 cores;
+# with all at once each is too slow for the limit of 15 minutes), the long ones first
 SIDE ?= 9
-RUNS := playtest test pairtest mousetest devtest floattest gfxtest roomtest dirtest edittest cardtest filetest soundtest loadtest screentest fuzz asmtest tasktest functest
+RUNS := playtest test pairtest mousetest devtest nettest floattest gfxtest roomtest dirtest edittest cardtest filetest soundtest loadtest screentest fuzz asmtest tasktest functest
 OF   := ../forth/build
 run-cardtest: PLUS = +blocks=$(OF)/demo.blk +bad=7000
 run-loadtest: PLUS = +blocks=$(OF)/demo.blk
@@ -155,6 +164,7 @@ run-screentest: PLUS = +picture=$(OF)/picture.hex
 run-gfxtest: PLUS = +picture=$(OF)/gfxpic.hex
 run-filetest run-roomtest run-dirtest: PLUS = +blocks=$(OF)/file.blk
 run-soundtest: PLUS = +sound=$(OF)/heard.txt
+run-nettest: PLUS = +net +frames=$(OF)/frames.txt
 run-playtest: PLUS = +blocks=$(OF)/sound.blk +sound=$(OF)/played.txt
 .PHONY: run-all $(addprefix run-,$(RUNS))
 run-all: $(addprefix run-,$(RUNS))
@@ -165,7 +175,7 @@ test: $(patsubst %,build/%.img,$(RUNS))
 	$(PYTHON) test.py type
 	$(MAKE) -C $(COMP) build/vl_forth/run build/boot3.hex build/font0.hex
 	$(MAKE) -j$(SIDE) run-all
-	$(PYTHON) test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt build/asmtest.txt build/edittest.txt build/pairtest.txt build/floattest.txt build/functest.txt build/gfxtest.txt build/gfxpic.hex build/soundtest.txt build/heard.txt build/playtest.txt build/played.txt build/mousetest.txt build/devtest.txt
+	$(PYTHON) test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt build/asmtest.txt build/edittest.txt build/pairtest.txt build/floattest.txt build/functest.txt build/gfxtest.txt build/gfxpic.hex build/soundtest.txt build/heard.txt build/playtest.txt build/played.txt build/mousetest.txt build/devtest.txt build/nettest.txt build/frames.txt
 
 bench: build/bench.img
 	$(MAKE) -C $(COMP) run-forth RUN=bench
