@@ -1,7 +1,7 @@
 file.fb: the vocabulary FILE, the directories, from flo32. Source blocks for the
 range SYSTEM: make system PORT=COM4, then 512 RECEIVE on the board. COLD loads
 the first block of SYSTEM at every start (S2 held: not), so the words are there
-after a reset. SHOW and PLAY come with the words for graphics and sound.
+after a reset.
 
 @block title="FILE: directories" type=app
 // FILE: the directories. A directory is a catalogue of block ranges
@@ -396,8 +396,9 @@ VARIABLE F-CELL
 // (READ) ( a off n -- ) n bytes of the file at F-BLK from its byte off
 // on, to a
 : (READ) ( a off n -- )
+    SWAP F-BLK @ 12 LSHIFT + SWAP
     BEGIN DUP 0> WHILE
-        OVER 12 RSHIFT F-BLK @ + BLOCK  2 PICK 4095 AND +
+        OVER 12 RSHIFT BLOCK  2 PICK 4095 AND +
         4096 3 PICK 4095 AND -  2 PICK MIN
         >R 3 PICK R@ MOVE
         R@ -  ROT R@ +  ROT R> +  ROT
@@ -407,6 +408,65 @@ VARIABLE F-CELL
 : ?FORMAT ( e kind format -- e )
     2 PICK E-FORMAT C@ = >R  OVER E-KIND C@ = R> AND
     0= IF -273 THROW THEN ;
+@block title="FILE: sounds" type=part
+// P-MEM ( -- a ) PLAY's memory, for each task its own: the ring of 64
+// KB, a buffer of 4 KB, the variables
+USER P-MEM
+// P-VAR ( off "name" -- ) one of them; name ( -- a )
+: P-VAR ( off "name" -- )  CREATE $11000 + ,  DOES> @ P-MEM @ + ;
+ 0 P-VAR P-BLK     // the file's first block
+ 8 P-VAR P-OFF     // what is played next, and how many bytes are left
+16 P-VAR P-LEFT
+24 P-VAR P-RATE    // samples a second
+32 P-VAR P-CHANS   // 1 mono, 2 stereo
+40 P-VAR P-BITS    // 8 or 16
+: P-BUF ( -- a )  P-MEM @ $10000 + ;
+// P-READ ( off n -- ) n bytes of the file into P-BUF
+: P-READ ( off n -- )  P-BLK @ F-BLK !  P-BUF -ROT (READ) ;
+// WAV-HEAD ( -- ) the header of a WAV file: its parts, each a name of
+// 4 characters, a length, and what is in it (no sound of 8 or 16 bits,
+// mono or stereo, up to 48,000 samples a second: -273)
+: WAV-HEAD ( -- )
+    0 12 P-READ  P-BUF W@ $46464952 <>  P-BUF 8 + W@ $45564157 <>  OR
+    IF -273 THROW THEN
+    12 BEGIN                                       ( off )
+        DUP 8 + P-LEFT @ > IF -273 THROW THEN
+        DUP 40 P-LEFT @ 2 PICK - MIN P-READ
+        P-BUF W@ $61746164 <> WHILE                // "data"
+        P-BUF W@ $20746D66 = IF                    // "fmt "
+            P-BUF 8 + H@ DUP 1 = SWAP $FFFE = OR 0= IF -273 THROW THEN
+            P-BUF 10 + H@ P-CHANS !  P-BUF 12 + W@ P-RATE !
+            P-BUF 22 + H@ P-BITS !
+        THEN
+        P-BUF 4 + W@ 1+ -2 AND + 8 +
+    REPEAT
+    8 + DUP P-OFF !  P-LEFT @ SWAP -  P-BUF 4 + W@ MIN  P-LEFT !
+    P-BITS @ DUP 8 = SWAP 16 = OR  P-CHANS @ 1 3 WITHIN AND
+    P-RATE @ 1 48001 WITHIN AND  0= IF -273 THROW THEN ;
+@block title="FILE: playing them" type=part
+// P-ONE ( a -- n ) a sample
+: P-ONE ( a -- n )
+    P-BITS @ 8 = IF C@ 128 - 8 LSHIFT ELSE H@ THEN ;
+// P-FRAME ( -- n ) the bytes of a sample, both sides
+: P-FRAME ( -- n )  P-BITS @ 3 RSHIFT P-CHANS @ * ;
+// P-PART ( n -- ) n bytes of P-BUF into the ring
+: P-PART ( n -- )
+    P-FRAME 4 = IF P-BUF SWAP 2 RSHIFT SND-WRITE EXIT THEN
+    P-BUF + P-BUF ?DO
+        I P-ONE  P-CHANS @ 2 = IF I P-FRAME 2/ + P-ONE ELSE DUP THEN
+        SND-PUT2
+    P-FRAME +LOOP ;
+// P-STOP? ( -- f ) a key was pressed (at the prompt, not in a task)
+: P-STOP? ( -- f )  UP@ OPERATOR = IF KEY? ELSE FALSE THEN ;
+// (PLAY) ( -- )
+: (PLAY) ( -- )
+    P-RATE @ SAMPLE-RATE!  P-MEM @ $10000 SND-START
+    P-LEFT @ P-FRAME 1- INVERT AND P-LEFT !
+    BEGIN P-LEFT @ 0> P-STOP? 0= AND WHILE
+        P-OFF @ P-LEFT @ 4096 MIN  2DUP P-READ     ( off n )
+        DUP P-PART  DUP NEGATE P-LEFT +!  P-OFF +! DROP
+    REPEAT
+    BEGIN SND-DONE? P-STOP? OR 0= WHILE PAUSE REPEAT ;
 @block title="FILE: the words 1" type=part
 FORTH-WORDLIST SET-CURRENT   // the words for the user into FORTH
 // PWD ( -- ) the current directory's path
@@ -546,6 +606,22 @@ VARIABLE S-FORMAT
         0 I TARGET P-ADDR  OVER I * 1024 +
         2 PICK TARGET S-W @ MIN (READ)
     LOOP DROP ;
+// PLAY ( "path" -- ) a sound: a WAV file, or flo32's own format (PCM:
+// 16-bit samples, the low byte first; SET-SIZE: the samples a second,
+// 2 for stereo). A key stops it, and it stays for the input. In a task
+// it plays beside the program; SND-STOP ends it
+: PLAY ( "path" -- )
+    PARSE-NAME (OPEN) DUP E-KIND C@ 18 <> OVER E-FORMAT C@ 1 3 WITHIN
+    0= OR IF -273 THROW THEN  E-COPY
+    SND-RING @ ABORT" another sound is playing"
+    $11100 ALLOCATE THROW P-MEM !
+    DUP E-FIRST W@ P-BLK !  DUP E-LEN W@ P-LEFT !  0 P-OFF !
+    DUP E-W W@ ?DUP 0= IF 48000 THEN P-RATE !
+    DUP E-H W@ 2 = 1 AND 1+ P-CHANS !  16 P-BITS !
+    E-FORMAT C@ 2 = IF ['] WAV-HEAD CATCH ELSE 0 THEN
+    SAMPLE-RATE SWAP  ?DUP 0= IF ['] (PLAY) CATCH THEN   ( hz error )
+    SND-RING @ P-MEM @ = IF SND-STOP ELSE DUP -2 = IF DROP 0 THEN THEN
+    SWAP SAMPLE-RATE!  P-MEM @ FREE DROP  THROW ;
 // .FORMATS ( -- ) the kinds and the formats: the kind, its name, the
 // format, its name (the extension EXT>KIND takes)
 : .FORMATS ( -- )

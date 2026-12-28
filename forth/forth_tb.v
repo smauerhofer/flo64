@@ -6,6 +6,7 @@
 //   SDSC; 3 and a byte: from the keyboard's module; 4 and n: wait n milliseconds of FORTH; 5 and 0: the picture's clock starts, and the next
 //   whole picture goes into the file of +picture=, a line rrggbb for each dot. The end: a last prompt
 // The board's register says 5 MHz, so FORTH's millisecond has 5000 ticks, a tenth of a real one.
+//   +sound=file: the samples that go out
 // What the computer says goes to the output. Simulated time is limited to 0.8 s, 40 million ticks; test.py judges.
 `timescale 1ns/1ps
 module forth_tb;
@@ -26,7 +27,7 @@ module forth_tb;
     sd_model #(.SIZE(SIZE)) card (.sclk(sd_clk), .cs_n(sd_cs_n), .mosi(sd_mosi), .miso(sd_miso));
     initial dut.video.clocks.still = 1;            // the picture's clock stands: nobody looks yet
 
-    reg [8*64-1:0] name;
+    reg [8*64-1:0] name, name3;
     reg [7:0]      typed [0:65535], g = 0, g1 = 0, g2 = 0;
     integer        f, n, i, j, k, at, prompts = 0;
     real           bit_ns = 1.0e9 / BAUD;
@@ -44,6 +45,14 @@ module forth_tb;
         $fwrite(picture, "%06x\n", dut.video.rgb);
         X = X + 1;
         if (X == 1280 * 720) begin $fclose(picture); whole = 0; picture = 0; end
+    end
+    // +sound=file: every sample that goes out (right, left), a line of 8 digits, from the first that is not 0 on
+    integer heard = 0;
+    reg     loud = 0;
+    initial if ($value$plusargs("sound=%s", name3)) heard = $fopen(name3, "w");
+    always @(dut.sound.sample_new) if (heard != 0) begin
+        if (dut.sound.sample != 0) loud = 1;
+        if (loud) $fwrite(heard, "%08x\n", dut.sound.sample);
     end
     task done(input [8*20-1:0] why);
         begin

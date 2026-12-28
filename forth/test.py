@@ -2,6 +2,7 @@
 #   python test.py type                typed.txt, cardtyped.txt, screentyped.txt, roomtyped.txt -> build/test.bin, .. for forth_tb.v
 #   python test.py fuzz 200 7          build/fuzz.fs: 200 random programs (7: which ones), compiled and interpreted word by word
 #   python test.py float               build/floatcheck.fs, build/funccheck.fs: numbers and exact results, for float.fs
+#   python test.py sound               build/sound.blk: the sounds on the card, for playtest.fs
 #   python test.py asm                 build/asmcheck.fs: every instruction, for asm.fs, and its bytes from ../computer/asm.py
 #   python test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt build/asmtest.txt build/edittest.txt build/pairtest.txt build/floattest.txt build/functest.txt build/gfxtest.txt build/gfxpic.hex   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
 import math, os, random, re, struct, sys, zlib
@@ -441,6 +442,95 @@ def floatcheck():
     write("funccheck", out)
 
 
+def left(i):
+    return i * 37 % 0x4000 + 1
+
+
+def right(i):
+    return -(i % 2900 * 11 + 1)
+
+
+def soundfiles():
+    """build/sound.blk: file.fb's blocks, and from block 1500 on the sounds of playtest.fs"""
+    def wav(chans, rate, bits, data, extra=b"", tag=1):
+        fmt = struct.pack("<HHIIHH", tag, chans, rate, rate * chans * bits // 8, chans * bits // 8, bits) + (b"\x16\0" + bytes(22) if tag != 1 else b"")
+        body = b"WAVE" + extra + b"fmt " + struct.pack("<I", len(fmt)) + fmt
+        body += b"data" + struct.pack("<I", len(data)) + data
+        return b"RIFF" + struct.pack("<I", len(body)) + body
+
+    def s16(n, both=True):
+        return b"".join(struct.pack("<hh", left(i), right(i)) if both else struct.pack("<h", right(i)) for i in range(n))
+    odd = b"LIST" + struct.pack("<I", 4041) + b"x" * 4042      # so that a sample lies in two blocks
+    a = wav(2, 48000, 16, s16(700), odd)
+    assert a.index(b"data") + 8 == 4094
+    files = [(1500, a), (1502, wav(1, 24000, 8, bytes(right(i) & 255 for i in range(300)))), (1503, wav(1, 48000, 16, s16(300, False), tag=0xFFFE)),
+             (1504, wav(2, 48000, 8, bytes(b for i in range(200) for b in (left(i) & 255, right(i) & 255)))), (1505, s16(300)),
+             (1506, wav(2, 96000, 16, s16(10))), (1507, b"RIFX" + bytes(96)), (1508, wav(2, 48000, 24, bytes(56))), (1509, wav(2, 48000, 16, s16(8000)))]
+    print("sounds: " + " ".join("%d:%d" % (n, len(f)) for n, f in files))
+    out = bytearray(open("build/file.blk", "rb").read())
+    for n, f in files:
+        out += bytes((n - 1024) * 4096 - len(out)) + f
+    out += bytes(-len(out) % 4096)
+    open("build/sound.blk", "wb").write(out)
+
+
+def soundcheck(name, files):
+    """what the bench has heard against what soundtest.fs plays, or playtest.fs (files): the sounds in their order, each sample"""
+    heard = [int(l, 16) for l in open(name).read().split() if len(l) == 8]
+    wrong, at = 0, 0
+
+    def both(l, r):
+        return (r & 0xFFFF) << 16 | l & 0xFFFF
+
+    def bytes8(x):
+        return ((x & 255) - 128) * 256
+
+    def expect(what, sound, behind=0):
+        """the next sound that is heard must be this one, then silence"""
+        nonlocal wrong, at
+        while at < len(heard) and heard[at] == 0:
+            at += 1
+        got = heard[at:at + len(sound)]
+        at += len(sound)
+        if got != sound or behind is not None and heard[at:at + 1] != [behind]:
+            wrong += 1
+            k = next((i for i, (x, y) in enumerate(zip(got, sound)) if x != y), len(got))
+            print("WRONG: heard, %s: from sample %d on %s for %s" % (what, k, ["%08x" % x for x in heard[at - len(sound) + k:][:4]], ["%08x" % x for x in sound[k:][:4]]))
+            while at < len(heard) and any(heard[at:at + 8]):
+                at += 1
+    s16 = lambda n: [both(left(i), right(i)) for i in range(n)]
+    if not files:
+        at = heard.index(both(2500, 5000)) if both(2500, 5000) in heard else 0       # (short tones come before it)
+        expect("the tone", [both(v // 2, v) for i in range(96) for v in [-5000 if i // 10 % 2 else 5000]])
+        expect("SAMPLE2", s16(150))
+        expect("SAMPLE", [both(right(i), right(i)) for i in range(40)])
+        expect("the ring", s16(1500) + [both(5, 6), both(7, 8)])
+        expect("before the gap", s16(100))
+        expect("behind the gap", s16(50))
+        expect("the late interrupt", s16(900))
+        return wrong
+    expect("a.wav", s16(700))
+    expect("c.wav", [both(right(i), right(i)) for i in range(300)])
+    expect("d.wav", [both(bytes8(left(i)), bytes8(right(i))) for i in range(200)])
+    expect("e.pcm", s16(300))
+    n = 0
+    while at < len(heard) and heard[at] == 0:
+        at += 1
+    long = s16(8000)
+    while n < 8000 and heard[at + n:at + n + 1] == [long[n]]:
+        n += 1
+    if not 500 < n < 4000 or any(heard[at + n:at + n + 8]):
+        wrong += 1
+        print("WRONG: heard, the task's long.wav: %d samples, then %s" % (n, heard[at + n:at + n + 3]))
+    at += n
+    # 24,000 samples a second: between two of them one in the middle
+    b = [bytes8(right(i)) for i in range(300)]
+    line = [v for x, y in zip([0] + b, b + [0]) for v in ((x + y) // 2, y)]
+    line = line[:-1]
+    expect("b.wav", [both(v, v) for v in line])
+    return wrong
+
+
 def like(pattern, text):
     return re.fullmatch("".join({"*": ".*", "?": "."}.get(c) or re.escape(c) for c in pattern), text, re.S) is not None
 
@@ -448,6 +538,10 @@ def like(pattern, text):
 if sys.argv[1] == "type":
     for name, out in (("typed.txt", "test"), ("cardtyped.txt", "cardtest"), ("screentyped.txt", "screentest"), ("roomtyped.txt", "roomtest"), ("edittyped.txt", "pairtest"), ("gfxtyped.txt", "gfxtest")):
         open("build/%s.bin" % out, "wb").write(b"".join(d for _, d, _ in script(name)))
+    sys.exit()
+
+if sys.argv[1] == "sound":
+    soundfiles()
     sys.exit()
 
 if sys.argv[1] == "fuzz":
@@ -480,7 +574,7 @@ if not t or t[2] != "0" or "<end;" not in tasks:
     wrong += 1
     print("WRONG: the tasks\n" + re.sub(r"\.{9,}", "...", tasks)[:3000])
 blocks = 0
-for name in (sys.argv[6], *sys.argv[9:18], sys.argv[5]):       # (the start is in the last one)
+for name in (sys.argv[6], *sys.argv[9:18], sys.argv[19], sys.argv[21], sys.argv[5]):       # (the start is in the last one)
     cards = open(name, encoding="latin1").read()
     c = re.search(r"(\d+) tests, (\d+) wrong", cards)
     blocks += int(c[1]) if c else 0
@@ -514,6 +608,7 @@ for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.
             wrong += 1
             print("WRONG: %s\n  expected %r\n  got      %r" % (typed, pattern, got))
 wrong += gfxcheck(sys.argv[18])
+wrong += soundcheck(sys.argv[20], False) + soundcheck(sys.argv[22], True)
 # every word must be used somewhere
 source = open("forth.s", encoding="utf8").read()
 words = re.findall(r'^\s+(?:HEAD|USERV|GLOBV|COMPARE|LOADW|STOREW|COMMA)\s+w_\w+, "((?:\\.|[^"\\])+)"', source, re.M)
@@ -521,13 +616,13 @@ words = [w.replace('\\"', '"').replace("\\\\", "\\") for w in words]
 for name in ("core.fs", "tasks.fs", "wordlists.fs", "asm.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "source/file.fb"):
     s = open(name, encoding="utf8").read()
     words += re.findall(r"^: (\S+)", s, re.M) + re.findall(r"^[^:/\s]\S* (?:CONSTANT|\(USER\)) (\S+)", s, re.M) + re.findall(r"^VARIABLE (\S+)", s, re.M)
-for name in ("float.fs", "perf.fs", "graphics.fs"):               # (several to a line)
+for name in ("float.fs", "perf.fs", "graphics.fs", "sound.fs"):               # (several to a line)
     words += re.findall(r"(?<!\S)(?::|CODE|CONSTANT|VARIABLE|CREATE|USER|WHOLE:) (\S+)", re.sub(r"//.*", "", open(name, encoding="utf8").read()))
 words += [w for w in re.findall(r"(?<= )[A-Z0-9]+,(?= |$)", re.sub(r"(?s)(?<!\S): .*?\s;(?!\S)", "", re.sub(r"//.*", "", open("asm.fs", encoding="utf8").read())))]     # those of SERIES and SPLIT:
-used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "floattest.fs", "build/floatcheck.fs", "build/funccheck.fs", "gfxtest.fs", "gfxtyped.txt", "roomtyped.txt")).upper().split())
+used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "floattest.fs", "build/floatcheck.fs", "build/funccheck.fs", "gfxtest.fs", "gfxtyped.txt", "roomtyped.txt", "soundtest.fs", "playtest.fs")).upper().split())
 # the helpers in wordlists.fs, screen.fs, keyboard.fs, blocks.fs, float.fs and perf.fs are tested through the words that use them, and not always by name
 source = helpers = ""
-for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "float.fs", "perf.fs", "graphics.fs"):
+for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "float.fs", "perf.fs", "graphics.fs", "sound.fs"):
     s = re.sub(r"// .*", "", open(name, encoding="utf8").read())
     source += s
     helpers += "".join(re.findall(r"^SYSTEM-WORDLIST (?:CURRENT !|SET-CURRENT)$(.*?)^\S+-WORDLIST (?:CURRENT !|SET-CURRENT)$", s, re.M | re.S))
@@ -538,7 +633,7 @@ s = open("editor.fs", encoding="utf8").read()      # and the editor's
 helpers += "\n" + s[s.index("VOCABULARY EDITOR"):s.index("FORTH-WORDLIST SET-CURRENT")]
 s = re.sub(r"//.*", "", open("asm.fs", encoding="utf8").read())      # and the assembler's, but for the instructions
 used |= {w for w in re.findall(r"^: (\S+[^,\s])\s|VARIABLE (\S+)", s, re.M) for w in w if s.split().count(w) > 1} | set("LE, INS, JUMP, JUMPM, SHORTEST, LOCAL, OPEN,".split())
-used |= {w for w in re.findall(r"^: (\S+)|(?:VARIABLE|CONSTANT|CREATE|CODE|USER) (\S+)", helpers, re.M) for w in w if source.split().count(w) > 1} | {"'AUTOLOAD", "(EVAL)", ".ERROR", "'FLOAT", "WHOLE:", ".PERF", "PERF-IO"}
+used |= {w for w in re.findall(r"^: (\S+)|(?:VARIABLE|CONSTANT|CREATE|CODE|USER) (\S+)", helpers, re.M) for w in w if source.split().count(w) > 1} | {"'AUTOLOAD", "(EVAL)", ".ERROR", "'FLOAT", "SND-VARS", "WHOLE:", ".PERF", "PERF-IO"}
 # (these are used through DOES>, S", .", ABORT")
 missing = [w for w in words if w not in used and w not in ('(DOES>)', '(S")', '(.")', '(ABORT")')]
 if missing:

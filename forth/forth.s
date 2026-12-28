@@ -86,8 +86,10 @@
         GOTO    irq_timer0
         .org    BASE + 8 * (3 + 64)
         GOTO    irq_none
-        .rept   3
-        .org    BASE + 8 * (# + 69)
+        .org    BASE + 8 * (IRQ_SOUND + 64)
+        GOTO    irq_sound
+        .rept   2
+        .org    BASE + 8 * (# + 70)
         GOTO    irq_none
         .endr
         .rept   5
@@ -309,6 +311,116 @@ irq_frame:
         INC
         STR3    T, r30, G_FRAMES
         DROP
+        POPR    r1
+        POPR    r0
+        RTI
+
+; ---------------------------------------------------------------- the sound: a bank has been played; the next BLEN samples from the ring
+; (sound.fs) into it, silence where there are none. 512 samples take about 0.15 ms
+irq_sound:
+        PUSHR   r0
+        PUSHR   r1
+        PUSHR   r2
+        PUSHR   r3
+        PUSHR   r4
+        PUSHR   r5
+        PUSHR   r6
+        PUSHR   r7
+        PUSHR   r8
+        PUSHR   r9
+        DUP
+        LIT     SOUND
+        MOVR    r0, T
+@next:  LDRW3   r1, r0, $18             ; BSTATUS
+        MOVR    T, r1
+        LSRI    5
+        MOVI2   r4, 3
+        ANDR    T, r4
+        CMPI2   T, 0
+        B       EQ, @end
+        MOVR    r3, T                   ; DONE1, DONE0
+        MOVI2   r2, 0                   ; the bank: first the one that is waited for
+        MOVR    T, r1
+        LSRI    3                       ; C = BANK
+        B       CC, @a
+        MOVI2   r2, 1
+@a:     MOV2    r4, r2                  ; its bit
+        INCR    r4
+        MOV2    r5, r3
+        AND2    r5, r4
+        CMPI2   r5, 0
+        B       NE, @fill
+        MOV2    r4, r3                  ; only the other one
+        MOV2    r2, r3
+        DECR    r2
+@fill:  MOVR    T, r4
+        LSLI    5
+        STRW3   T, r0, $18              ; DONE away
+        LIT     BANKS
+        MOVR    r5, T
+        MOVR    T, r2
+        LSLI    14
+        ADDR    T, r5
+        MOVR    r5, T                   ; where to
+        LDRW3   r6, r0, $1C             ; BLEN
+        LDR3    r1, r30, G_SND
+        LDR3    r7, r30, G_SNDMASK
+        LDR3    r8, r30, G_SNDTAIL
+        LDR3    r2, r30, G_SNDHEAD
+        SUB3    r9, r2, r8
+        AND2    r9, r7
+        MOVR    T, r9
+        LSRI    2
+        MOVR    r9, T                   ; so many samples are there
+        MIN2    r9, r6                  ; so many are taken
+        SUB2    r6, r9                  ; and so many are silence
+        LDR3    r2, r30, G_SNDGAP
+        CMPI2   r9, 0
+        B       EQ, @none
+        CMPI2   r2, 0
+        B       LT, @first
+        LDR3    T, r30, G_SNDMISS       ; the sound goes on: the silence before was a gap
+        ADDR    T, r2
+        STR3    T, r30, G_SNDMISS
+@first: STR3    r6, r30, G_SNDGAP
+        LDR3    T, r30, G_SNDFILLS
+        INC
+        STR3    T, r30, G_SNDLAST
+        DECR    r9
+@copy:  ADD3    r2, r1, r8
+        LDRW    r2, r2
+        STRW    r2, r5
+        ADDI2   r5, 4
+        ADDI2   r8, 4
+        AND2    r8, r7
+        NEXT2   r9, @copy
+        STR3    r8, r30, G_SNDTAIL
+        GOTO    @rest
+@none:  CMPI2   r2, 0
+        B       LT, @rest
+        ADD2    r2, r6
+        STR3    r2, r30, G_SNDGAP
+@rest:  CMPI2   r6, 0
+        B       EQ, @ready
+        MOVI2   r2, 0
+        DECR    r6
+@zero:  STRW    r2, r5
+        ADDI2   r5, 4
+        NEXT2   r6, @zero
+@ready: STRW3   r4, r0, $20             ; READY
+        LDR3    T, r30, G_SNDFILLS
+        INC
+        STR3    T, r30, G_SNDFILLS
+        GOTO    @next
+@end:   DROP
+        POPR    r9
+        POPR    r8
+        POPR    r7
+        POPR    r6
+        POPR    r5
+        POPR    r4
+        POPR    r3
+        POPR    r2
         POPR    r1
         POPR    r0
         RTI
@@ -1727,6 +1839,7 @@ fill:   CMPI2   r1, 0
         GLOBV   w_kbhead, "KB-HEAD", G_KBHEAD
         GLOBV   w_kbtail, "KB-TAIL", G_KBTAIL
         GLOBV   w_kbtask, "'KEYBOARD", G_KBTASK
+        GLOBV   w_snd, "SND-VARS", G_SND
         GLOBV   w_wtop, "W-TOP", G_WTOP
         GLOBV   w_wrows, "W-ROWS", G_WROWS
         HEAD    w_rowaddr, "ROW-ADDR", 0, 0
@@ -4536,6 +4649,7 @@ screen_text:
         .incbin "perf.fs"
         .incbin "screen.fs"
         .incbin "graphics.fs"
+        .incbin "sound.fs"
         .incbin "keyboard.fs"
 screen_end:
 blocks_text:
@@ -4584,6 +4698,12 @@ test_text:
 .ifdef GFXTEST
         .incbin "gfxtest.fs"
 .else
+.ifdef SOUNDTEST
+        .incbin "soundtest.fs"
+.else
+.ifdef PLAYTEST
+        .incbin "playtest.fs"
+.else
 .ifdef FUNCTEST
         .incbin "build/funccheck.fs"
 .else
@@ -4598,6 +4718,8 @@ test_text:
         .incbin "dirtest.fs"
 .else
         .incbin "test.fs"
+.endif
+.endif
 .endif
 .endif
 .endif
