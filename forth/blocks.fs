@@ -271,6 +271,17 @@ VARIABLE RECEIVED   // the length of the last RECEIVE
   OVER 8 + @ $10000 U< IF -263 THROW THEN  ROT 12 LSHIFT OVER U< IF -271 THROW THEN
   2 PICK BLOCKS-PUT ." installed from block " U. ." on: a reset boots it" CR ;
 
+// ================================================================ fonts
+COMPUTER-WORDLIST CURRENT !
+: FONT ( n f -- )   // the card's font n (range FONTS, 2 KB each: 8 bytes a character) into font f; for f < 8 also into f + 8, for 160 columns
+  SWAP S" FONTS" PACK8 (RANGE) 8 + W@ OVER 2/ + BLOCK SWAP 1 AND 11 LSHIFT +  SWAP FONT-ADDR  ( from to )
+  256 0 DO
+    OVER I 8 * +  OVER I 16 * +  ( from to char glyph )
+    OVER W@ OVER W!  OVER 4 + W@ OVER 4 + W!  $8000 + DUP $70120000 U< IF
+      8 0 DO OVER I + C@ $101 *  2 PICK I 1+ + C@ $1010000 * +  OVER I 2* + W! 2 +LOOP THEN
+    2DROP
+  LOOP 2DROP ;
+
 // ================================================================ the start
 SYSTEM-WORDLIST CURRENT !
 : ONLY-FORTH ( -- )  FORTH-WORDLIST DUP CURRENT ! CONTEXT ! COMPUTER-WORDLIST CONTEXT CELL+ ! 2 #ORDER ! ;

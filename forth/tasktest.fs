@@ -6,6 +6,8 @@ $70001000 CONSTANT IRQC   1 62 LSHIFT CONSTANT SOFT
 : VEC! ( xt n -- )  8 * $10000 + >R 5 RSHIFT R@ 5 RSHIFT - $FFFFFF AND 8 LSHIFT $CB OR R> W! ;
 : RAISE  SOFT IRQC $18 + !  SOFT IRQC $28 + !  10000 0 DO LOOP ;
 
+T{ KEYBOARD KILL 'KEYBOARD @ -> 0 }T   // its memory is from the heap: now that is empty, and OPERATOR alone
+
 // ---------------------------------------------------------------- the FORTH heap
 : BIG ( -- u )  FORTH-HEAP @ HEAP-SIZE ;   BIG CONSTANT ALL   VARIABLE A1   VARIABLE A2   VARIABLE A3
 T{ LISP-HEAP @ FORTH-HEAP @ - HEAP-CHECK -> ALL 0 }T
@@ -43,7 +45,7 @@ T{ TWICE 0 N1 ! 0 N2 ! 60 SUM FILLED 200 PAUSES N1 @ N2 @ BASE @ ONE BASE HIS @ 
 T{ HANDLER @ CATCHER PAUSE ' MIXED CATCH PAUSE N1 @ ROT HANDLER @ = -> 5 5 -1 }T
 // MS in tasks: they sleep at the same time; woken too early they sleep on
 : EVERY  ONE ACTIVATE 0 N1 ! BEGIN 2 MS 1 N1 +! AGAIN ;   T{ EVERY 11 MS N1 @ -> 5 }T
-: LONG1  TWO ACTIVATE 0 N2 ! 8 MS MILLIS @ N2 ! ;   T{ MILLIS @ LONG1 2 MS TWO WAKE 2 MS N2 @ SWAP 8 MS N2 @ SWAP - -> 0 8 }T
+: LONG1  TWO ACTIVATE 0 N2 ! 8 MS MILLIS @ N2 ! ;   T{ 1 MS MILLIS @ LONG1 2 MS TWO WAKE 2 MS N2 @ SWAP 8 MS N2 @ SWAP - -> 0 8 }T
 T{ LONG1 2 MS TWO SLEEP 10 MS N2 @ TWO WAKE PAUSE PAUSE N2 @ 0<> -> 0 -1 }T   T{ ONE HALT PAUSE -> }T
 // errors in a task: it stops, the others go on
 : FAILS1  ONE ACTIVATE SCREEN GET 1 0 / N1 ! ;   T{ FAILS1 PAUSE SCREEN @ ONE = PAUSE SCREEN @ ONE STATUS HIS @ ONE TASK-ERROR HIS @ -> 0 0 0 -10 }T

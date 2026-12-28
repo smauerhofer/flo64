@@ -238,7 +238,7 @@ and `!` are for floats too.
 | `0_1000` | 4 KB | OPERATOR's TIB, WORD's buffer, HOLD, PAD |
 | `0_2000` | 4 KB | the input queue |
 | `0_3000` | 4 KB | UART0's output queue |
-| `0_4000` | 4 KB | the keyboard's reports, the drivers' state |
+| `0_4000` | 4 KB | the keyboard's reports, 64 of 8 bytes |
 | `0_5000` | 12 KB | LEAVE stack, `S"`'s buffer, from `0_5800` the buffers' table, from `0_6000` the CRC-32's table |
 | `0_8000` | 32 KB | free |
 | `1_0000` | 64 KB | the 16 block buffers, 4 KB each |
@@ -303,9 +303,9 @@ INTR 0 or an error at a push starts at entry 0: COLD again.
 
 | device | number | handler |
 |---|---|---|
-| timer 0 | 2 | `MILLIS`, wakes tasks in `MS`, repeats a held key |
-| video frame | 4 | `FRAMES`, the clock, the mouse's pointer |
-| keyboard, mouse | 8 | the reports into a queue; wakes the task KEYBOARD |
+| timer 0 | 2 | `MILLIS`, wakes tasks in `MS`, and KEYBOARD when a held key is to repeat |
+| video frame | 4 | `FRAMES`; with step 9 the mouse's pointer |
+| keyboard | 8 | the reports into a queue; wakes the task KEYBOARD (the mouse: step 9) |
 | UART0 | 14 | received bytes into the input queue; the output queue into the FIFO, 16 at a time |
 
 Others are off until a word turns them on (`UART1-OPEN`, the sound, Ethernet). Handlers are short and
@@ -380,9 +380,11 @@ graphics, UART1 to 8, SPI, I2C, Ethernet. Each comes as a file of FORTH source, 
 | `core.fs` | the core's words written in FORTH: `D.` `>NUMBER` `VALUE` `DEFER` `CASE` and theirs |
 | `wordlists.fs`, `asm.fs`, `editor.fs`, `float.fs` | the words written in FORTH, in the image as text |
 | `tasks.fs` | the FORTH heap, the tasks, `MS` |
+| `screen.fs`, `keyboard.fs` | the screen's words that need no speed; characters from the USB keyboard |
 | `blocks.fs` | the card, blocks, source blocks, `[IF]`, the volume, `INSTALL` |
 | `blocks.py` | source blocks from a text file on the PC (`make blocks`) |
 | `tasktest.fs`, `cardtest.fs`, `loadtest.fs`, `cardtyped.txt`, `loaddemo.fb` | the tests of the tasks, the card and `LOAD`, in images of their own; what is typed behind those of the card; an app for them |
+| `screentest.fs`, `screentyped.txt` | the tests of the screen and the keyboard; what is typed at the serial port and at the USB keyboard |
 | `test.fs`, `typed.txt` | the tests: in the image, only for the simulation; and what is typed at the prompt, with the answers |
 | `tester.fs` | `T{ .. -> .. }T` |
 | `bench.fs` | small programs whose ticks are counted (`make bench`) |
@@ -401,15 +403,15 @@ words after it into another list, `.threads SYSTEM` lays down the 32 cells of a 
 **The test** runs the whole computer with Verilator, as `make test` in `../computer`. The tests are FORTH text in the image,
 not typed over the serial port: a character there takes 4,400 ticks. The kernel answers on UART0 with the number of errors, and the test bench
 reads it. flo32 needed 0.3 s at 42 MHz to compile its own FORTH sources, 13 million ticks; the computer's test program had
-0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are five
-images, which run side by side: 6 to 18 million ticks each, 2 minutes and a half together.
+0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are six
+images, which run side by side: 8 to 17 million ticks each, 3 minutes together.
 
 **No bitstream**, until the board is there.
 
 ## The core, as it is built
 
-`forth.s`, `core.fs`, `tasks.fs` and `blocks.fs`: 448 words, 50 KB. `make test` boots the kernel from a card on the simulated computer: 576 tests (`T{ 3 4 + -> 7 }T`) and
-65 typed lines, 0 wrong (2026-12-27). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
+`forth.s`, `core.fs`, `tasks.fs`, `screen.fs`, `keyboard.fs` and `blocks.fs`: 506 words, 59 KB. `make test` boots the kernel from a card on the simulated computer: 625 tests (`T{ 3 4 + -> 7 }T`) and
+84 typed lines, 0 wrong (2026-12-28). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
 Where it differs from flo32, or from the plan above:
 
 - `NUMBER?` ( a n -- 0 | x 1 | lo hi 2 ) gives how many cells the number has; flo32: -1 for one.
@@ -532,6 +534,44 @@ an end. Seven mistakes put in on purpose (a buffer taken from a LOAD,
 only one try, a changed block not saved, no facility, ..) were all found. Not tested: a real card; a card that says no to a write; `send.py` with
 FORTH at the other end.
 
+### The screen and the keyboard, as they are built
+
+The characters, scrolling and the cursor are in `forth.s`, the rest in `screen.fs` and `keyboard.fs`. In FORTH: `PAGE`, `AT-XY`. In COMPUTER:
+
+| words | |
+|---|---|
+| `160-COLUMNS`, `80-COLUMNS`, `COLUMNS` ( -- n ) | the two sizes, both 45 rows; a change clears the screen |
+| `CLS`; `COL`, `ROW` | the whole screen blank; the cursor, two variables |
+| `TEXT-WINDOW` ( top rows -- ), `TEXT-WINDOW@` | the rows that scroll and that `PAGE` clears; the others stay as they are |
+| `COLOURS` ( -- a ), `INK` ( n -- ), `PAPER` ( n -- ) | the cell without its character, for what is written from now on; two colours of the palette. New: `INK`, `PAPER` |
+| `BLINK`, `-BLINK`, `BLINK-RATE` ( n -- ) | |
+| `T!` ( c row col ink paper -- ) | a character anywhere, the cursor stays |
+| `FONT` ( n f -- ) | the card's font n into font f; for f below 8 also into f + 8 with each row twice, for 160 columns |
+| `FRAMES` ( -- a ), `VSYNC` ( -- ) | the pictures since COLD; the task waits for the next one |
+| `KEY-DELAY`, `KEY-RATE` ( -- a ) | 500 and 33 ms: when a held key repeats, and how often; `0 KEY-DELAY !`: never |
+
+- **EMIT writes to both**, UART0 and the screen. At column 160 the screen goes on in the next row by itself.
+- **After COLD** the screen is clear, green on black (`$A6`, 0, as flo32), and the graphics, the sprites and the copper are off.
+- Scrolling writes one row. The text window's OFFSET counts from the next picture on, so for up to 1/60 s the new row is seen at the top.
+- **The cursor** flashes while a task waits in KEY. Different from flo32: when another task writes meanwhile, the cursor moves along and leaves no
+  flashing cell behind.
+- `AT-XY`, `PAGE` and colours are for the screen only; the serial port gets the characters without them.
+- **The task KEYBOARD** is made by COLD, from the FORTH heap. It has the US layout; `KEYMAP` is its table, 57 characters without Shift and 57 with it, in the order
+  of the USB codes. For another layout, change the bytes. The keypad, the lock keys with their LEDs and the escape sequences are flo32's.
+- **KEY? may do a PAUSE**: when nothing has come yet, but KEYBOARD has something to do. So a loop with KEY? and no PAUSE sees the keyboard, too. A program that does
+  neither gets the keys later: 63 reports wait, about 30 keys; then only the last state is kept.
+- A held key repeats only while the input queue is empty, and stops when the keyboard is pulled out.
+- New against flo32: a report "too many keys" is left out, so the keys that stay down do not count as pressed again.
+- `SYSTEM`'s `KEYBOARD-ON` starts the task again if an error has stopped it. After `KEYBOARD KILL` there is no way back but COLD.
+
+Tested in simulation: 48 tests, and 19 typed lines, most of them at a keyboard that sends the module's bytes. At the end the bench takes a whole
+picture of 1280 x 720 dots, and `test.py` reads the 45 rows back from the dots, with their colours: they are what the serial port got.
+Eight mistakes put in on purpose: six were found at once (scrolling without the blank row, GONE ignored, KEY? without its PAUSE, ..), and the
+other two (a flashing cell left behind, "too many keys" taken as keys) after two tests had been made sharper.
+Not tested: 80 columns as a picture, only its registers and cells; a real keyboard and a real monitor.
+
+Not there yet: `u LIST+` (with the editor, step 7); the mouse, the graphics' words such as `LAYER` (step 9).
+
 ## The steps
 
 Each is tested in simulation before the next one.
@@ -544,7 +584,7 @@ Each is tested in simulation before the next one.
    they are built").
 5. **Done** (2026-12-27): the card, blocks, `LOAD`, the volume, `INSTALL` ("The card and the blocks, as they are built"). The vocabulary FILE
    (the directories) needs `VOCABULARY` and comes with step 7.
-6. The screen, the keyboard.
+6. **Done** (2026-12-28): the screen, the keyboard ("The screen and the keyboard, as they are built").
 7. The word lists, the assembler and the editor in FORTH.
 8. Floats; `PERF`.
 9. The devices' words, then the apps, guarded.

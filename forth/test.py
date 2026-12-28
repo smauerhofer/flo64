@@ -1,8 +1,8 @@
 # test.py: judges the simulation of the kernel (make test):
-#   python test.py type                typed.txt, cardtyped.txt -> build/test.bin, build/cardtest.bin for forth_tb.v
+#   python test.py type                typed.txt, cardtyped.txt, screentyped.txt -> build/test.bin, .. for forth_tb.v
 #   python test.py fuzz 200 7          build/fuzz.fs: 200 random programs (7: which ones), compiled and interpreted word by word
-#   python test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
-import random, re, sys
+#   python test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
+import os, random, re, sys
 
 sys.path.insert(0, "../computer")
 import image
@@ -22,7 +22,12 @@ def script(name):
         for k, switch in enumerate(("{S2}", "{card}", "{sdsc}"), 1):    # what the bench does before it types, in this order
             if s.startswith(switch):
                 s, data = s[len(switch):], data + bytes([2, k])
-        if s[:1] == "<":
+        if s.startswith("{pic}"):
+            out[-1][1] += b"\5\0"
+            continue
+        if s.startswith("{kb}"):
+            send, data = b"", data + keyboard(s[4:])
+        elif s[:1] == "<":
             send = files()[s[1:]]
         else:
             send = s.encode().decode("unicode_escape").encode("latin1") + b"\r"
@@ -34,12 +39,90 @@ def script(name):
     return out
 
 
+def keyboard(text):
+    """What the keyboard's module sends when this is typed, in pairs of bytes for the bench. <F1>: a key by its name; <+Shift>, <-Shift>: only down,
+    only up; <20>: 20 milliseconds; <many>: a report with too many keys, <gone>: the keyboard is pulled out"""
+    names = "Enter Esc BS Tab Space - = [ ] \\ # ; ' ` , . / Caps F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Print Scroll Pause Ins Home PgUp Del End PgDn \
+Right Left Down Up Num K/ K* K- K+ KEnter K1 K2 K3 K4 K5 K6 K7 K8 K9 K0 K. ISO".split()
+    code = dict([(c, 4 + i) for i, c in enumerate("abcdefghijklmnopqrstuvwxyz1234567890")] + [(n, 40 + i) for i, n in enumerate(names)])
+    shifted = dict(zip('!@#$%^&*()_+{}|:"~<>?', "1234567890-=[]\\;'`,./"))
+    modifiers = {"Ctrl": 1, "Shift": 2, "Alt": 4, "RCtrl": 16, "RShift": 32}
+    down, mods, out = [], 0, b""
+
+    def report(keys=None):
+        frame = bytes([0x57, 0xAB, 1, mods, 0]) + bytes((keys or down) + [0] * 6)[:6]
+        return b"".join(bytes([3, b]) for b in frame)
+
+    for token in re.findall(r"<[^>]+>|.", text):
+        name, up = token.strip("<>") if len(token) > 1 else token, True
+        if len(token) > 1 and name.isdigit():
+            out += bytes([4, int(name)])
+        elif name == "many":
+            out += report([1] * 6)
+        elif name == "gone":
+            out += b"".join(bytes([3, b]) for b in (0x57, 0xAB, 0x86))
+        elif len(token) > 2 and name[0] in "+-" and len(name) > 1:
+            key = name[1:]
+            if key in modifiers:
+                mods ^= modifiers[key]
+            elif name[0] == "+":
+                down.append(code[key])
+            else:
+                down.remove(code[key])
+            out += report()
+        else:
+            shift = len(name) == 1 and (name.isupper() or name in shifted) and not mods & 34
+            key = code["Space" if name == " " else shifted.get(name, name.lower()) if len(name) == 1 else name]
+            mods ^= 2 * shift
+            down.append(key)
+            out += report()
+            down.remove(key)
+            mods ^= 2 * shift
+            out += report()
+    return out
+
+
 def files():
     """what the PC sends in cardtyped.txt"""
     program = bytes(i * i >> 3 & 255 for i in range(6000))
     good = image.wrap(open("build/demo.blk", "rb").read()[:4096])
     data = image.wrap(bytes(range(256)))
     return {"blocks": good, "data": data, "bad": data[:200] + bytes([data[200] ^ 1]) + data[201:], "program": image.make(program), "header": good[:20] + b"x" + good[21:64]}
+
+
+def picture(name):
+    """The rows of text in a picture of 1280 x 720 dots: each cell of 8 x 16 dots is looked up in the first font. The colours must be green on black,
+    or colour 240 on 32"""
+    glyphs = {bytes(8): " "}
+    for i, row in enumerate([bytes.fromhex(l) for l in open("../display/fonts.hex") if not l.startswith("//")][:256]):
+        glyphs.setdefault(row, chr(i))
+    colours = [l.strip()[2:].lower() for l in open("../display/palette.hex") if re.match("[0-9a-fA-F]{8}", l)]
+    dots = open(name).read().split() if os.path.exists(name) else []
+    if len(dots) != 1280 * 720:
+        return ["(%d dots)" % len(dots)]
+    out, inks = [], set()
+    for row in range(45):
+        s = ""
+        for col in range(160):
+            at = [(row * 16 + y) * 1280 + col * 8 for y in range(16)]
+            cell = [dots[i:i + 8] for i in at]
+            if cell[::2] != cell[1::2]:
+                s += "?"
+                continue
+            seen = set(sum(cell, []))
+            for ink, paper in ((0xA6, 0), (240, 32)):
+                if seen <= {colours[ink], colours[paper]}:
+                    s += glyphs.get(bytes(sum((d == colours[ink]) << 7 - x for x, d in enumerate(l)) for l in cell[::2]), "?")
+                    inks.add(ink if seen == {colours[ink], colours[paper]} else None)
+                    break
+            else:
+                s += "?"
+        out.append(s.rstrip())
+    if not {0xA6, 240} <= inks:
+        out.append("(a colour is missing)")
+    while out and not out[-1]:
+        out.pop()
+    return out
 
 
 def fuzz(count, seed):
@@ -93,8 +176,8 @@ def like(pattern, text):
 
 
 if sys.argv[1] == "type":
-    for name in ("typed.txt", "cardtyped.txt"):
-        open({"typed.txt": "build/test.bin", "cardtyped.txt": "build/cardtest.bin"}[name], "wb").write(b"".join(d for _, d, _ in script(name)))
+    for name, out in (("typed.txt", "test"), ("cardtyped.txt", "cardtest"), ("screentyped.txt", "screentest")):
+        open("build/%s.bin" % out, "wb").write(b"".join(d for _, d, _ in script(name)))
     sys.exit()
 
 if sys.argv[1] == "fuzz":
@@ -129,8 +212,21 @@ for name in (sys.argv[6], sys.argv[5]):       # (the prompt is in the second one
 if not like("*bytes free\nsystem block 512\nsys startup block 600\nstarted nosuch ? in block 600 line 5 \n", cards.partition("\n> ")[0] + "\n"):
     wrong += 1
     print("WRONG: the start with the blocks SYSTEM and STARTUP")
+screen = open(sys.argv[7], encoding="latin1").read()
+c = re.search(r"(\d+) tests, (\d+) wrong", screen)
+blocks += int(c[1]) if c else 0
+if not c or c[2] != "0" or "<end;" not in screen:
+    wrong += 1
+    print("WRONG: the screen and the keyboard\n" + screen[:3000])
+shown = picture(sys.argv[8])
+last = screen.rfind("> VSYNC")
+said = (screen[:last] + screen[last:].partition("\n")[0]).split("\n")[-46:]     # what the serial port got, up to the line that waits
+want = [l.rstrip() for l in said if l][-len(shown):]
+if shown != want:
+    wrong += 1
+    print("WRONG: the picture\n  expected\n%s\n  shown\n%s" % ("\n".join(want), "\n".join(shown)))
 lines = 0
-for name, said in (("typed.txt", text), ("cardtyped.txt", cards)):
+for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.txt", screen)):
     answers = re.split(r"(?:^|(?<=\n))> ", said)[1:]
     for i, (typed, _, want) in enumerate(script(name)):
         got = answers[i].partition("\n")[2] if i < len(answers) else "(nothing)"
@@ -143,13 +239,16 @@ for name, said in (("typed.txt", text), ("cardtyped.txt", cards)):
 source = open("forth.s", encoding="utf8").read()
 words = re.findall(r'^\s+(?:HEAD|USERV|GLOBV|COMPARE|LOADW|STOREW|COMMA)\s+w_\w+, "((?:\\.|[^"\\])+)"', source, re.M)
 words = [w.replace('\\"', '"').replace("\\\\", "\\") for w in words]
-for name in ("core.fs", "tasks.fs", "blocks.fs"):
+for name in ("core.fs", "tasks.fs", "screen.fs", "keyboard.fs", "blocks.fs"):
     s = open(name, encoding="utf8").read()
     words += re.findall(r"^: (\S+)", s, re.M) + re.findall(r"^[^:/\s]\S* (?:CONSTANT|\(USER\)) (\S+)", s, re.M) + re.findall(r"^VARIABLE (\S+)", s, re.M)
-used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb")).upper().split())
-# the helpers in blocks.fs are tested through the words that use them, and not always by name
-source = re.sub(r"// .*", "", open("blocks.fs", encoding="utf8").read())
-helpers = "".join(re.findall(r"^SYSTEM-WORDLIST CURRENT !$(.*?)^\S+-WORDLIST CURRENT !$", source, re.M | re.S))
+used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt")).upper().split())
+# the helpers in screen.fs, keyboard.fs and blocks.fs are tested through the words that use them, and not always by name
+source = helpers = ""
+for name in ("screen.fs", "keyboard.fs", "blocks.fs"):
+    s = re.sub(r"// .*", "", open(name, encoding="utf8").read())
+    source += s
+    helpers += "".join(re.findall(r"^SYSTEM-WORDLIST CURRENT !$(.*?)^\S+-WORDLIST CURRENT !$", s, re.M | re.S))
 used |= {w for w in re.findall(r"^: (\S+)|(?:VARIABLE|CONSTANT) (\S+)", helpers, re.M) for w in w if source.split().count(w) > 1} | {"'AUTOLOAD", "(EVAL)", ".ERROR"}
 # (these are used through DOES>, S", .", ABORT")
 missing = [w for w in words if w not in used and w not in ('(DOES>)', '(S")', '(.")', '(ABORT")')]

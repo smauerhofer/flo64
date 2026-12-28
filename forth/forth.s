@@ -84,10 +84,20 @@
         .endr
         .org    BASE + 8 * (IRQ_TIMER0 + 64)
         GOTO    irq_timer0
-        .rept   11                      
-        .org    BASE + 8 * (# + 67)
+        .org    BASE + 8 * (3 + 64)
+        GOTO    irq_none
+        .rept   3
+        .org    BASE + 8 * (# + 69)
         GOTO    irq_none
         .endr
+        .rept   5
+        .org    BASE + 8 * (# + 73)
+        GOTO    irq_none
+        .endr
+        .org    BASE + 8 * (IRQ_FRAME + 64)
+        GOTO    irq_frame
+        .org    BASE + 8 * (IRQ_KBD + 64)
+        GOTO    irq_kbd
         .org    BASE + 8 * (IRQ_UART0 + 64)
         GOTO    irq_uart0
         .rept   177                     ; and 128 .. 255: INTR of a program
@@ -286,6 +296,290 @@ irq_uart0:
         POPR    r0
         RTI
 
+; ---------------------------------------------------------------- the video unit: a picture is over
+irq_frame:
+        PUSHR   r0
+        PUSHR   r1
+        DUP
+        LIT     VIDEO
+        MOVR    r0, T
+        MOVI2   r1, 2
+        STRW3   r1, r0, V_IRQSTAT
+        LDR3    T, r30, G_FRAMES
+        INC
+        STR3    T, r30, G_FRAMES
+        DROP
+        POPR    r1
+        POPR    r0
+        RTI
+
+; ---------------------------------------------------------------- the keyboard: its reports into the queue KBQ, as they are; the task
+; KEYBOARD (keyboard.fs) makes characters of them. When KBQ is full a report takes the place of the last one: the last state is right
+irq_kbd:
+        PUSHR   r0
+        PUSHR   r1
+        PUSHR   r2
+        PUSHR   r3
+        PUSHR   r4
+        PUSHR   r5
+        DUP
+        LIT     KBD
+        MOVR    r0, T
+        LIT     KBQ
+        MOVR    r3, T
+        MOVI2   r5, KBQ_SIZE - 1
+        LDR3    r1, r30, G_KBHEAD
+@next:  LDR3    T, r0, 0                ; KEYS
+        MOVR    r2, T
+        LSRI    9                       ; C = VALID
+        B       CC, @done
+        MOV2    r4, r1
+        INCR    r4
+        AND2    r4, r5
+        LDR3    T, r30, G_KBTAIL
+        CMPR    T, r4
+        B       NE, @room
+        DECR    r1
+        AND2    r1, r5
+@room:  MOVR    T, r1
+        LSLI    3
+        ADDR    T, r3
+        STR     r2, T
+        INCR    r1
+        AND2    r1, r5
+        GOTO    @next
+@done:  STR3    r1, r30, G_KBHEAD
+        LDR3    r0, r30, G_KBTASK
+        CMPI2   r0, 0
+        B       EQ, @end
+        MOVI2   r1, 1
+        STR3    r1, r0, U_STATUS
+@end:   DROP
+        POPR    r5
+        POPR    r4
+        POPR    r3
+        POPR    r2
+        POPR    r1
+        POPR    r0
+        RTI
+
+; ================================================================ the screen
+; COLS x ROWS cells of 32 bits (../display/video.md, "The text layer") at TEXT. The rows WTOP .. WTOP + WROWS - 1 are the text window: its
+; text goes round by WOFF rows, so scrolling writes one row. All of this uses r0 .. r5 and r13 only.
+
+; row_text: r1, a row of the screen, becomes the row of the text that it shows. Uses r2 .. r4
+row_text:
+        LDR3    r2, r30, G_WTOP
+        CMP2    r1, r2
+        B       LO, @ret
+        LDR3    r4, r30, G_WROWS
+        ADD3    r3, r2, r4              ; the row below the window
+        CMP2    r1, r3
+        B       HS, @ret
+        LDR3    r2, r30, G_WOFF
+        ADD2    r1, r2
+        CMP2    r1, r3
+        B       LO, @ret
+        SUB2    r1, r4
+@ret:   RET
+; row_addr: r0 = the address of the text's row r1. Uses r2
+row_addr:
+        ADD3    r0, r1, r1
+        ADD2    r0, r0
+        ADD2    r0, r1                  ; 5 * the row
+        LDR3    r2, r30, G_SHIFT
+        LSL2    r0, r2
+        LDA     r2, TEXT
+        ADD2    r0, r2
+        RET
+; cell_addr: r0 = the address of the cursor's cell. Uses r1 .. r4
+cell_addr:
+        LDR3    r1, r30, G_ROW
+        CALL    row_text
+        CALL    row_addr
+        LDR3    r3, r30, G_COL
+        ADD2    r3, r3
+        ADD2    r3, r3
+        ADD2    r0, r3
+        RET
+; set_window: the text window's register. Uses r1 .. r3
+set_window:
+        LDR3    r1, r30, G_WOFF
+        MOVI2   r3, 8
+        LSL2    r1, r3
+        LDR3    r2, r30, G_WROWS
+        OR2     r1, r2
+        LSL2    r1, r3
+        LDR3    r2, r30, G_WTOP
+        OR2     r1, r2
+        LDA     r2, VIDEO
+        STRW3   r1, r2, V_WIN
+        RET
+; blank_rows: r3 rows of the text, from row r1 on: spaces in COLOURS. Uses r0 .. r3
+blank_rows:
+        CALL    row_addr
+        ADD3    r2, r3, r3
+        ADD2    r2, r2
+        ADD2    r3, r2                  ; 5 * the rows
+        LDR3    r2, r30, G_SHIFT
+        ADDI2   r2, -3
+        LSL2    r3, r2
+        DECR    r3                      ; two cells at a time
+        LDR3    r1, r30, G_COLOURS
+        MOVI2   r2, ' '
+        OR2     r1, r2
+        MOVI2   r2, 32
+        LSL3    r2, r1, r2
+        OR2     r1, r2
+@l:     STR     r1, r0
+        INCWR   r0
+        NEXT    r3, @l
+        RET
+
+; The cursor is a FLASH cell, there while a task waits in KEY. G_CURSOR: its cell's address, 0: it is not shown
+cursor_hide:                            ; uses r0 .. r2
+        LDR3    r0, r30, G_CURSOR
+        CMPI2   r0, 0
+        B       EQ, cursor_ret
+        MOVI2   r2, 0
+        STR3    r2, r30, G_CURSOR
+        LDRW    r1, r0
+        LDA     r2, FLASH
+        OR2     r1, r2
+        XOR2    r1, r2
+        STRW    r1, r0
+cursor_ret:
+        RET
+cursor_show:                            ; uses r0 .. r4
+        LDR3    r0, r30, G_INWAIT
+        CMPI2   r0, 0
+        B       EQ, cursor_ret
+        CALL    cell_addr
+        STR3    r0, r30, G_CURSOR
+        LDRW    r1, r0
+        LDA     r2, FLASH
+        OR2     r1, r2
+        STRW    r1, r0
+        RET
+
+; scr_putc: the character r5 at the cursor. CR, LF and BS move it, other control codes do nothing
+scr_putc:
+        CALL    cursor_hide
+        CMPI2   r5, ' '
+        B       LO, @ctrl
+        CALL    cell_addr
+        LDR3    r1, r30, G_COLOURS
+        STRW    r1, r0
+        STRB    r5, r0
+        LDR3    r1, r30, G_COL
+        INCR    r1
+        STR3    r1, r30, G_COL
+        LDR3    r2, r30, G_COLS
+        CMP2    r1, r2
+        B       LO, cursor_show
+        MOVI2   r1, 0
+        STR3    r1, r30, G_COL
+        GOTO    @lf
+@ctrl:  LDR3    r1, r30, G_COL
+        CMPI2   r5, 13
+        B       NE, @bs
+        MOVI2   r1, 0
+@col:   STR3    r1, r30, G_COL
+        GOTO    cursor_show
+@bs:    CMPI2   r5, 8
+        B       NE, @nl
+        CMPI2   r1, 0
+        B       EQ, cursor_show
+        DECR    r1
+        GOTO    @col
+@nl:    CMPI2   r5, 10
+        B       NE, cursor_show
+        ; the cursor one row down; from the text window's last row the window scrolls up; below it row 44 is the end
+@lf:    LDR3    r1, r30, G_ROW
+        INCR    r1
+        LDR3    r2, r30, G_WTOP
+        LDR3    r3, r30, G_WROWS
+        ADD2    r2, r3
+        CMP2    r1, r2
+        B       EQ, @scroll
+        CMPI2   r1, ROWS
+        B       HS, cursor_show
+        STR3    r1, r30, G_ROW
+        GOTO    cursor_show
+@scroll:
+        LDR3    r1, r30, G_WOFF
+        INCR    r1
+        CMP2    r1, r3
+        B       LO, @off
+        MOVI2   r1, 0
+@off:   STR3    r1, r30, G_WOFF
+        CALL    set_window
+        LDR3    r1, r30, G_ROW          ; the window's last row
+        CALL    row_text
+        MOVI2   r3, 1
+        CALL    blank_rows
+        GOTO    cursor_show
+
+; scr_cls: all rows blank, scr_page: those of the text window; the cursor at its top
+scr_cls:
+        MOVI2   r5, 0
+        MOVI2   r3, ROWS
+        GOTO    scr_blank
+scr_page:
+        LDR3    r5, r30, G_WTOP
+        LDR3    r3, r30, G_WROWS
+scr_blank:
+        MOVI2   r1, 0
+        STR3    r1, r30, G_WOFF
+        STR3    r1, r30, G_COL
+        STR3    r1, r30, G_CURSOR
+        MOV2    r1, r5
+        CALL    blank_rows
+        LDR3    r1, r30, G_WTOP
+        STR3    r1, r30, G_ROW
+        CALL    set_window
+        GOTO    cursor_show
+
+; scr_mode: r5 columns, r3 = 7 for 160, 6 for 80, r4 their font: the table T, pairs of a register and its value; then everything blank. T is dropped
+scr_mode:
+        STR3    r5, r30, G_COLS
+        STR3    r3, r30, G_SHIFT
+        LDR3    r1, r30, G_COLOURS
+        LDA     r2, $F00                ; the font in COLOURS
+        OR2     r1, r2
+        XOR2    r1, r2
+        MOVI2   r2, 8
+        LSL2    r4, r2
+        OR2     r1, r4
+        STR3    r1, r30, G_COLOURS
+        MOVI2   r1, 0
+        STR3    r1, r30, G_WTOP
+        MOVI2   r1, ROWS
+        STR3    r1, r30, G_WROWS
+        CALL    scr_cls
+scr_regs:                               ; ( table -- )
+        LDA     r2, VIDEO
+@l:     LDRW3   r0, T, 0
+        LDRW3   r1, T, 4
+        LDA     r3, $FFFF
+        CMP2    r0, r3
+        B       EQ, @end
+        ADD2    r0, r2
+        STRW    r1, r0
+        ADDI2   T, 8
+        GOTO    @l
+@end:   DROP
+        RET
+        .align  4
+mode_160:                               ; 1280 x 720, cells of 8 x 16
+        .word   V_MODE, $103, V_TBASE, TEXT, V_TSTRIDE, 640, V_TSIZE, 160 | ROWS << 16, V_TSCROLL, 0
+        .word   V_TPOS, 0, V_TVIEW, 1280 | 720 << 16, V_TCTRL, 3, $FFFF, 0
+mode_80:                                ; 640 x 360, each pixel twice as large, cells of 8 x 8
+        .word   V_MODE, $113, V_TBASE, TEXT, V_TSTRIDE, 320, V_TSIZE, 80 | ROWS << 16, V_TSCROLL, 0
+        .word   V_TPOS, 0, V_TVIEW, 640 | 360 << 16, V_TCTRL, 1, $FFFF, 0
+mode_off:                               ; COLD: the graphics, the sprites and the copper off, the frame interrupt on
+        .word   V_GCTRL, $FF0A, V_SCTRL, 0, V_CCTRL, 0, V_BACK, 0, V_TBLINK, 30, V_IRQSTAT, 15, V_IRQCTRL, 2, $FFFF, 0
+
 ; ================================================================ COLD
 ; From the boot loader: VEC = the table above, r1 = where the image came from. INTR 0 and a push that fails come here too, perhaps
 ; out of a device's handler; so an RTI first, which makes E = 0, I = 0, LEVEL = 0
@@ -445,12 +739,31 @@ cold:   CLRE
         STR3    r3, r2, IRQ_ON
         SETE
 
+        ; ---- the screen, the keyboard
+        LDA     r1, COLOURS0
+        STR3    r1, r30, G_COLOURS
+        PUSHL   mode_off
+        CALL    scr_regs
+        CALL    w_160
+        LDA     r2, KBD
+        MOVI2   r3, 0
+        STRW3   r3, r2, $18             ; LEDS
+        MOVI2   r3, 5                   ; KIE, TXEN
+        STRW3   r3, r2, $14
+        LIT     (1 << IRQ_FRAME) | (1 << IRQ_KBD)
+        MOVR    r3, T
+        LDA     r2, IRQC
+        STR3    r3, r2, IRQ_ON
+
         ; ---- the words that are written in FORTH
         PUSHL   fs_text
         PUSHL   fs_end - fs_text
         CALL    eval_catch
         PUSHL   tasks_text
         PUSHL   tasks_end - tasks_text
+        CALL    eval_catch
+        PUSHL   screen_text
+        PUSHL   screen_end - screen_text
         CALL    eval_catch
         PUSHL   blocks_text
         PUSHL   blocks_end - blocks_text
@@ -1380,6 +1693,70 @@ fill:   CMPI2   r1, 0
         GLOBV   w_lheap, "LISP-HEAP", G_LHEAP
         GLOBV   w_inwait, "IN-WAIT", G_INWAIT
         GLOBV   w_outwait, "OUT-WAIT", G_OUTWAIT
+        GLOBV   w_inhead, "IN-HEAD", G_INHEAD
+        GLOBV   w_intail, "IN-TAIL", G_INTAIL
+        GLOBV   w_kbhead, "KB-HEAD", G_KBHEAD
+        GLOBV   w_kbtail, "KB-TAIL", G_KBTAIL
+        GLOBV   w_kbtask, "'KEYBOARD", G_KBTASK
+        GLOBV   w_wtop, "W-TOP", G_WTOP
+        GLOBV   w_wrows, "W-ROWS", G_WROWS
+        HEAD    w_rowaddr, "ROW-ADDR", 0, 0
+        MOVR    r1, T                   ; ( row -- a ): the first cell of a row of the screen
+        CALL    row_text
+        CALL    row_addr
+        MOVR    T, r0
+        RET
+        HEAD    w_keyin, "KEY-IN", 0, 0
+        CLRE                            ; ( c -- ): into the input queue, as a character of the serial port
+        LDR3    r0, r30, G_INHEAD
+        LDA     r1, INQ
+        ADD2    r1, r0
+        INCR    r0
+        LDA     r2, Q_SIZE - 1
+        AND2    r0, r2
+        LDR3    r2, r30, G_INTAIL
+        CMP2    r0, r2
+        B       EQ, @lost
+        STRB    T, r1
+        STR3    r0, r30, G_INHEAD
+        LDR3    r1, r30, G_INWAIT
+        CMPI2   r1, 0
+        B       EQ, @end
+        MOVI2   r0, 0
+        STR3    r0, r30, G_INWAIT
+        MOVI2   r0, 1
+        STR3    r0, r1, U_STATUS
+@end:   SETE
+        DROP
+        RET
+@lost:  LDR3    r0, r30, G_LOST
+        INCR    r0
+        STR3    r0, r30, G_LOST
+        GOTO    @end
+        .chain  COMPUTER
+        GLOBV   w_frames, "FRAMES", G_FRAMES
+        GLOBV   w_colours, "COLOURS", G_COLOURS
+        GLOBV   w_col, "COL", G_COL
+        GLOBV   w_row, "ROW", G_ROW
+        HEAD    w_columns, "COLUMNS", 0, 5
+        DUP                             ; ( -- 160 | 80 )
+        LDR3    T, r30, G_COLS
+        RET
+        HEAD    w_160, "160-COLUMNS", 0, 0
+        PUSHL   mode_160
+        MOVI2   r5, 80
+        ADD2    r5, r5
+        MOVI2   r4, 8
+        MOVI2   r3, 7
+        GOTO    scr_mode
+        HEAD    w_80, "80-COLUMNS", 0, 0
+        PUSHL   mode_80
+        MOVI2   r5, 80
+        MOVI2   r4, 0
+        MOVI2   r3, 6
+        GOTO    scr_mode
+        HEAD    w_cls, "CLS", 0, 0
+        GOTO    scr_cls
         .chain  FORTH
 .ifdef TEST
         HEAD    w_wreck, "WRECK", 0, 0  ; every r0 .. r29 gets another value
@@ -1433,15 +1810,30 @@ fill:   CMPI2   r1, 0
         PUSH
         DROP
         RET
+; KEY? ( -- f ): if nothing is there but KEYBOARD has something to do, it gets its turn first (a PAUSE), so that a loop with KEY? and
+; without a PAUSE sees the keyboard, too
         HEAD    w_keyq, "KEY?", 0, 0
-        DUP
+        LDR3    r0, r30, G_INTAIL
+        LDR3    r1, r30, G_INHEAD
+        CMP2    r0, r1
+        B       NE, @now
+        LDR3    r0, r30, G_KBTASK
+        CMPI2   r0, 0
+        B       EQ, @now
+        CMP2    r0, r31
+        B       EQ, @now
+        LDR3    r0, r0, U_STATUS
+        CMPI2   r0, 0
+        B       EQ, @now
+        CALL    w_pause
+@now:   DUP
         LDR3    r0, r30, G_INTAIL
         LDR3    r1, r30, G_INHEAD
         CMP2    r0, r1
         SET     NE
         RET
         .chain  SYSTEM
-; (EMIT) ( c -- ): into UART0's output queue
+; (EMIT) ( c -- ): into UART0's output queue, and onto the screen
         HEAD    w_pemit, "(EMIT)", 0, 0
 @again: CLRE
         LDR3    r1, r30, G_OUTHEAD
@@ -1471,23 +1863,9 @@ fill:   CMPI2   r1, 0
         MOVI2   r5, 3                   ; RXIE, TXIE
         STRW3   r5, r4, 12
         SETE
-        LDR3    r0, r30, G_COL          ; the column
-        CMPI2   T, ' '
-        B       LO, @ctrl
-        INCR    r0
-@col:   STR3    r0, r30, G_COL
+        MOVR    r5, T
         DROP
-        RET
-@ctrl:  CMPI2   T, 8
-        B       NE, @cr
-        CMPI2   r0, 0
-        B       EQ, @col
-        DECR    r0
-        GOTO    @col
-@cr:    CMPI2   T, 13
-        B       NE, @col
-        MOVI2   r0, 0
-        GOTO    @col
+        GOTO    scr_putc
 ; (KEY) ( -- c ): the next character of the input queue
         HEAD    w_pkey, "(KEY)", 0, 0
 @again: CLRE
@@ -1504,7 +1882,12 @@ fill:   CMPI2   r1, 0
 @mine:  STR3    r31, r30, G_INWAIT
         MOVI2   r0, 0
         STR3    r0, r31, U_STATUS
-@pause: CALL    w_pause
+@pause: SETE
+        LDR3    r0, r30, G_CURSOR
+        CMPI2   r0, 0
+        B       NE, @shown
+        CALL    cursor_show
+@shown: CALL    w_pause
         GOTO    @again
 @got:   LDA     r1, INQ
         ADD2    r1, r0
@@ -1515,7 +1898,7 @@ fill:   CMPI2   r1, 0
         LDRB    T, r1
         STR3    r0, r30, G_INTAIL
         SETE
-        RET
+        GOTO    cursor_hide
         .chain  FORTH
         HEAD    w_type, "TYPE", 0, 0
         CMPI2   T, 0                    ; ( a n -- )
@@ -1534,6 +1917,20 @@ fill:   CMPI2   r1, 0
         CALL    w_emit
         PUSHL   10
         GOTO    w_emit
+        HEAD    w_page, "PAGE", 0, 0
+        GOTO    scr_page
+        HEAD    w_atxy, "AT-XY", 0, 0
+        CALL    cursor_hide             ; ( column row -- ): the cursor; outside the screen its edge
+        MOVI2   r2, ROWS - 1
+        MINU3   r1, T, r2
+        STR3    r1, r30, G_ROW
+        LDR3    r2, r30, G_COLS
+        DECR    r2
+        MINU3   r1, S, r2
+        STR3    r1, r30, G_COL
+        DROP
+        DROP
+        GOTO    cursor_show
         HEAD    w_space, "SPACE", 0, 0
         PUSHL   ' '
         GOTO    w_emit
@@ -4074,6 +4471,10 @@ fs_end:
 tasks_text:
         .incbin "tasks.fs"
 tasks_end:
+screen_text:
+        .incbin "screen.fs"
+        .incbin "keyboard.fs"
+screen_end:
 blocks_text:
         .incbin "blocks.fs"
 blocks_end:
@@ -4098,7 +4499,11 @@ test_text:
 .ifdef LOADTEST
         .incbin "loadtest.fs"
 .else
+.ifdef SCREENTEST
+        .incbin "screentest.fs"
+.else
         .incbin "test.fs"
+.endif
 .endif
 .endif
 .endif

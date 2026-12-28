@@ -95,7 +95,8 @@ SYSTEM-WORDLIST CURRENT !
   DOES> ( -- task ) @ ;
 : (UNHOOK) ( task a -- task )  2DUP @ = IF 0 SWAP ! ELSE DROP THEN ;
 : LET-GO ( task -- task )   // it waits for no key, no room; it owns nothing
-  IN-WAIT (UNHOOK) OUT-WAIT (UNHOOK) SCREEN (UNHOOK) SERIAL (UNHOOK) KEYS (UNHOOK) CARD (UNHOOK) ;
+  IN-WAIT (UNHOOK) OUT-WAIT (UNHOOK) SCREEN (UNHOOK) SERIAL (UNHOOK) KEYS (UNHOOK) CARD (UNHOOK)
+  'KEYBOARD (UNHOOK) ;
 FORTH-WORDLIST CURRENT !
 : TASK ( "name" -- )   // HOLD and PAD have 256 bytes each
   512 (TASK) DUP 1280 + 2DUP SWAP -56 U! OVER -48 U! BUILD ;

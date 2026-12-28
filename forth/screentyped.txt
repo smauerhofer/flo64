@@ -1,0 +1,62 @@
+# screentyped.txt: typed behind screentest.fs. A line as in typed.txt; behind {kb} it is typed at the USB keyboard, with the names of test.py.
+# {pic}: the picture's clock starts, and the bench keeps the next picture
+{kb}1 2 + . 'A' EMIT<Enter>
+| 3 A ok
+: SHOW BEGIN KEY DUP . 13 = UNTIL ; 20 KEY-DELAY ! 5 KEY-RATE !
+|  ok
+SHOW
++{kb}aZ09!"|~?<Space><Tab><BS><Esc>'\<Enter>
+| 97 90 48 57 33 34 124 126 63 32 9 8 27 39 92 13  ok
+SHOW
++{kb}<+Ctrl>c<-Ctrl><+RCtrl>[<-RCtrl><+RShift>7<-RShift><+Alt>x<-Alt><ISO><+Shift><ISO><-Shift><Enter>
+| 3 27 38 120 92 124 13  ok
+SHOW
++{kb}<Caps>aB1<+Shift>;<-Shift><Caps>aB<Enter>
+| 65 98 49 58 97 66 13  ok
+SHOW
++{kb}<F1><F5><F12><Print><Pause><Up><Left><Del><Home><Enter>
+| 27 79 80 27 91 49 53 126 27 91 50 52 126 27 91 65 27 91 68 27 91 51 126 27 91 72 13  ok
+SHOW
++{kb}<K/><K+><K8><K5><K.><+Shift><K8><K0><-Shift><Num><K8><K5><K.><+Shift><K8><-Shift><KEnter>
+| 47 43 27 91 65 27 91 51 126 56 48 56 53 46 27 91 65 13  ok
+SYS LOCKS @ . KBD 24 + W@ . 0 LOCKS !
+| 1 1  ok
+# several keys down at once; too many; one key twice in a row
+SHOW
++{kb}<+a><+b><+c><-a><-c><many><+Alt><-Alt><-b>a<Enter>
+| 97 98 99 97 13  ok
+# a held key: 20 ms, then every 5; the locks do not repeat; another key ends it; a shift on the way
+SHOW
++{kb}<+x><32><-x><12><+y><22><+Shift><5><-y><-Shift><+Caps><25><-Caps><Caps><Enter>
+| 120 120 120 120 121 121 89 13  ok
+SHOW
++{kb}<+p><1><gone><30><-p>q<Enter>
+| 112 113 13  ok
+0 KEY-DELAY ! SHOW
++{kb}<+x><32><-x><Enter>
+| 120 13  ok
+# nobody reads: a held key is there once
+5 KEY-DELAY ! : LATER 34 MS SHOW ; LATER
++{kb}<+x><25><-x><Enter>
+| 120 13  ok
+# nobody does a PAUSE for 80 reports: the first 62 and the last one are kept
+0 KEY-DELAY ! : HOG CYCLES 150000 + BEGIN CYCLES OVER > UNTIL DROP SHOW ; HOG
++{kb}abcdefghijklmnopqrstuvwxyz1234567890-=[<+z><40><-z><Enter>
+| 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 49 50 51 52 53 122 13  ok
+# a loop without a PAUSE: KEY? gives the keyboard's task its turn
+: POLL 0 BEGIN 1+ KEY? UNTIL 0> . KEY . ; POLL
++{kb}<10>z
+| -1 122  ok
+# the task stopped by an error starts again
+SYS KEYBOARD WAKE PAUSE KEYBOARD STATUS HIS @ . .TASKS
+| 0 
+| * awake   OPERATOR
+|   asleep  ONE
+|   asleep  KEYBOARD ok
+KEYBOARD KILL 'KEYBOARD @ .
+| 0  ok
+: SLANT PAGE 60 0 DO CR I . I SPACES I 'A' + EMIT LOOP CR 240 INK 32 PAPER ." colours" $A6 INK 0 PAPER ; SLANT
+| *colours ok
+VSYNC VSYNC FRAMES @ . VSYNC
++{pic}
+| 2  ok

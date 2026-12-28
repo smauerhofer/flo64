@@ -1,9 +1,19 @@
 // loadtest.fs: the tests of source blocks, LOAD and the volume (blocks.fs), an image of its own. The bench puts loaddemo.fb on the card at
 // block 1024.
 
-CREATE BUF1 512 ALLOT   VARIABLE N1   TASK ONE
+CREATE BUF1 512 ALLOT   VARIABLE N1   VARIABLE N2   TASK ONE
 : FILLED ( a x -- )  64 0 DO 2DUP I + SWAP I CELLS + ! LOOP 2DROP ;
 : MANY ( u n -- )  0 DO DUP I + BUFFER 64 + 512 ERASE LOOP DROP ;   // 16 of them overwrite every buffer that they may take
+
+// ---------------------------------------------------------------- other tasks run, and use the blocks too
+: COUNTS ONE ACTIVATE 0 N1 ! BEGIN 1 N1 +! PAUSE AGAIN ;
+T{ COUNTS PAUSE 0 N1 ! BUF1 6000 SD-WRITE N1 @ 0> 0 N1 ! BUF1 6000 SD-READ N1 @ 0> -> 0 -1 0 -1 }T
+: MARK ( x u n -- )  0 DO 2DUP I + BUFFER 4096 2 PICK FILL UPDATE DROP PAUSE LOOP 2DROP ;
+: MARKED ( x u n -- f )  -1 SWAP 0 DO  OVER I + BLOCK DUP C@ 4 PICK = SWAP 4095 + C@ 4 PICK = AND AND PAUSE LOOP NIP NIP ;
+: OTHER ONE ACTIVATE 0 N1 ! 'a' 200 9 MARK 'a' 200 9 MARKED N2 ! 1 N1 ! ;
+: WAITS BEGIN PAUSE N1 @ UNTIL ;
+T{ OTHER 'b' 220 9 MARK 'b' 220 9 MARKED WAITS N1 @ N2 @ CARD @ 'a' 200 9 MARKED -> -1 1 -1 0 -1 }T
+: HOLDS ONE ACTIVATE CARD GET STOP ;   T{ HOLDS PAUSE CARD @ ONE = ONE HALT CARD @ -> -1 0 }T
 
 // ---------------------------------------------------------------- source blocks
 : PUT ( a n line -- )  LINE SWAP MOVE UPDATE ;   : V1 N1 @ 0 N1 ! ;

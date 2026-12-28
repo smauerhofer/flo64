@@ -30,16 +30,6 @@ T{ 7 100 BLOCK ! 300 16 MANY 100 BLOCK @ -> 123 }T   T{ 7 100 BLOCK ! UPDATE EMP
 T{ 100 BLOCK 8 ERASE UPDATE SAVE-BUFFERS 100 B-FIND 0< BUF1 800 SD-READ BUF1 @ -> 0 0 0 }T   T{ 2 B-TAB BTAB - 2 B-DATA BUFS - -> 32 8192 }T
 T{ BUFS 100 ' SD-READ B-MOVE BUFS 5000 ' SD-READ B-MOVE EMPTY-BUFFERS -> 0 -33 }T
 
-// ---------------------------------------------------------------- other tasks run, and use the blocks too
-TASK ONE   : COUNTS ONE ACTIVATE 0 N1 ! BEGIN 1 N1 +! PAUSE AGAIN ;
-T{ COUNTS PAUSE 0 N1 ! BUF1 6000 SD-WRITE N1 @ 0> 0 N1 ! BUF1 6000 SD-READ N1 @ 0> -> 0 -1 0 -1 }T
-: MARK ( x u n -- )  0 DO 2DUP I + BUFFER 4096 2 PICK FILL UPDATE DROP PAUSE LOOP 2DROP ;
-: MARKED ( x u n -- f )  -1 SWAP 0 DO  OVER I + BLOCK DUP C@ 4 PICK = SWAP 4095 + C@ 4 PICK = AND AND PAUSE LOOP NIP NIP ;
-: OTHER ONE ACTIVATE 0 N1 ! 'a' 200 9 MARK 'a' 200 9 MARKED N2 ! 1 N1 ! ;
-: WAITS BEGIN PAUSE N1 @ UNTIL ;
-T{ OTHER 'b' 220 9 MARK 'b' 220 9 MARKED WAITS N1 @ N2 @ CARD @ 'a' 200 9 MARKED -> -1 1 -1 0 -1 }T
-: HOLDS ONE ACTIVATE CARD GET STOP ;   T{ HOLDS PAUSE CARD @ ONE = ONE HALT CARD @ -> -1 0 }T
-
 // ---------------------------------------------------------------- for the start and the prompt (cardtyped.txt)
 S" TESTCARD" NEW-VOLUME
 : SYS SYSTEM-WORDLIST CONTEXT 16 + ! 3 #ORDER ! ;   // finds the words of SYSTEM too

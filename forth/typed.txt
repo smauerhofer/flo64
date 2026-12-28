@@ -72,14 +72,17 @@ TASK CLOCK : TICKS1 CLOCK ACTIVATE BEGIN 1 MS 1 X +! AGAIN ; TICKS1 0 X !
 CLOCK SLEEP .TASKS
 | 
 | * awake   OPERATOR
-|   asleep  CLOCK ok
+|   asleep  CLOCK
+|   asleep  KEYBOARD ok
 : BAD2 CLOCK ACTIVATE 0 @ 1 0 / ; BAD2 PAUSE .TASKS nosuch
 | 
 | * awake   OPERATOR
-|   asleep  CLOCK  stopped by error -10 nosuch ?
+|   asleep  CLOCK  stopped by error -10 
+|   asleep  KEYBOARDnosuch ?
 ' CLOCK .NAME CLOCK KILL .TASKS
 | CLOCK
-| * awake   OPERATOR ok
+| * awake   OPERATOR
+|   asleep  KEYBOARD ok
 WORDS
 | BAD2 TICKS1 CLOCK Y X BAD UR DZ *
 /* a comment
