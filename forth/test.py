@@ -11,6 +11,7 @@ import math, os, random, re, struct, sys, zlib
 sys.path.insert(0, "../computer")
 import asm
 import image
+import netsend
 
 
 def script(name):
@@ -537,7 +538,7 @@ def netframes():
         "ECHO-LONG": echo(longer=40), "ECHO-ALL": packet(ALL, PEER, 1, "10.0.0.255", peer, icmp(8, 1, 2, b"abcd")), "ECHO-OTHER": packet(US, PEER, 1, "10.0.0.8", peer, icmp(8, 1, 2, b"abcd")),
         "UDP-GOOD": dgram(b"hello"), "UDP-NOSUM": dgram(b"nosum", {"none": True}), "UDP-BAD": dgram(b"wrong", {"wrong": 1}), "UDP-LONG": dgram(b"wrong", {"n": 200}),
         "UDP-SHORT": dgram(b"short", {"none": True, "n": 33}, longer=20), "UDP-EMPTY": dgram(b""), "UDP-OPTIONS": dgram(b"options!", options=b"\x01\x01\x01\0")}
-    options = bytes.fromhex("3501") + b"%c" + bytes.fromhex("00 3604 0a000001 3304 00015180 0104 ffffff00 0308 0a000001 0a000002 ff")
+    options = bytes.fromhex("3501") + b"%c" + bytes.fromhex("00 3604 0a000001 3304 00015180 0104 ffffff00 0308 0a000001 0a000002 0604 0a000002 ff")
     with open("build/netframes.fs", "w", newline="\n") as f:
         for name, b in list(frames.items()) + [("DH-GIVES", options.replace(b"%c", b"\2")), ("ZERO-SUM", zerosum())]:
             f.write("CREATE %s %d ,\n" % (name, len(b)))
@@ -546,10 +547,9 @@ def netframes():
     return frames
 
 
-def netcheck(name):
-    """all frames that went out: each must be right in itself, and the answers to netframes() are these"""
+def wire(name, injected):
+    """(wrong, the frames that we sent, without the packets' numbers)"""
     wrong, seen = 0, []
-    injected = set(netframes().values())
     for i, l in enumerate(open(name).read().split()):
         b = bytes.fromhex(l)
         def bad(what):
@@ -571,9 +571,15 @@ def netcheck(name):
             wrong += bad("the IP header")
             continue
         p, frm, to = b[34:14 + n], b[26:30], b[30:34]
-        if b[23] == 17 and (struct.unpack(">H", p[4:6])[0] != len(p) or p[6:8] == b"\0\0" or netsum(frm + to + b"\0\x11" + p[4:6] + p)) or b[23] == 1 and netsum(p):
-            wrong += bad("the checksum or the length of UDP or ICMP")
+        if b[23] == 17 and (struct.unpack(">H", p[4:6])[0] != len(p) or p[6:8] == b"\0\0" or netsum(frm + to + b"\0\x11" + p[4:6] + p)) or b[23] == 1 and netsum(p) or b[23] == 6 and netsum(frm + to + b"\0\6" + struct.pack(">H", len(p)) + p):
+            wrong += bad("the checksum or the length of UDP, TCP or ICMP")
         seen.append(b[:18] + b"\0\0" + b[20:24] + b"\0\0" + b[26:14 + n])      # without its number and the header's checksum
+    return wrong, seen
+
+
+def netcheck(name):
+    """all frames that went out: each must be right in itself, and the answers to netframes() are these"""
+    wrong, seen = wire(name, set(netframes().values()))
     def want(what, f, times=1):
         if f[12:14] == b"\x08\0":
             f = f[:18] + b"\0\0" + f[20:24] + b"\0\0" + f[26:]
@@ -592,10 +598,92 @@ def netcheck(name):
     wrong += want("UDP to all", packet(ALL, US, 17, "10.0.0.255", me, udp("10.0.0.255", me, 777, 5000, b"")))
     dh = [f[42:] for f in seen if f[34:38] == b"\0\x44\0\x43" and f[:6] == ALL and f[26:34] == bytes(4) + b"\xff" * 4]
     head = lambda x: b"\1\1\6\0" + x[4:8] + b"\0\0\x80\0" + bytes(16) + US + bytes(202) + bytes.fromhex("63825363")
-    tail = [bytes.fromhex("350101 37020103 ff"), bytes.fromhex("350103 36040a000001 32040a00000c 37020103 ff")]
+    tail = [bytes.fromhex("350101 3703010306 ff"), bytes.fromhex("350103 36040a000001 32040a00000c 3703010306 ff")]
     if len(dh) != 2 or any(x != (head(x) + t).ljust(300, b"\0") for x, t in zip(dh, tail)) or dh[0][4:8] != dh[1][4:8]:
         wrong += 1
         print("WRONG: DHCP's messages: " + " ".join(x.hex() for x in dh)[:1500])
+    return int(wrong)
+
+
+def tcp(to, frm, dport, sport, seq, ack, bits, data=b"", room=16384, options=b"", wrong=0):
+    m = lambda c: struct.pack(">HHIIBBHHH", sport, dport, seq & 0xFFFFFFFF, ack & 0xFFFFFFFF, 80 + len(options) * 4, bits, room, c, 0) + options + data
+    return m(netsum(ip4(frm) + ip4(to) + struct.pack(">HH", 6, 20 + len(options) + len(data)) + m(0)) ^ wrong)
+
+
+FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16
+THEIRS, OURS = 0xFFFFFFFD, 0xFFFFFFF0                # the first numbers: both sides wrap soon
+FILLED = bytes(i * 7 + (i >> 8) & 255 for i in range(20000))
+
+
+def inetframes():
+    """build/inetframes.fs: what inettest.fs hears from others"""
+    me, peer = "10.0.0.7", "10.0.0.9"
+    q = b"\0\0\1\0\0\1\0\0\0\0\0\0" + b"\3www\7example\3org\0\0\1\0\1"
+    reply = lambda flags, n, rest: b"\0\0" + struct.pack(">HHH", flags, 1, n) + q[8:] + rest
+    record = lambda kind, data: b"\xc0\x0c" + struct.pack(">HHIH", kind, 1, 300, len(data)) + data
+    good = record(5, b"\4host\xc0\x10") + b"\4host\xc0\x10" + record(1, bytes([93, 184, 216, 34]))[2:]
+    data = bytes(i * 5 + (i >> 8) & 255 for i in range(1104))
+    img = image.wrap(data)
+    d = netsend.pieces(img)
+    prog = image.make(bytes(range(200)))
+    tf = lambda b: packet(US, PEER, 17, me, peer, udp(me, peer, 69, 2000, b))
+    def seg(seq, bits, data=b"", ack=1, sport=4000, dport=80, room=1200, **k):
+        return packet(US, PEER, 6, me, peer, tcp(me, peer, dport, sport, THEIRS + seq, OURS + ack if bits & ACK else 0, bits, data, room, **k))
+    frames = {
+        "DN-ASKS": q, "DN-GOOD": reply(0x8180, 2, good), "DN-NONE": reply(0x8183, 0, b""), "DN-CUT": reply(0x8180, 1, good[-16:-2]), "DN-ODD": reply(0x8180, 1, record(28, bytes(16))),
+        "TF-DATA": data, "TF-ASK": tf(netsend.asks("a.blk")), "TF-1": tf(d[0]), "TF-2": tf(d[1]), "TF-3": tf(d[2]), "TF-BAD": tf(d[2][:-1] + b"?"), "TF-PROG": prog, "TF-P": tf(netsend.pieces(prog)[0]),
+        "TC-NOPORT": seg(0, SYN, dport=82), "TC-NOACK": seg(5, ACK, b"abc", dport=82), "TC-NORST": seg(5, RST, dport=82),
+        "TC-SYN": seg(0, SYN, options=b"\1\2\4\3\xe8\0\0\0"), "TC-ACK": seg(1, ACK), "TC-BAD": seg(1, ACK, b"wrong", wrong=1), "TC-LATE": seg(6, ACK, b"world"),
+        "TC-DATA": seg(1, ACK | PSH, b"hello"), "TC-OVER": seg(4, ACK, b"lo, you"), "TC-GOT1": seg(11, ACK, ack=1201, room=5000), "TC-GOT2": seg(11, ACK, ack=1501),
+        "TC-FUTURE": seg(11, ACK, b"no", ack=1600), "TC-RSTBAD": seg(1, RST), "TC-FIN": seg(11, FIN | ACK, b"!", ack=1501), "TC-LAST": seg(13, ACK, ack=1502),
+        "TC-RST1": seg(1, RST), "TC-SYN2": seg(0, SYN, sport=4001), "TC-ACK2": seg(1, ACK, sport=4001), "TC-RST2": seg(1, RST | ACK, sport=4001),
+        "TC-ANSWER": seg(0, SYN | ACK, sport=7000, dport=3000), "TC-WRONG": seg(0, SYN | ACK, sport=7000, dport=3000, ack=2), "TC-NO": seg(0, RST | ACK, sport=7000, dport=3000)}
+    fsfile("build/inetframes.fs", frames)
+    return frames
+
+
+def fsfile(name, frames):
+    with open(name, "w", newline="\n") as f:
+        for name, b in frames.items():
+            f.write("CREATE %s %d ,\n" % (name, len(b)))
+            for i in range(0, len(b), 24):
+                f.write(" ".join("%d C," % c for c in b[i:i + 24]) + "\n")
+
+
+def inetcheck(name):
+    me, peer = "10.0.0.7", "10.0.0.9"
+    wrong, seen = wire(name, set(inetframes().values()))
+    def want(what, f, times=1):
+        if f[12:14] == b"\x08\0":
+            f = f[:18] + b"\0\0" + f[20:24] + b"\0\0" + f[26:]
+        if seen.count(f) != times:
+            print("WRONG: %s: %d times, not %d" % (what, seen.count(f), times))
+            return 1
+        return 0
+    def out(seq, bits, data=b"", ack=1, room=16384, dport=4000, sport=80, **k):
+        return packet(PEER, US, 6, peer, me, tcp(peer, me, dport, sport, OURS + seq, THEIRS + ack if bits & ACK else 0, bits, data, room, **k))
+    mss = b"\2\4\5\xb4"
+    wrong += want("RST for a SYN", packet(PEER, US, 6, peer, me, tcp(peer, me, 4000, 82, 0, THEIRS + 1, RST | ACK))) + want("RST for an ACK", out(1, RST, sport=82))
+    wrong += want("SYN ACK", out(0, SYN | ACK, options=mss), 4) + want("SYN ACK to the second one", out(0, SYN | ACK, dport=4001, options=mss))
+    wrong += want("ACK of what is missing", out(1, ACK)) + want("ACK of hello", out(1, ACK, ack=6, room=16379), 2) + want("ACK of the overlap", out(1, ACK, ack=11, room=16374))
+    wrong += want("there is room again", out(1, ACK, ack=11))
+    for a, b in ((0, 1000), (1000, 1200), (1200, 1500)):
+        wrong += want("the bytes from %d" % a, out(1 + a, ACK | PSH, FILLED[a:b], ack=11))
+    wrong += want("ACK of nonsense", out(1501, ACK, ack=11), 3) + want("ACK of FIN", out(1501, ACK, ack=13, room=16383), 2)
+    wrong += want("our FIN", out(1501, FIN | ACK, ack=13)) + want("RST for the late ACK", out(1502, RST)) + want("RST for the ACK of the first one", out(1, RST))
+    call = lambda *a, **k: out(*a, dport=7000, sport=3000, **k)
+    wrong += want("our ACK", call(1, ACK)) + want("RST for a wrong answer", call(2, RST)) + want("RST when nobody hears us", call(7, RST | ACK))
+    for what, f, least, most in (("our SYN", call(0, SYN, options=mss), 5, 7), ("the five bytes", call(1, ACK | PSH, FILLED[:5]), 4, 20), ("our FIN again", call(6, FIN | ACK), 4, 4)):
+        f = f[:18] + b"\0\0" + f[20:24] + b"\0\0" + f[26:]
+        if not least <= seen.count(f) <= most:
+            wrong += 1
+            print("WRONG: %s: %d times" % (what, seen.count(f)))
+    tf = lambda b: packet(PEER, US, 17, peer, me, udp(peer, me, 2000, 69, b))
+    for what, b, least in [("block %d confirmed" % i, struct.pack(">HH", 4, i), n) for i, n in enumerate((3, 2, 2, 1))] + [("the error", b"\0\5\0\0bad image\0", 1)]:
+        f = tf(b)
+        if seen.count(f[:18] + b"\0\0" + f[20:24] + b"\0\0" + f[26:]) < least:
+            wrong += 1
+            print("WRONG: TFTP: %s: too few" % what)
     return int(wrong)
 
 
@@ -671,7 +759,14 @@ if sys.argv[1] == "typed":
 
 if sys.argv[1] == "net":
     netframes()
+    inetframes()
     sys.exit()
+if sys.argv[1] == "inet":                          # only this run
+    text = open("build/inettest.txt", encoding="latin1").read()
+    print(text)
+    wrong = inetcheck("build/iframes.txt") + (re.search(r"\d+ tests, 0 wrong", text) is None)
+    print("inettest: %d wrong" % wrong)
+    sys.exit(wrong != 0)
 if sys.argv[1] == "sound":
     soundfiles()
     sys.exit()
@@ -706,7 +801,7 @@ if not t or t[2] != "0" or "<end;" not in tasks:
     wrong += 1
     print("WRONG: the tasks\n" + re.sub(r"\.{9,}", "...", tasks)[:3000])
 blocks = 0
-for name in (sys.argv[6], *sys.argv[9:18], sys.argv[19], sys.argv[21], sys.argv[23], sys.argv[24], sys.argv[25], sys.argv[5]):       # (the start is in the last one)
+for name in (sys.argv[6], *sys.argv[9:18], sys.argv[19], sys.argv[21], sys.argv[23], sys.argv[24], sys.argv[25], sys.argv[27], sys.argv[5]):       # (the start is in the last one)
     cards = open(name, encoding="latin1").read()
     c = re.search(r"(\d+) tests, (\d+) wrong", cards)
     blocks += int(c[1]) if c else 0
@@ -741,7 +836,7 @@ for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.
             print("WRONG: %s\n  expected %r\n  got      %r" % (typed, pattern, got))
 wrong += gfxcheck(sys.argv[18])
 wrong += soundcheck(sys.argv[20], False) + soundcheck(sys.argv[22], True)
-wrong += netcheck(sys.argv[26])
+wrong += netcheck(sys.argv[26]) + inetcheck(sys.argv[28])
 # every word must be used somewhere
 source = open("forth.s", encoding="utf8").read()
 words = re.findall(r'^\s+(?:HEAD|USERV|GLOBV|COMPARE|LOADW|STOREW|COMMA)\s+w_\w+, "((?:\\.|[^"\\])+)"', source, re.M)
@@ -749,13 +844,13 @@ words = [w.replace('\\"', '"').replace("\\\\", "\\") for w in words]
 for name in ("core.fs", "tasks.fs", "wordlists.fs", "asm.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "source/file.fb"):
     s = open(name, encoding="utf8").read()
     words += re.findall(r"^: (\S+)", s, re.M) + re.findall(r"^[^:/\s]\S* (?:CONSTANT|\(USER\)) (\S+)", s, re.M) + re.findall(r"^VARIABLE (\S+)", s, re.M)
-for name in ("float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs", "devices.fs", "net.fs"):               # (several to a line)
+for name in ("float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs", "devices.fs", "net.fs", "inet.fs"):               # (several to a line)
     words += re.findall(r"(?<!\S)(?::|CODE|CONSTANT|VARIABLE|CREATE|USER|WHOLE:) (\S+)", re.sub(r"//.*", "", open(name, encoding="utf8").read()))
 words += [w for w in re.findall(r"(?<= )[A-Z0-9]+,(?= |$)", re.sub(r"(?s)(?<!\S): .*?\s;(?!\S)", "", re.sub(r"//.*", "", open("asm.fs", encoding="utf8").read())))]     # those of SERIES and SPLIT:
-used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "floattest.fs", "build/floatcheck.fs", "build/funccheck.fs", "gfxtest.fs", "gfxtyped.txt", "roomtyped.txt", "soundtest.fs", "playtest.fs", "mousetest.fs", "mousetyped.txt", "devtest.fs", "nettest.fs")).upper().split())
+used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "floattest.fs", "build/floatcheck.fs", "build/funccheck.fs", "gfxtest.fs", "gfxtyped.txt", "roomtyped.txt", "soundtest.fs", "playtest.fs", "mousetest.fs", "mousetyped.txt", "devtest.fs", "nettest.fs", "inettest.fs")).upper().split())
 # the helpers in wordlists.fs, screen.fs, keyboard.fs, blocks.fs, float.fs and perf.fs are tested through the words that use them, and not always by name
 source = helpers = ""
-for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs", "devices.fs", "net.fs"):
+for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs", "devices.fs", "net.fs", "inet.fs"):
     s = re.sub(r"// .*", "", open(name, encoding="utf8").read())
     source += s
     helpers += "".join(re.findall(r"^SYSTEM-WORDLIST (?:CURRENT !|SET-CURRENT)$(.*?)^\S+-WORDLIST (?:CURRENT !|SET-CURRENT)$", s, re.M | re.S))

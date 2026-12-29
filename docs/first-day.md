@@ -126,6 +126,12 @@ At the end the board must start FORTH from the card, `sd card: loading ..`. If i
 | DS3231, clock | `../i2c/i2c.md`: 3.3 V from PMOD 2 | `I2C bus 0: 57 68 ok` |
 | LAN8720, Ethernet | `../net/net.md`: 3.3 V **from a PMOD, not from the header** | `Ethernet: 0007C0F1 ok` |
 
+With the network, in FORTH (`../forth/net.md`): `NET-ON DHCP . .NET`, then a ping to the router, a name, and the time:
+
+    MY-GATEWAY @ PING
+    S" pool.ntp.org" HOST . .IP
+    60 TIME-ZONE !  S" pool.ntp.org" NET-TIME .
+
 ### 8. To stay
 
 Only when all is good:

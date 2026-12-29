@@ -279,11 +279,15 @@ VARIABLE RX-AT
   REPEAT 2DROP DROP SAVE-BUFFERS ;
 FORTH-WORDLIST CURRENT !
 VARIABLE RECEIVED   // the length of the last RECEIVE
-: RECEIVE ( u -- )  RX-IMAGE 64 /STRING DUP RECEIVED ! ROT BLOCKS-PUT ;   // what the PC sends, without the header, into the blocks u, u + 1 ..
-: INSTALL ( -- )   // a program for the boot loader, with its header, into the range BOOT
-  S" BOOT" PACK8 (RANGE) DUP 8 + W@ SWAP 12 + W@  RX-IMAGE   ( first blocks a n )
+SYSTEM-WORDLIST CURRENT !
+: (RECEIVE) ( u a n -- )  64 /STRING DUP RECEIVED ! ROT BLOCKS-PUT ;
+: BOOT-ROOM ( -- first blocks )  S" BOOT" PACK8 (RANGE) DUP 8 + W@ SWAP 12 + W@ ;
+: (INSTALL) ( first blocks a n -- )
   OVER 8 + @ $10000 U< IF -263 THROW THEN  ROT 12 LSHIFT OVER U< IF -271 THROW THEN
   2 PICK BLOCKS-PUT ." installed from block " U. ." on: a reset boots it" CR ;
+FORTH-WORDLIST CURRENT !
+: RECEIVE ( u -- )  RX-IMAGE (RECEIVE) ;   // what the PC sends, without the header, into the blocks u, u + 1 ..
+: INSTALL ( -- )  BOOT-ROOM RX-IMAGE (INSTALL) ;   // a program for the boot loader, with its header, into the range BOOT
 
 // ================================================================ fonts
 COMPUTER-WORDLIST CURRENT !

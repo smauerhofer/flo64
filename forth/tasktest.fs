@@ -28,7 +28,8 @@ T{ EMPTY LARGEST -> ALL }T
 // ---------------------------------------------------------------- tasks: a millisecond has 5000 ticks here
 T{ UP@ STATUS @ LINK @ UP@ = MS-LEFT @ TASK-XT @ -> OPERATOR 1 -1 0 0 }T   T{ PAUSE 1 2 PAUSE -> 1 2 }T   T{ CPU-HZ -> 5000000 }T
 : ELAPSED ( xt -- ticks )  CYCLES >R EXECUTE CYCLES R> - ;   : MS5 5 MS ;   : MS0 0 MS -3 MS ;
-T{ 1 MS ' MS5 ELAPSED 23000 27000 WITHIN ' MS0 ELAPSED 4000 U< -> -1 -1 }T   T{ 1 MS MILLIS @ 3 MS MILLIS @ SWAP - -> 3 }T
+: MS1-5 ( -- ticks )  1 MS ['] MS5 ELAPSED ;   // compiled: how long the interpreter searches does not count
+T{ MS1-5 23000 27000 WITHIN ' MS0 ELAPSED 4000 U< -> -1 -1 }T   T{ 1 MS MILLIS @ 3 MS MILLIS @ SWAP - -> 3 }T
 TASK ONE   TASK TWO   TERMINAL THREE   VARIABLE N1   VARIABLE N2   VARIABLE SEEN
 T{ ONE STATUS HIS @ ONE BASE HIS @ ONE 31 AND LINK @ THREE = THREE LINK HIS @ TWO = ONE LINK HIS @ OPERATOR = -> 0 10 0 -1 -1 -1 }T
 T{ ONE TASK-XT HIS @ -> ' ONE }T   T{ THREE DP 56 - HIS @ THREE - -> 1024 }T
@@ -44,7 +45,7 @@ T{ TWICE 0 N1 ! 0 N2 ! 60 SUM FILLED 200 PAUSES N1 @ N2 @ BASE @ ONE BASE HIS @ 
 : CATCHER  ONE ACTIVATE BEGIN ['] MIXED CATCH N1 ! PAUSE AGAIN ;
 T{ HANDLER @ CATCHER PAUSE ' MIXED CATCH PAUSE N1 @ ROT HANDLER @ = -> 5 5 -1 }T
 // MS in tasks: they sleep at the same time; woken too early they sleep on
-: EVERY  ONE ACTIVATE 0 N1 ! BEGIN 2 MS 1 N1 +! AGAIN ;   T{ EVERY 11 MS N1 @ -> 5 }T
+: EVERY  ONE ACTIVATE 0 N1 ! BEGIN 2 MS 1 N1 +! AGAIN ;   : EVERY11 ( -- n )  1 MS EVERY 11 MS N1 @ ;   T{ EVERY11 -> 5 }T
 : LONG1  TWO ACTIVATE 0 N2 ! MILLIS @ 8 MS MILLIS @ SWAP - N2 ! ;   T{ 1 MS LONG1 2 MS TWO WAKE 2 MS N2 @ 8 MS N2 @ -> 0 8 }T
 T{ LONG1 2 MS TWO SLEEP 10 MS N2 @ TWO WAKE PAUSE PAUSE N2 @ 0<> -> 0 -1 }T   T{ ONE HALT PAUSE -> }T
 // errors in a task: it stops, the others go on

@@ -384,6 +384,8 @@ flo32's (`reference.md` there), plus those named above.
 | `mouse.fs` | the mouse and its pointer: `mouse.md` |
 | `devices.fs` | UART1 to 8, SPI, I2C, the timers, the interrupt inputs, the clock: `devices.md` |
 | `net.fs` | Ethernet, ARP, IP, ping, UDP, DHCP: `net.md` |
+| `inet.fs` | names, the time, files from the PC, TCP: `net.md` |
+| `netsend.py`, `netsendcheck.py` | a file to the board over the network (`make netblocks`, `make netinstall`); its test |
 | `float.fs`, `perf.fs` | the floats, `PERF`: `float.md` |
 | `tasks.fs` | the FORTH heap, the tasks, `MS` |
 | `screen.fs`, `keyboard.fs` | the screen's words that need no speed; characters from the USB keyboard |
@@ -401,7 +403,7 @@ flo32's (`reference.md` there), plus those named above.
 | `soundtest.fs`, `playtest.fs` | the tests of the sound and of `PLAY`; `test.py` compares each sample that goes out |
 | `mousetest.fs`, `mousetyped.txt` | the tests of the mouse, and of the editor with it; what is typed and moved behind them |
 | `devtest.fs` | the tests of the devices; what is connected to them is in `forth_tb.v` |
-| `nettest.fs` | the tests of the network, with frames that `test.py` makes and reads |
+| `nettest.fs`, `inettest.fs` | the tests of the network, with frames that `test.py` makes and reads |
 | `floattest.fs` | the tests of the floats and of `PERF`; behind them `build/floatcheck.fs`, and in another image `build/funccheck.fs`, both made by `test.py`: numbers and the exact results |
 | `test.fs`, `typed.txt` | the tests: in the image, only for the simulation; and what is typed at the prompt, with the answers |
 | `tester.fs` | `T{ .. -> .. }T`, and `CHECKED` for the checks that `test.py` makes |
@@ -424,15 +426,15 @@ words after it into another list, `.threads SYSTEM` lays down the 32 cells of a 
 **The test** runs the whole computer with Verilator, as `make test` in `../computer`. The tests are FORTH text in the image,
 not typed over the serial port: a character there takes 4,400 ticks. The kernel answers on UART0 with the number of errors, and the test bench
 reads it. flo32 needed 0.3 s at 42 MHz to compile its own FORTH sources, 13 million ticks; the computer's test program had
-0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are twenty
-images, nine at a time (`SIDE=9`): 25 to 49 million ticks each (the bench stops at 60), 20 to 25 minutes together.
+0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are 21
+images, nine at a time (`SIDE=9`): 25 to 52 million ticks each (the bench stops at 60), about 26 minutes together.
 
 **No bitstream**, until the board is there.
 
 ## The core, as it is built
 
-`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs`, `blocks.fs`, `editor.fs`, `float.fs`, `perf.fs`, `graphics.fs`, `sound.fs`, `mouse.fs`, `devices.fs` and `net.fs`, 169 KB, and `source/file.fb`: 1541 words. `make test` boots the kernel from a card on the simulated computer: 2634 tests (`T{ 3 4 + -> 7 }T`) and
-126 typed lines, 0 wrong (2026-12-28). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
+`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs`, `blocks.fs`, `editor.fs`, `float.fs`, `perf.fs`, `graphics.fs`, `sound.fs`, `mouse.fs`, `devices.fs`, `net.fs` and `inet.fs`, 187 KB, and `source/file.fb`: 1631 words. `make test` boots the kernel from a card on the simulated computer: 2667 tests (`T{ 3 4 + -> 7 }T`) and
+126 typed lines, 0 wrong (2026-12-29). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
 Where it differs from flo32, or from the plan above:
 
 - `NUMBER?` ( a n -- 0 | x 1 | lo hi 2 ) gives how many cells the number has; flo32: -1 for one.

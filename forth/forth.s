@@ -4904,6 +4904,7 @@ blocks_text:
         .incbin "blocks.fs"
         .incbin "devices.fs"
         .incbin "net.fs"
+        .incbin "inet.fs"
         .incbin "editor.fs"
 blocks_end:
 .ifdef TEST
@@ -4962,6 +4963,10 @@ test_text:
         .incbin "build/netframes.fs"
         .incbin "nettest.fs"
 .else
+.ifdef INETTEST
+        .incbin "build/inetframes.fs"
+        .incbin "inettest.fs"
+.else
 .ifdef DEVTEST
         .incbin "devtest.fs"
 .else
@@ -4979,6 +4984,7 @@ test_text:
         .incbin "dirtest.fs"
 .else
         .incbin "test.fs"
+.endif
 .endif
 .endif
 .endif

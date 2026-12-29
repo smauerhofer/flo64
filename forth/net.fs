@@ -12,7 +12,10 @@ SYSTEM-WORDLIST CURRENT !
 : MAC@ ( a -- mac )  DUP BH@ 32 LSHIFT SWAP 2 + BW@ OR ;   // the 48 bits of an address of the hardware
 : MAC! ( mac a -- )  OVER 32 RSHIFT OVER BH! 2 + BW! ;
 : SUM16 ( a n sum -- sum' )   // the internet checksum's sum; a even, and a multiple of 4 is best
-  >R OVER 2 AND 0= IF BEGIN DUP 3 > WHILE OVER W@ R> + >R 4 - SWAP 4 + SWAP REPEAT THEN
+  >R OVER 2 AND 0= IF
+    OVER 4 AND OVER 3 > AND IF OVER W@ R> + >R 4 /STRING THEN
+    BEGIN DUP 7 > WHILE OVER @ DUP $FFFFFFFF AND SWAP 32 RSHIFT + R> + >R 8 /STRING REPEAT
+    DUP 3 > OVER 8 < AND IF OVER W@ R> + >R 4 /STRING THEN THEN
   BEGIN DUP 1 > WHILE OVER H@ R> + >R 2 - SWAP 2 + SWAP REPEAT  IF C@ ELSE DROP 0 THEN R> + ;
 : FOLD ( sum -- u )  BEGIN DUP 16 RSHIFT ?DUP WHILE SWAP $FFFF AND + REPEAT ;   // to 16 bits; $FFFF: a sum with its checksum is right
 
@@ -29,6 +32,7 @@ VARIABLE MY-MAC   // the address of our hardware; 0: NET-ON makes one from the c
 VARIABLE MY-IP   // 0: none yet
 VARIABLE MY-MASK
 VARIABLE MY-GATEWAY
+VARIABLE MY-DNS   // who knows the names (inet.fs)
 : NETWORK ( -- task )  NET-TASK @ ;
 SYSTEM-WORDLIST CURRENT !
 : ETH-CLOCK? ( -- f )  ETH 4 + W@ 16 AND 0<> ;   // the module is there
@@ -104,15 +108,16 @@ VARIABLE PING-TIME
 CREATE SOCKETS 512 ALLOT   SOCKETS 512 ERASE   // 8 of 64 bytes
 : SOCKET ( port -- s | 0 )  8 0 DO SOCKETS I 6 LSHIFT + 2DUP @ = IF NIP UNLOOP EXIT THEN DROP LOOP DROP 0 ;
 : DATAGRAM ( s k -- a )  7 AND 1536 * SWAP 8 + @ + ;
-: PSEUDO ( b n -- sum )   // of the addresses in the frame b, and UDP's number and length n
-  SWAB $1100 + SWAP 28 + 8 ROT SUM16 ;
+: PSEUDO ( b n proto -- sum )   // of the addresses in the frame b, the protocol and the length n
+  8 LSHIFT SWAP SWAB + SWAP 28 + 8 ROT SUM16 ;
 : UDP-IN ( -- )
   IP-LEN @ 8 < IF EXIT THEN  IP-DATA @ 4 + BH@ DUP 8 IP-LEN @ 1+ WITHIN 0= IF DROP EXIT THEN   ( n )
-  IP-DATA @ 6 + H@ IF IP-DATA @ OVER RXB OVER PSEUDO SUM16 FOLD $FFFF <> IF DROP EXIT THEN THEN
+  IP-DATA @ 6 + H@ IF IP-DATA @ OVER RXB OVER 17 PSEUDO SUM16 FOLD $FFFF <> IF DROP EXIT THEN THEN
   8 -  IP-DATA @ 2 + BH@ DUP 0= IF 2DROP EXIT THEN  SOCKET DUP 0= IF 2DROP EXIT THEN   ( n s )
   DUP 16 + @ OVER 24 + @ - 7 > IF 1 SWAP 32 + +! DROP EXIT THEN
   DUP >R DUP 16 + @ DATAGRAM  2DUP !  RXB 28 + BW@ OVER 8 + !  IP-DATA @ BH@ OVER 16 + !
   24 + SWAP IP-DATA @ 8 + -ROT MOVE  1 R> 16 + +! ;
+VARIABLE 'TCP-IN   0 'TCP-IN !   // inet.fs
 : IP-IN ( -- )
   RX-LEN @ 34 < RXB 16 + C@ 4 RSHIFT 4 <> OR IF EXIT THEN
   RXB 16 + C@ 15 AND 2 LSHIFT  RXB 18 + BH@   ( header's length, packet's )
@@ -120,7 +125,7 @@ CREATE SOCKETS 512 ALLOT   SOCKETS 512 ERASE   // 8 of 64 bytes
   RXB 16 + 2 PICK 0 SUM16 FOLD $FFFF <>  RXB 22 + BH@ $3FFF AND OR IF 2DROP EXIT THEN   // damaged, or a fragment
   OVER - IP-LEN !  RXB 16 + + IP-DATA !
   RXB 32 + BW@ DUP MY-IP @ = SWAP TO-ALL? OR MY-IP @ 0= OR 0= IF EXIT THEN
-  RXB 25 + C@ DUP 1 = IF DROP ICMP-IN ELSE 17 = IF UDP-IN THEN THEN ;
+  RXB 25 + C@ DUP 1 = IF DROP ICMP-IN ELSE DUP 17 = IF DROP UDP-IN ELSE 6 = IF 'TCP-IN @ ?DUP IF EXECUTE THEN THEN THEN THEN ;
 : FRAME-IN ( -- )  RX-LEN @ 1514 > IF EXIT THEN  RXB 14 + BH@ DUP $806 = IF DROP ARP-IN ELSE $800 = IF IP-IN THEN THEN ;
 : SERVES ( -- )  NETWORK ACTIVATE
   BEGIN  BEGIN ETH-TAKE DUP RX-LEN ! WHILE FRAME-IN PAUSE REPEAT  6 IRQ-ON 6 EVENT DUP EV-WAIT EV-NONE  AGAIN ;
@@ -144,7 +149,7 @@ COMPUTER-WORDLIST CURRENT !
   U-MAC ! U-PORT ! U-IP ! U-N !   // from here on without a PAUSE
   TXB 44 + U-N @ MOVE  R> @ TXB 36 + BH!  U-PORT @ TXB 38 + BH!  U-N @ 8 + TXB 40 + BH!  0 TXB 42 + H!
   MY-IP @ TXB 28 + BW!  U-IP @ TXB 32 + BW!
-  TXB 36 + U-N @ 8 + TXB OVER PSEUDO SUM16 FOLD INVERT $FFFF AND ?DUP 0= IF $FFFF THEN TXB 42 + H!
+  TXB 36 + U-N @ 8 + TXB OVER 17 PSEUDO SUM16 FOLD INVERT $FFFF AND ?DUP 0= IF $FFFF THEN TXB 42 + H!
   U-MAC @ U-IP @ 17 U-N @ 8 + IP-OUT -1 ;
 : UDP-RECEIVE ( a n ms s -- ip port n' -1 | 0 )   // the next datagram, n bytes of it at most; 0: none within ms milliseconds
   SWAP MILLIS @ BEGIN 2 PICK UDP? 0= WHILE 2DUP SWAP LATE? IF 2DROP DROP 2DROP 0 EXIT THEN 1 MS REPEAT 2DROP   ( a n s )
@@ -179,7 +184,7 @@ COMPUTER-WORDLIST CURRENT !
   4 0 DO CR DUP .IP DUP 1000 PING? IF ." : " . ." us" ELSE ."  does not answer" THEN 100 MS LOOP DROP CR ;
 : .NET ( -- )
   CR ." MAC " BASE @ HEX MY-MAC @ 0 <# # # # # # # # # # # # # #> TYPE BASE !
-  ." , IP " MY-IP @ .IP ." , mask " MY-MASK @ .IP ." , gateway " MY-GATEWAY @ .IP
+  ." , IP " MY-IP @ .IP ." , mask " MY-MASK @ .IP ." , gateway " MY-GATEWAY @ .IP ." , DNS " MY-DNS @ .IP
   CR ETH-CLOCK? IF LINK? IF ETH W@ 4 AND IF ." 100" ELSE ." 10" THEN ."  Mbit/s" ELSE ." no link" THEN ELSE ." no module" THEN
   ." , frames lost: " ETH 32 + W@ . ." damaged: " ETH 36 + W@ . CR ;
 
@@ -194,7 +199,7 @@ VARIABLE DH-END   // where the next option goes
 : DH-NEW ( type -- )   // 1 who gives addresses? 3 I take this one
   DH 600 ERASE  $1010600 DH BW!  DH-ID @ DH 4 + BW!  $8000 DH 10 + BH!   // the answer to all: we have no address yet
   MY-MAC @ DH 28 + MAC!  $63825363 DH 236 + BW!  DH 240 + DH-END !  53 DH, 1 DH, DH, ;
-: DH-OUT ( s -- )  55 DH, 2 DH, 1 DH, 3 DH, 255 DH,  >R DH 300 $FFFFFFFF 67 R> UDP-SEND DROP ;
+: DH-OUT ( s -- )  55 DH, 3 DH, 1 DH, 3 DH, 6 DH, 255 DH,  >R DH 300 $FFFFFFFF 67 R> UDP-SEND DROP ;
 : DH-OPTION ( code -- a | 0 )   // the bytes of an option of the message that came
   DH DH-LEN @ + >R  DH 240 + BEGIN DUP 1+ R@ < WHILE   ( code a )
     DUP C@ 255 = IF R> DROP 2DROP 0 EXIT THEN
@@ -212,7 +217,7 @@ VARIABLE DH-END   // where the next option goes
   CYCLES $FFFFFFFF AND DH-ID !
   1 DH-NEW DUP DH-OUT  2 OVER DH-WAIT 0= IF DROP 0 EXIT THEN
   DH 16 + BW@ 54 DH-NUMBER  3 DH-NEW 54 DH-IP, 50 DH-IP,  DUP DH-OUT
-  5 SWAP DH-WAIT DUP IF DH 16 + BW@ 1 DH-NUMBER 3 DH-NUMBER MY-IP! THEN ;
+  5 SWAP DH-WAIT DUP IF DH 16 + BW@ 1 DH-NUMBER 3 DH-NUMBER MY-IP!  6 DH-NUMBER ?DUP IF MY-DNS ! THEN THEN ;
 COMPUTER-WORDLIST CURRENT !
 : DHCP ( -- f )   // our address, mask and gateway from the net's DHCP server; four tries
   MY-IP @ MY-MASK @ MY-GATEWAY @  0 0 0 MY-IP!  68 UDP-OPEN
