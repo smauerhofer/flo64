@@ -1,13 +1,13 @@
 # The apps
 
-Thirteen programs from the flo32, as source blocks in `source/`, and the vocabulary they share. Each goes onto the card once and starts
+Fourteen programs from the flo32 and an editor, as source blocks in `source/`, and the vocabulary they share. Each goes onto the card once and starts
 with one LOAD:
 
     make blocks FB=source/invaders.fb FIRST=1100 PORT=COM4
     on the board:   1100 RECEIVE      (once: the blocks stay on the card)
                     1100 LOAD         (loads it and starts it)
 
-**First [flo32.fb](source/flo32.fb), at block 1080**: flo32's screen. All of them but the PWM module and Scheme LOAD it by themselves, from that place.
+**First [flo32.fb](source/flo32.fb), at block 1080**: flo32's screen. All of them but the PWM module, Scheme, LCARS and LEDIT LOAD it by themselves, from that place.
 
 | block | file | what | its word |
 |---|---|---|---|
@@ -23,6 +23,8 @@ with one LOAD:
 | 1800 | `swarm.fb` | Star Swarm | `SWARM` |
 | 1900 | `pwm.fb` | a PCA9685 module on I2C: 16 PWM outputs, servos | `.PCA`, `SERVO`, `DUTY!` .. |
 | 5000 | `scheme.fb` | Scheme ([scheme.md](scheme.md)) | `SCHEME` |
+| 10000 | `lcars.fb` | LCARS, a GUI with menus, a browser and a console ([lcars.md](lcars.md)) | `LCARS` |
+| 11000 | `ledit.fb` | the block editor in an LCARS frame; loads LCARS | `LEDIT` |
 | 20000 | `entris.fb` | a slideshow: Entris Banking | `ENTRIS` |
 | 21000 | `grenchen.fb` | a slideshow: the city of Grenchen, with photos | `GRENCHEN` |
 
@@ -82,13 +84,14 @@ The shadow blocks 1081, 1083 and 1085 describe them all. What differs from the f
 
     make apps                          the games, the PWM module and Scheme in simulation
     make apps APPS=shows               the demo and the two slideshows
+    make apps APPS=lcars               LCARS; APPS=ledit its editor
     make apps APPS="invaders chess"    some of them; grenchen2 is the second part of a slideshow
 
-Each takes 20 to 25 minutes, SIDE=8 programs side by side.
+Each takes 20 to 30 minutes, SIDE=8 programs side by side.
 
 `apptest.py` loads each app on the simulated computer, plays it with keys held down (the game's own steps, without waiting for the pictures),
 ends it, and loads it a second time. It checks what FORTH answers, that the stack is empty and that no word is unknown. The pictures are
 in `build/app_NAME_n.png`, to look at; the random numbers make them a little different when the program's speed changes.
 
-Tested so (2026-12-28), with the complete kernel: all thirteen, 0 wrong. In the slideshows a wait takes no time then, and two
+Tested so (2026-12-28), with the complete kernel: all of them, 0 wrong (LCARS and LEDIT: `lcars.md`, "Testing"). In the slideshows a wait takes no time then, and two
 things have fewer steps: the figures that count up and the riders of the velodrome. Not tested: a real monitor, keyboard, mouse and card, and how the sounds sound.

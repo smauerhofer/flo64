@@ -1,0 +1,1453 @@
+lcars.fb: LCARS, a GUI for the flo64 FORTH, in source blocks from 10000 (lcars.md), from flo32.
+
+  make blocks FB=source/lcars.fb FIRST=10000 PORT=COM4     then on the board: 10000 RECEIVE, 10000 LOAD (loads and starts)
+
+Frames of bars and elbows (anti-aliased) around one or two panes of text or graphics, in seven layouts; menus in the vertical bars; three
+pop-ups; a FORTH console in a pane. Keyboard and mouse alike. Its words are in the vocabulary GUI, LCARS itself in FORTH.
+
+@block title="LCARS GUI" type=app
+// LCARS: a GUI for the flo64 FORTH. 10000 LOAD loads it and starts it,
+// LCARS starts it again. Its words are in the vocabulary GUI.
+[DEFINED] LCARS [IF] LCARS \\S [THEN]     // loaded: only started
+DECIMAL
+[UNDEFINED] FILE [IF] .( LCARS needs FILE: make system) ABORT [THEN]
+VOCABULARY GUI
+ALSO FILE  ALSO SYSTEM  ALSO GUI DEFINITIONS   // FILE: for BROWSE
+
+// the colours: 8 of them, each in 8 shades (palette 16 .. 79)
+0 CONSTANT ORANGE   1 CONSTANT LAVENDER   2 CONSTANT PINK
+3 CONSTANT MINT     4 CONSTANT PEACH      5 CONSTANT BLUE
+6 CONSTANT RED      7 CONSTANT YELLOW
+CREATE G-RGB  $FF9C40 , $AA99EE , $EE88AA , $88DDBB ,
+              $FFCC99 , $6688EE , $DD4444 , $FFDD66 ,
+80 CONSTANT BLACK       // a black that covers the text; 0 does not
+
+// the geometry: bars, elbows (pixels)
+12 CONSTANT H-H         // a horizontal bar's height
+12 CONSTANT E-RI        // an elbow's inner radius
+128 CONSTANT SLOT-W     // the status's place in a bar (16 characters)
+VARIABLE V-W            // the vertical bars' width: 8 x + 4, >= 20
+
+// the state of the GUI
+VARIABLE GUI-ON         // TRUE while it runs (it does not start twice)
+VARIABLE G-LAYOUT       // the layout: 0 .. 6
+VARIABLE CUR            // the screen shown (its record)
+VARIABLE SEL            // the menu item selected (of all shown)
+VARIABLE G-LEAVE        // the screen is left
+VARIABLE G-QUIT         // all screens are left (an app to load)
+VARIABLE G-RUN          // the app's first block, LOADed after it
+VARIABLE #PANES         // panes in the layout: 1 or 2
+VARIABLE G-TICK         // EVENT runs it while it waits (0: none)
+
+: UP8 ( n -- n' )  7 + -8 AND ;      // to a multiple of 8, up
+: DN8 ( n -- n' )  -8 AND ;          // down
+: NOTHING ( -- ) ;
+@shadow
+The first line guards the app: when LCARS is there already (the app
+is loaded), a second LOAD only starts it (\\S: no more of the LOAD).
+
+LCARS GUI: block 10000 starts it, LOAD goes on with 10002, 10004, ...;
+the last block starts the GUI (LCARS).
+
+VOCABULARY GUI: all its words; LCARS (in FORTH) starts it.
+
+The colours are numbers 0 .. 7 (ORANGE .. YELLOW); G-RGB their
+RGB. The GUI puts each into the palette in 8 shades, 16 + 8 c + s
+(s 0 .. 7, 7 the full colour), for the anti-aliasing against black;
+the start's colours go back when it ends.
+
+H-H      a horizontal bar is 12 high, its text 8 with 2 above, 2 below
+E-RI     the inner radius of an elbow (its outer one: as wide as the
+         bar, at most H-H + E-RI)
+SLOT-W   the room for the status in a bar: 16 characters
+V-W      the width of the vertical bars: 8 x + 4 for labels of x
+         characters (2 pixels each side), at least 20
+GUI-ON   TRUE while the GUI runs
+BLACK    the palette's black: with 8 bits a pixel the colour 0 is
+         transparent, and the characters below it would show
+G-TICK   an xt EVENT runs while it waits (SYSTEM: the clock and the
+         temperature each second); 0 none. A new page of pane 0 ends
+         it (P-PAGE, P-GRAPHIC)
+G-QUIT   all screens are left at once, without drawing them again
+G-RUN    the first block of an app LOADed when the GUI has ended
+         (BROWSE), 0 none
+The vocabulary FILE (the directories, from the card: COLD loads it)
+must be there.
+G-LAYOUT 0 single, 1 stacked, 2 open, 3 mirrored, 4 paired, 5 side,
+         6 closed
+CUR      the screen shown: a record (SCREEN)
+SEL      the menu item selected: 0 .. of all items shown
+UP8 DN8  ( n -- n' ) to a multiple of 8 up, down
+
+@block title="LCARS: palette, text in bars" type=part
+// the palette: 16 + 8 c + s, the colour c in shade s (0 .. 7)
+: SHADE ( c level -- n )   // level 0 .. 8 (0: black)
+    ?DUP IF 1- SWAP 8 * + 16 + ELSE DROP BLACK THEN ;
+: FULL ( c -- n )  8 SHADE ;
+: SCALE ( rgb l -- rgb' )   // the colour at l/8
+    >R  DUP $FF00FF AND R@ * 3 RSHIFT $FF00FF AND
+    SWAP $FF00 AND R> * 3 RSHIFT $FF00 AND  OR ;
+: G-PALETTE ( -- )
+    0 BLACK PAL!
+    8 0 DO  8 0 DO
+        J CELLS G-RGB + @  I 1+ SCALE  J 8 * I + 16 + PAL!
+    LOOP LOOP ;
+: PAL-RESTORE ( -- )   // the start's colours again
+    BLACK 1+ 16 DO I START-COLOUR I PAL! LOOP ;
+
+// text drawn into the pixels (the bars are graphics)
+4 CONSTANT L-FONT       // the LCARS font: font 4
+: L-TYPE ( a n x y ink -- )   // only the ink; ink: a palette number
+    G-FONT @ >R  L-FONT G-FONT !  G-TYPE  R> G-FONT ! ;
+: ON-PAPER ( a n x y ink paper -- )   // 8 high
+    4 PICK 0= IF 2DROP 2DROP 2DROP EXIT THEN
+    >R >R  2DUP 4 PICK 8 * 8  R> R> SWAP >R  G-RECT  R> L-TYPE ;
+: GAP-TEXT ( a n x y c -- )  FULL BLACK ON-PAPER ;  // c on black
+: BAR-TEXT ( a n x y c -- )  BLACK SWAP FULL ON-PAPER ; // in a bar
+
+: P-HLINE ( x0 x1 y n -- )  >R TUCK R> P-LINE ;
+: P-VLINE ( x y0 y1 n -- )  >R >R OVER R> R> P-LINE ;
+// a character's place shows text, or the graphics over it
+: T-XY ( col row -- )  0 -ROT LAYER-XY ;
+: G-XY ( col row -- )  2 -ROT LAYER-XY ;
+@shadow
+SHADE    ( c level -- n ) the palette's number of colour c at
+         level/8 of its brightness (level 0: BLACK)
+FULL     ( c -- n ) colour c itself
+SCALE    ( rgb l -- rgb' ) an RGB colour at l/8
+G-PALETTE  ( -- ) the 64 shades into the palette (16 .. 79), BLACK
+PAL-RESTORE ( -- ) the same entries as the computer starts with
+
+L-FONT   4: the LCARS font, which the computer starts with in font 4
+         (tall narrow capitals like the screens' type, the small
+         letters small capitals)
+The bars are graphics, so their text is drawn into the pixels: the
+kernel's G-TYPE does it, with the blitter.
+L-TYPE   ( a n x y ink -- ) text with its top left corner at x y, 8
+         pixels a character: only the letters
+ON-PAPER ( a n x y ink paper -- ) the same on a rectangle; ink and
+         paper are the palette's numbers
+GAP-TEXT ( a n x y c -- ) text in colour c on black (a pop-up's,
+         a graphics pane's)
+BAR-TEXT ( a n x y c -- ) black text on colour c: inside a bar (the
+         bar 12 high, the text 2 below its top: 2 pixels each side)
+P-HLINE  ( x0 x1 y n -- )  P-VLINE ( x y0 y1 n -- ) lines
+T-XY G-XY  ( col row -- ) that place shows its character, or the
+         graphics. The character stays in the text memory; the
+         graphics hide it, as their pixels are not 0 (BLACK)
+
+@block title="LCARS: anti-aliased corners" type=part
+// a quarter of a disc or of a ring, smooth: each pixel's 16 points
+VARIABLE Q-R    // the radius
+VARIABLE Q-IN   // the inner radius of a ring (0: a disc)
+VARIABLE Q-DIR  // round towards: 0 top left, 1 top right, 2 bottom
+                // left, 3 bottom right (bit 0 right, bit 1 bottom)
+VARIABLE Q-INV  // TRUE: what is left of the square (a fillet)
+VARIABLE Q-COL  // the colour (0 .. 7)
+: COVER ( i j -- n )   // points of pixel i j in the ring: 0 .. 16
+    Q-R @ SWAP -  SWAP Q-R @ SWAP -          ( v u ) // from the centre
+    2DUP 1- DUP * SWAP 1- DUP * +                   ( v u nearest )
+    DUP Q-R @ DUP * < 0= IF 2DROP DROP 0 EXIT THEN
+    Q-IN @ DUP * < 0= IF
+        2DUP DUP * SWAP DUP * +  Q-R @ DUP * <= IF 2DROP 16 EXIT THEN
+    THEN
+    0  4 0 DO 4 0 DO
+        OVER 8 * I 2* 1+ - DUP *  3 PICK 8 * J 2* 1+ - DUP *  +
+        DUP  Q-R @ DUP * 64 * <=  SWAP  Q-IN @ DUP * 64 * >  AND
+        IF 1+ THEN
+    LOOP LOOP NIP NIP ;
+: Q-PIXEL ( x y i j -- )   // pixel x y, the square's i j
+    COVER  Q-INV @ IF 16 SWAP - THEN  1+ 2/  Q-COL @ SWAP SHADE  P! ;
+: FLIP ( i bit -- i' )  Q-DIR @ AND IF Q-R @ 1- SWAP - THEN ;
+: QUAD ( x y r -- )   // the square r x r at x y
+    Q-R !
+    Q-R @ 0 ?DO  Q-R @ 0 ?DO
+        OVER I +  OVER J +  I 1 FLIP  J 2 FLIP  Q-PIXEL
+    LOOP LOOP 2DROP ;
+: CORNERS ( x y w h r -- )   // the four corners of a box
+    >R
+    0 Q-DIR !  3 PICK 3 PICK R@ QUAD
+    1 Q-DIR !  3 PICK 2 PICK + R@ -  3 PICK  R@ QUAD
+    2 Q-DIR !  3 PICK  3 PICK 2 PICK + R@ -  R@ QUAD
+    3 Q-DIR !  3 PICK 2 PICK + R@ -  3 PICK 2 PICK + R@ -  R@ QUAD
+    R> DROP 2DROP 2DROP ;
+: Q-DISC ( -- )  FALSE Q-INV !  0 Q-IN ! ;    // discs from now on
+: RBOX ( x y w h r -- )   // a box in Q-COL with round corners
+    Q-DISC  >R
+    3 PICK R@ +  3 PICK  3 PICK R@ 2* -  3 PICK  Q-COL @ FULL G-RECT
+    3 PICK  3 PICK R@ +  R@  3 PICK R@ 2* -  Q-COL @ FULL G-RECT
+    3 PICK 2 PICK + R@ -  3 PICK R@ +  R@  3 PICK R@ 2* -
+    Q-COL @ FULL G-RECT
+    R> CORNERS ;
+: RING ( x y w h c -- )   // a box's edge (2 wide, round), black inside
+    Q-COL !  2OVER 2OVER Q-COL @ FULL G-RECT
+    2OVER 2 + SWAP 2 + SWAP 2OVER 4 - SWAP 4 - SWAP BLACK G-RECT
+    Q-DISC  6 Q-IN !  8 CORNERS  0 Q-IN ! ;
+@shadow
+The round shapes are drawn a pixel at a time: COVER counts which of
+16 points of the pixel (4 x 4, at the centres of its sixteenths) lie
+in the disc (or ring) around the corner of the square, 0 .. 16; half
+of that is the shade of the colour (0 .. 8): the edge is smooth on
+the black background (a fillet, Q-INV, takes the rest: 16 - n).
+
+COVER    ( i j -- n ) of pixel i j of a square of Q-R, the centre at
+         its corner Q-R Q-R: the points within Q-R and beyond Q-IN.
+         Most pixels lie wholly inside or outside; their nearest and
+         farthest corner say so, only the others are counted
+Q-PIXEL  ( x y i j -- ) pixel x y in its shade of Q-COL
+FLIP     ( i bit -- i' ) mirrored when Q-DIR has the bit
+QUAD     ( x y r -- ) the square of r at x y: a quarter disc round
+         towards Q-DIR (or the fillet with Q-INV)
+CORNERS  ( x y w h r -- ) QUAD at the four corners of a box
+Q-DISC   ( -- ) quarter discs (no fillet, no ring)
+RBOX     ( x y w h r -- ) a filled box with round corners, Q-COL
+RING     ( x y w h c -- ) a box's edge, 2 pixels, its corners
+         round (radius 8 outside, 6 inside), black inside
+
+@block title="LCARS: bars, elbows" type=part
+// the bars and the elbows (colours 0 .. 7)
+: RECT ( x y w h c -- )  FULL G-RECT ;
+: SEG ( x y w h -- )  BLACK G-RECT ;           // a black line in a bar
+: BAR ( x y w c -- )  >R H-H R> RECT ;     // a horizontal bar
+: VBAR ( x y h c -- )  >R V-W @ SWAP R> RECT ;   // a vertical one
+: CAP ( x y right? c -- )   // a round end: half a disc, 6 x 12
+    Q-COL !  1 AND Q-DIR !  Q-DISC
+    2DUP 6 QUAD  Q-DIR @ 2 OR Q-DIR !  6 + 6 QUAD ;
+: RBAR ( x y w c -- )   // a bar with a round right end
+    >R  6 -  2 PICK 2 PICK 2 PICK R@ BAR  ROT + SWAP  TRUE R> CAP ;
+: LBAR ( x y w c -- )   // a bar with a round left end
+    >R  2 PICK 2 PICK FALSE R@ CAP
+    6 - SWAP ROT 6 + SWAP ROT R> BAR ;
+
+// an elbow: a vertical bar (V-W) turning into a horizontal one (H-H)
+// in a box of BW x BH; the box at x y, its round corner at Q-DIR
+VARIABLE EX  VARIABLE EY  VARIABLE E-RO
+: BW ( -- n )  V-W @ E-RI + ;
+: BH ( -- n )  H-H E-RI + ;
+: E-AT ( u v w h -- x y w h )   // a box in the elbow, mirrored
+    2SWAP
+    Q-DIR @ 2 AND IF BH SWAP - 2 PICK - THEN EY @ +  SWAP
+    Q-DIR @ 1 AND IF BW SWAP - 3 PICK - THEN EX @ +  SWAP 2SWAP ;
+: E-RECT ( u v w h -- )
+    DUP 0> 2 PICK 0> AND IF E-AT Q-COL @ RECT ELSE 2DROP 2DROP THEN ;
+: E-QUAD ( u v r -- )  DUP >R DUP E-AT 2DROP R> QUAD ;
+: ELBOW ( x y dir c -- )
+    Q-COL ! Q-DIR ! EY ! EX !
+    V-W @ BH MIN E-RO !
+    E-RO @ 0  BW E-RO @ -  H-H  E-RECT
+    0 E-RO @  V-W @  BH E-RO @ -  E-RECT
+    E-RO @ H-H  V-W @ E-RO @ -  E-RO @ H-H -  E-RECT
+    Q-DISC  0 0 E-RO @ E-QUAD
+    TRUE Q-INV !  V-W @ H-H E-RI E-QUAD ;
+@shadow
+RECT     ( x y w h c -- ) a filled box in colour c (0 .. 7)
+SEG      ( x y w h -- ) a black box: the lines that cut a bar
+BAR      ( x y w c -- ) a horizontal bar, H-H high
+VBAR     ( x y h c -- ) a vertical bar, V-W wide
+CAP      ( x y right? c -- ) a round end, 6 wide, 12 high, at x y:
+         the right end of a bar (TRUE) or its left end
+RBAR     ( x y w c -- ) a bar of w (its round end included) with a
+         round right end; LBAR the same with a round left end
+
+An elbow joins a vertical bar (V-W wide) and a horizontal bar (H-H
+high) in a box BW x BH (V-W + E-RI, H-H + E-RI). Its outer corner is
+round with E-RO (V-W, at most BH), its inner one with E-RI (a fillet).
+Q-DIR is the outer corner: 0 top left (the bars go down and right),
+1 top right, 2 bottom left, 3 bottom right.
+E-AT     ( u v w h -- x y w h ) a box in the elbow's own coordinates
+         (as if top left) on the screen, mirrored by Q-DIR
+E-RECT   ( u v w h -- ) such a box filled (nothing when empty)
+E-QUAD   ( u v r -- ) a QUAD there
+ELBOW    ( x y dir c -- ) the elbow in the box at x y (its top left
+         corner), whichever way it turns
+
+@block title="LCARS: hot areas, under pop-ups" type=part
+// hot areas: where a click means something (code 0 .. 255)
+32 CONSTANT #HOTS
+CREATE HOTS  #HOTS 5 * CELLS ALLOT
+VARIABLE HOTS#
+: HOT+ ( x y w h code -- )
+    HOTS# @ #HOTS < IF
+        HOTS# @ 5 * CELLS HOTS +  >R
+        R@ 4 CELLS + !  R@ 3 CELLS + !  R@ 2 CELLS + !  R@ CELL+ !
+        R> !  1 HOTS# +!
+    ELSE 2DROP 2DROP DROP THEN ;
+: HOT? ( x y -- code | -1 )   // the newest hot area at x y
+    HOTS# @ BEGIN DUP WHILE 1-
+        DUP 5 * CELLS HOTS + >R
+        2 PICK R@ @ -  R@ 2 CELLS + @ U<
+        2 PICK R@ CELL+ @ -  R@ 3 CELLS + @ U<  AND
+        IF DROP 2DROP R> 4 CELLS + @ EXIT THEN  R> DROP
+    REPEAT DROP 2DROP -1 ;
+
+// blocks of 8 x 8: text or graphics
+VARIABLE BD-XT
+: BLOCKS-DO ( col row cols rows xt -- )   // xt ( col row -- ) each
+    BD-XT !
+    0 ?DO DUP 0 ?DO 2 PICK I +  2 PICK J +  BD-XT @ EXECUTE LOOP LOOP
+    DROP 2DROP ;
+
+// what a pop-up covers: its pixels go onto the second screen, which
+// is not shown; its characters' layers are kept
+CREATE U-LAYERS  4800 ALLOT   VARIABLE U-P   // a byte a character
+VARIABLE U-X  VARIABLE U-Y  VARIABLE U-W  VARIABLE U-H
+: U-BLOCKS ( xt -- )   // xt ( col row -- ) for each of its blocks
+    >R  U-LAYERS U-P !
+    U-X @ 8 /  U-Y @ 8 /  U-W @ 8 /  U-H @ 8 /  R> BLOCKS-DO ;
+: U-KEEP ( col row -- )   // the block's layer kept; then graphics
+    2DUP ROW-ADDR SWAP 4 * + W@  12 RSHIFT 3 AND
+    U-P @ C!  1 U-P +!  G-XY ;
+: U-BACK ( col row -- )  U-P @ C@  1 U-P +!  -ROT LAYER-XY ;
+: U-COPY ( from to -- )   // the area from one screen onto the other
+    CANVAS @ >R  CANVAS !
+    U-X @ U-Y @ U-W @ U-H @ U-X @ U-Y @ G-COPY  R> CANVAS ! ;
+: UNDER-SAVE ( x y w h -- )   // multiples of 8; then graphics
+    U-H ! U-W ! U-Y ! U-X !
+    SCREENS SCREENS 72 + U-COPY  ['] U-KEEP U-BLOCKS ;
+: UNDER-RESTORE ( -- )
+    SCREENS 72 + SCREENS U-COPY  BLIT-WAIT  ['] U-BACK U-BLOCKS ;
+@shadow
+Hot areas: the menu's buttons, the elbows, a pop-up's buttons; a click
+in one is an event (EVENT: $1000 + its code). The newest wins: a
+pop-up's buttons over the menu below it.
+HOT+     ( x y w h code -- ) a hot area (32 at most: more are left
+         out); HOTS# 0 forgets them all
+HOT?     ( x y -- code | -1 ) the code of the hot area at x y, -1
+         none
+
+BLOCKS-DO ( col row cols rows xt -- ) xt ( col row -- ) for every
+         8 x 8 block of the area: T-XY makes them text, G-XY graphics
+
+A pop-up is drawn into the pixels; the blocks it covers become
+graphics. What was there goes back when it closes: the pixels (they
+wait at the same place of the second screen of G-MODE; the blitter
+copies them) and the blocks' layers (a byte each). The text below it
+stays in the text memory all the while; P-PUT keeps a cell's layer,
+so what is written there meanwhile (SYSTEM's clock) shows when the
+pop-up is gone.
+U-BLOCKS ( xt -- ) xt ( col row -- ) for each block of the area, U-P
+         at its byte: U-KEEP, U-BACK
+UNDER-SAVE ( x y w h -- ) keep the area (multiples of 8), make its
+         blocks graphics
+U-COPY   ( from to -- ) SCREENS is the screen shown, SCREENS 72 + the
+         other one
+UNDER-RESTORE ( -- ) the area and its blocks' layers as they were
+
+@block title="LCARS: panes" type=part
+// the panes: text in 8 x 8 cells, or graphics; 2 at most
+CREATE PANES  12 CELLS ALLOT   // col row cols rows x y, of each
+VARIABLE PANE#  VARIABLE P-INK  VARIABLE P-PAPER
+: PANE ( n -- )  PANE# ! ;                 // the pane to write in
+: PF ( n -- a )  CELLS PANE# @ 6 CELLS * + PANES + ;
+: P-COLS ( -- a ) 2 PF ;  : P-ROWS ( -- a ) 3 PF ;
+: P-X ( -- a ) 4 PF ;     : P-Y ( -- a ) 5 PF ;
+: PANE! ( col row cols rows n -- )
+    PANE  3 PF ! 2 PF ! 1 PF ! 0 PF !  0 P-X ! 0 P-Y ! ;
+: P-PX0 ( -- x y )  0 PF @ 8 *  1 PF @ 8 * ;     // in pixels
+: P-PW ( -- w )  P-COLS @ 8 * ;   : P-PH ( -- h )  P-ROWS @ 8 * ;
+: P-INK! ( c -- )  FULL P-INK ! ;
+: P-CELL ( x y -- a )  1 PF @ + ROW-ADDR SWAP 0 PF @ + 4 * + ;
+: P-PEN ( -- x )   // the colours, the LCARS font
+    P-INK @ 24 LSHIFT P-PAPER @ 16 LSHIFT OR  L-FONT 8 LSHIFT OR ;
+: P-PUT ( c x y -- )   // the cell's LAYER stays (a pop-up over it)
+    P-CELL >R  P-PEN OR  R@ W@ $3000 AND OR  R> W! ;
+CREATE T-SURF  9 CELLS ALLOT   // the text as a surface: a cell a pixel
+: ON-TEXT ( .. xt -- )   // a word of the blitter works there
+    CANVAS @ >R  T-SURF CANVAS !  EXECUTE BLIT-WAIT  R> CANVAS ! ;
+: P-BLANKS ( y n -- )   // n rows from y blank
+    >R 0 PF @ SWAP 1 PF @ +  P-COLS @ R>  BL P-PEN OR
+    ['] G-RECT ON-TEXT ;   : P-BLANK ( y -- )  1 P-BLANKS ;
+: P-UNTICK ( -- )  PANE# @ 0= IF 0 G-TICK ! THEN ;  // pane 0 anew
+: P-PAGE ( -- )  P-UNTICK  0 P-ROWS @ P-BLANKS  0 P-X ! 0 P-Y ! ;
+VARIABLE P-SCROLLS   // how often a pane scrolled
+: P-SCROLL ( -- )  1 P-SCROLLS +!   // the rows up one, the last blank
+    T-SURF 0 PF @ 1 PF @ 1+  P-COLS @ P-ROWS @ 1-  0 PF @ 1 PF @
+    ['] G-COPY ON-TEXT  P-ROWS @ 1- P-BLANK ;
+: P-NL ( -- )
+    0 P-X !  P-Y @ 1+ DUP P-ROWS @ < IF P-Y ! ELSE DROP P-SCROLL THEN ;
+: P-EMIT ( c -- )   // as EMIT, into the pane (CR, LF, backspace)
+    DUP 13 = IF DROP 0 P-X ! EXIT THEN
+    DUP 10 = IF DROP P-NL EXIT THEN
+    DUP 8 = IF DROP P-X @ 1- 0 MAX P-X ! EXIT THEN
+    P-X @ P-COLS @ < 0= IF P-NL THEN
+    255 AND DUP BL < IF DROP BL THEN
+    P-X @ P-Y @ P-PUT  1 P-X +! ;
+: P-TYPE ( a n -- )  0 ?DO DUP I + C@ P-EMIT LOOP DROP ;
+: P-CR ( -- )  13 P-EMIT 10 P-EMIT ;
+: P-. ( n -- )  DUP ABS 0 <# #S ROT SIGN #> P-TYPE ;
+: P-AREA ( -- col row cols rows )  0 PF @ 1 PF @ P-COLS @ P-ROWS @ ;
+: P-TEXT ( -- )  P-AREA ['] T-XY BLOCKS-DO  MINT P-INK!  P-PAGE ;
+: P-GRAPHIC ( -- )  P-UNTICK
+    P-AREA ['] G-XY BLOCKS-DO  P-PX0 P-PW P-PH BLACK G-RECT ;
+
+// what FORTH's words print, into the pane: the task's 'EMIT
+VARIABLE E-WAS   // its EMIT before
+: (CAPTURE) ( xt emit-xt -- code )
+    'EMIT @ DUP >R E-WAS !  'EMIT !  CATCH  R> 'EMIT ! ;
+$2001 CONSTANT G-MARK   // hidden in the corner: see SCREEN-OK?
+: SCREEN-OK? ( -- f )   // it is still the GUI's
+    COLUMNS 80 =  G-SHOWN @ 0<> AND  0 ROW-ADDR W@ G-MARK = AND ;
+: C-EMIT ( c -- )  SCREEN-OK? IF P-EMIT EXIT THEN
+    E-WAS @ DUP 'EMIT ! EXECUTE ;
+: CAPTURE ( xt -- code )  ['] C-EMIT (CAPTURE) ;
+@shadow
+A pane is an area of whole 8 x 8 blocks, text or graphics. The words
+P-... work on the pane PANE chose; a text pane has its own cursor and
+scrolls by itself (the screen's text window stays all 60 rows).
+PANE!    ( col row cols rows n -- ) pane n's place (the layouts)
+P-PX0 P-PW P-PH  the pane in pixels: ( -- x y ), ( -- w ), ( -- h )
+P-INK!   ( c -- ) what P-EMIT writes from now on: colour c on black
+P-CELL   ( x y -- a ) the text cell of column x, row y of the pane
+P-PEN    ( -- x ) a cell's colours and font: P-INK << 24, P-PAPER
+         << 16, L-FONT << 8
+P-PUT    ( c x y -- ) a character there, P-INK on P-PAPER (0:
+         black); the cell keeps its LAYER
+T-SURF   the text memory as a surface of 80 x 60 pixels of 32 bits
+         (GUI-SCREEN sets it): so G-RECT fills cells, G-COPY moves
+         them (ON-TEXT)
+P-BLANKS ( y n -- ) n rows from row y blank; P-BLANK one
+P-UNTICK ( -- ) pane 0 gets a new page: G-TICK ends (SYSTEM's)
+P-PAGE   ( -- ) the pane blank, its cursor top left
+P-SCROLL ( -- ) the rows up one, the last one blank
+P-EMIT   ( c -- ) a character at the cursor: CR, LF, backspace as on
+         a terminal; past the last column the next line, past the
+         last row the pane scrolls (P-SCROLL; P-SCROLLS counts it)
+P-TYPE P-CR P-.  as TYPE CR . into the pane
+P-TEXT   ( -- ) the pane's blocks text, blank, MINT
+P-GRAPHIC ( -- ) the pane's blocks graphics, black
+SCREEN-OK? ( -- f ) false when a program run from the console has
+         taken the screen: other columns, no graphics, or another
+         character in the corner than G-MARK, which REDRAW puts there
+         below the graphics. Then C-EMIT gives what it
+         prints to the EMIT before, and CON-DONE draws the GUI anew
+CAPTURE  ( xt -- code ) runs xt (CATCH) with what it EMITs going into
+         the pane; 'EMIT as before after it, even after an error
+(CAPTURE) ( xt emit-xt -- code ) the same into any EMIT
+
+@block title="LCARS: menus, screens" type=part
+// a menu: its count, then items of an xt and a label (15 characters)
+1 CELLS 16 + CONSTANT ITEM-SIZE
+: ," ( size "text<quote>" -- )   // a counted string in a field
+    DUP >R  HERE SWAP ALLOT  DUP R@ BL FILL
+    [CHAR] " PARSE  R> 1- MIN  ROT 2DUP C!  1+ SWAP MOVE ;
+: MENU ( "name" -- a )  CREATE HERE 0 , ;
+: ITEM" ( xt "label<quote>" -- )  ,  16 ," ;
+: END-MENU ( a -- )  HERE OVER CELL+ - ITEM-SIZE / SWAP ! ;
+: M-ITEM ( m i -- item )  ITEM-SIZE * + CELL+ ;
+: I-XT ( item -- xt )  @ ;
+: I-LABEL ( item -- a n )  CELL+ COUNT ;
+: M-WIDTH ( m -- n )   // its longest label
+    0 SWAP DUP @ 0 ?DO DUP I M-ITEM I-LABEL NIP ROT MAX SWAP LOOP DROP ;
+
+// a screen: menu A, menu B (0: none), the key handler, the init
+// (it fills the panes), the title, the status
+: SCREEN ( ma mb handler init "name" -- )
+    CREATE 2SWAP SWAP , , SWAP , ,  0 , ;   // its layout: G-LAYOUT's
+: FIXED ( xt scr -- )  4 CELLS + ! ;   // a layout of its own
+: TEXT" ( "text<quote>" -- )  32 ," ;
+: TITLE$ ( -- a n )  CUR @ 5 CELLS + COUNT ;
+: STATUS$ ( -- a n )  CUR @ 5 CELLS + 32 + COUNT ;
+: TLEN ( -- px )  TITLE$ NIP 8 * ;
+: MENU-W ( -- w )   // the vertical bars' width for the menus
+    0  CUR @ @ ?DUP IF M-WIDTH MAX THEN
+    CUR @ CELL+ @ ?DUP IF M-WIDTH MAX THEN  8 * 4 + 20 MAX ;
+
+// the menu areas of a layout: x y h colour shown?, two of them
+CREATE AREAS  10 CELLS ALLOT
+: AREA ( n -- a )  5 * CELLS AREAS + ;
+: AREA! ( x y h c n -- )
+    AREA >R  TRUE R@ 4 CELLS + !  R@ 3 CELLS + !  R@ 2 CELLS + !
+    R@ CELL+ !  R> ! ;
+: SHOWN ( n -- m|0 )  DUP AREA 4 CELLS + @ IF CELLS CUR @ + @
+    ELSE DROP 0 THEN ;
+: COUNT-OF ( n -- k )  SHOWN DUP IF @ THEN ;
+: NITEMS ( -- n )  0 COUNT-OF 1 COUNT-OF + ;
+: WHERE ( gi -- area i )
+    DUP 0 COUNT-OF < IF 0 SWAP ELSE 0 COUNT-OF - 1 SWAP THEN ;
+: ITEM-AT ( gi -- item )  WHERE SWAP SHOWN SWAP M-ITEM ;
+@shadow
+A menu (MENU name ... END-MENU) is a cell with the number of items,
+then the items: an xt and a label (a counted string in 16 bytes):
+    MENU M-MAIN  ' DO-SYSTEM ITEM" SYSTEM"  ...  END-MENU
+M-ITEM   ( m i -- item ) item i;  I-XT  I-LABEL  its xt, its label
+M-WIDTH  ( m -- n ) the longest label's length
+
+A screen (SCREEN name) is a record: menu A, menu B (0: none), the
+handler of the keys the GUI does not take itself ( x -- ), the init
+that fills the panes ( -- ), its layout (0: G-LAYOUT's; FIXED ( xt
+scr -- ) gives it one of its own), then the title and the status,
+each a counted string in 32 bytes (TEXT" ..."):
+    M-MAIN M-AUX ' MENU-KEYS ' WELCOME SCREEN S-MAIN
+    TEXT" FLO64 LCARS"  TEXT" READY"
+CUR is the screen shown; TITLE$ STATUS$ ( -- a n ) its texts.
+MENU-W   ( -- w ) the vertical bar for its labels: 8 x + 4, >= 20
+
+A layout has one or two menu areas in its vertical bars (AREA!: x y
+h colour): menu A goes into area 0, menu B into area 1 (when the
+layout has it). The items shown count through both: SEL, F1 .. F12.
+SHOWN    ( n -- m|0 ) the menu shown in area n
+NITEMS   ( -- n ) the items shown
+WHERE    ( gi -- area i )   ITEM-AT ( gi -- item )
+
+@block title="LCARS: drawing menus, status" type=part
+// a menu's buttons: 24 apart, 22 high, a black line under each
+VARIABLE B-A  VARIABLE B-L
+: B-X ( -- x )  B-A @ AREA @ ;
+: B-Y ( -- y )  B-A @ AREA CELL+ @  B-L @ 24 * + ;
+: B-GI ( -- gi )  B-L @  B-A @ IF 0 COUNT-OF + THEN ;
+: B-COL ( -- c )  B-GI SEL @ = IF YELLOW ELSE MINT THEN ;
+: DRAW-BUTTON ( area i -- )
+    B-L ! B-A !
+    B-X B-Y V-W @ 22 B-COL RECT  B-X B-Y 22 + V-W @ 2 SEG
+    B-A @ SHOWN B-L @ M-ITEM I-LABEL
+    B-X V-W @ + 2 - OVER 8 * -  B-Y 7 +  B-COL BAR-TEXT ;
+: FITS ( area -- n )  DUP COUNT-OF SWAP AREA 2 CELLS + @ 24 / MIN ;
+: DRAW-ONE ( gi -- )   // the button of item gi again
+    DUP 0< IF DROP EXIT THEN
+    WHERE OVER FITS OVER > IF DRAW-BUTTON ELSE 2DROP THEN ;
+: SEL! ( gi -- )  SEL @ SWAP SEL !  DRAW-ONE SEL @ DRAW-ONE ;
+: DRAW-MENU ( area -- )   // its buttons, the rest the bar's colour
+    DUP AREA 4 CELLS + @ 0= IF DROP EXIT THEN
+    DUP B-A !  FITS
+    DUP 0 ?DO  B-A @ I DRAW-BUTTON  B-X B-Y V-W @ 22 B-GI HOT+  LOOP
+    24 *  B-A @ AREA CELL+ @ +                         ( y )
+    B-A @ AREA @ SWAP                                  ( x y )
+    B-A @ AREA CELL+ @  B-A @ AREA 2 CELLS + @ +  OVER -   ( x y h )
+    DUP 0> IF B-A @ AREA 3 CELLS + @ VBAR ELSE DROP 2DROP THEN ;
+
+// text in a bar: black, a black line before it, after it, or both
+VARIABLE T-LINES  3 T-LINES !   // the title's: 1 before, 2 after
+VARIABLE S-LINES  3 S-LINES !   // the status's
+: LINES ( x w y lines -- )   // beside x .. x+w of the bar at y
+    >R  R@ 1 AND IF 2 PICK 6 - OVER 2 H-H SEG THEN
+    R> 2 AND IF ROT ROT + 4 + SWAP 2 H-H SEG ELSE 2DROP DROP THEN ;
+VARIABLE IB-L  VARIABLE IB-C
+: IN-BAR ( a n x y c lines -- )   // y: the bar's text line
+    IB-L ! IB-C !  OVER 3 PICK 8 * 2 PICK 2 - IB-L @ LINES
+    IB-C @ BAR-TEXT ;
+: TITLE-AT ( x y c -- )   // the title in the bar at y, from x
+    >R >R >R TITLE$ R> R> 2 + R> T-LINES @ IN-BAR ;
+: TITLE-R ( y c -- )   // the title at the right end of the bar
+    >R >R  620 TLEN -  R> R> TITLE-AT ;
+
+// the status: in a slot of 16 characters in a bar
+VARIABLE ST-X  VARIABLE ST-Y  VARIABLE ST-ON  VARIABLE ST-COL
+: SLOT ( x y c -- )  ST-COL ! ST-Y ! ST-X ! TRUE ST-ON ! ;
+492 CONSTANT SLOT-R             // the slot at the right end of a bar
+: STATUS-DRAW ( -- )
+    ST-ON @ 0= IF EXIT THEN
+    ST-X @ ST-Y @ SLOT-W H-H  ST-COL @ FULL G-RECT
+    ST-X @ SLOT-W ST-Y @ S-LINES @ LINES
+    STATUS$ 16 MIN  ST-X @ SLOT-W 2 PICK 8 * - 2/ +  ST-Y @ 2 +
+    ST-COL @ BAR-TEXT ;
+: STATUS! ( a n -- )   // a new status, shown
+    31 MIN  CUR @ 5 CELLS + 32 +  2DUP C!  1+ SWAP MOVE  STATUS-DRAW ;
+
+// an elbow that leaves the screen when clicked (code 255)
+: ELBOW+ ( x y dir c -- )
+    3 PICK 3 PICK >R >R  ELBOW  R> R> BW BH 255 HOT+ ;
+@shadow
+A menu is a column of buttons in its area, 24 pixels apart: 22 of
+the button (MINT, the selected one YELLOW), a black line of 2 under
+it; the label black, on the right (2 pixels from the bar's edge).
+What is left of the area below them is the bar's colour.
+DRAW-BUTTON ( area i -- ) button i of the area's menu
+FITS     ( area -- n ) the buttons that fit into the area
+DRAW-ONE ( gi -- ) the button of item gi (of all shown) again
+SEL!     ( gi -- ) select item gi: the old and the new button drawn
+DRAW-MENU ( area -- ) the whole menu, its buttons hot (codes: the
+         items' numbers gi)
+
+The title and the status are black text inside a bar, with a black
+line (2 pixels) 4 pixels before it, after it, both or none:
+T-LINES  the title's lines: 0 none, 1 before, 2 after, 3 both (3)
+S-LINES  the status's lines, the same (3)
+         ALSO GUI 0 T-LINES ! PREVIOUS  LCARS: a title without lines
+LINES    ( x w y lines -- ) the lines beside x .. x+w in the bar at y
+IN-BAR   ( a n x y c lines -- ) text at x y (2 below the bar's top),
+         black on colour c, its lines
+TITLE-AT ( x y c -- ) the title in the bar at y (its top), from x
+TITLE-R  ( y c -- ) the title at the right end of a bar that ends at
+         632: the text up to 620, the line after it at 624, the round
+         end from 626
+
+The status is shown in a slot of 16 characters (SLOT-W) in a bar,
+where the layout has one; its text in the middle of the slot.
+SLOT     ( x y c -- ) where (the layouts), the bar's colour
+SLOT-R   the slot at the right end of a bar (as TITLE-R)
+STATUS-DRAW ( -- ) the status there
+STATUS!  ( a n -- ) the screen gets a new status (31 characters at
+         most kept, 16 shown)
+ELBOW+   ( x y dir c -- ) an elbow, hot: a click on it leaves
+
+@block title="LCARS: layouts single .. open" type=part
+// every layout: 640 x 480, 8 pixels round the edge; the panes start
+// 8 pixels beyond an elbow's fillet, on whole blocks
+VARIABLE TX
+: LEFT-COL ( -- col )  8 V-W @ + E-RI + UP8 8 / ;   // beside a bar
+: TOP-BAR ( c -- )   // top left elbow, a bar, the title at the right
+    >R  8 8 0 R@ ELBOW+
+    BW 8 + 8   632 BW 8 + -  R@ RBAR  8 R> TITLE-R ;
+: MENU-TOP ( x c -- )   // under an elbow: 8 of the bar, then a line
+    >R  DUP 32 8 R> VBAR  40 V-W @ 2 SEG ;
+: L-SINGLE ( -- )   // top left single elbow
+    ORANGE TOP-BAR  8 ORANGE MENU-TOP
+    8 42 430 ORANGE 0 AREA!
+    LEFT-COL 4  OVER 79 SWAP -  55  0 PANE!  1 #PANES ! ;
+: L-STACKED ( -- )   // stacked split: two elbows, two panes, 2 menus
+    8 8 206 LAVENDER 0 AREA!  8 214 V-W @ 2 SEG
+    8 216 2 LAVENDER ELBOW+
+    BW 8 + 228  632 BW 8 + -  LAVENDER RBAR  228 LAVENDER TITLE-R
+    8 248 0 ORANGE ELBOW+
+    BW 8 + 248  632 BW 8 + -  ORANGE RBAR   SLOT-R 248 ORANGE SLOT
+    8 272 8 ORANGE VBAR  8 280 V-W @ 2 SEG
+    8 282 190 ORANGE 1 AREA!
+    LEFT-COL 1  OVER 79 SWAP -  27  0 PANE!
+    LEFT-COL 34  OVER 79 SWAP -  25  1 PANE!  2 #PANES ! ;
+: L-OPEN ( -- )   // open-sided frame: elbows above and below
+    ORANGE TOP-BAR  8 ORANGE MENU-TOP
+    8 42 194 ORANGE 0 AREA!
+    8 240 208 ORANGE VBAR
+    8 448 2 ORANGE ELBOW+
+    BW 8 + 460  632 BW 8 + -  ORANGE RBAR   SLOT-R 460 ORANGE SLOT
+    LEFT-COL 4  OVER 79 SWAP -  52  0 PANE!  1 #PANES ! ;
+@shadow
+The layouts draw the frame of the screen CUR (its title, its status,
+V-W for its menus), set the menu areas (AREA!), the status slot
+(SLOT), the panes (PANE!, #PANES) and make the elbows hot (ELBOW+).
+Everything is 8 pixels in from the screen's edge.
+
+LEFT-COL ( -- col ) the first column of a pane right of the left bar:
+         past the fillet of its elbow (V-W + E-RI) and 8 more
+TOP-BAR  ( c -- ) the top left elbow, its bar to the right edge, the
+         title in it at the right end
+MENU-TOP ( x c -- ) the vertical bar below an elbow at x: 8 pixels
+         of it, a black line; the menu from y 42
+L-SINGLE   one elbow top left; the menu left; one pane
+L-STACKED  an elbow turning right under the upper pane (the title in
+         its bar), one over the lower pane (the status in its bar);
+         menu A above, menu B below; two panes
+L-OPEN     elbows top left and bottom left; the menu in the upper
+         part of the left bar, a black gap below it; the status in
+         the bottom bar; one pane
+Each frame (all that hangs together) is one colour.
+
+@block title="LCARS: layouts mirrored, paired" type=part
+: L-MIRRORED ( -- )   // the elbow top right, the title on the left
+    632 BW - 8 1 ORANGE ELBOW+
+    8 8  632 BW - 8 -  ORANGE LBAR   20 8 ORANGE TITLE-AT
+    632 V-W @ - ORANGE MENU-TOP
+    632 V-W @ - 42 430 ORANGE 0 AREA!
+    1 4  632 BW - 8 - DN8 8 / 1-  55  0 PANE!  1 #PANES ! ;
+: NARROW ( -- )  20 V-W ! ;       // the right side's bars
+: L-PAIRED ( -- )   // header and footer: four elbows, title, status
+    V-W @ >R  BW 8 + TX !             // TX: where the bars start
+    8 8 0 ORANGE ELBOW+   8 448 2 ORANGE ELBOW+
+    8 ORANGE MENU-TOP
+    8 42 404 ORANGE 0 AREA!  8 446 V-W @ 2 SEG
+    NARROW
+    632 BW - 8 1 ORANGE ELBOW+   632 BW - 448 3 ORANGE ELBOW+
+    TX @ 8    632 BW - TX @ -  ORANGE BAR
+    TX @ 460  632 BW - TX @ -  ORANGE BAR
+    612 32 32 ORANGE VBAR   612 416 32 ORANGE VBAR
+    R> V-W !
+    320 TLEN 2/ - 8 ORANGE TITLE-AT
+    320 SLOT-W 2/ - 460 ORANGE SLOT
+    LEFT-COL 4  OVER 74 SWAP -  52  0 PANE!  1 #PANES ! ;
+@shadow
+L-MIRRORED  the elbow top right, the title in the bar at its left
+         end; the menu in the right bar; one pane
+NARROW   ( -- ) the bars of the right side: V-W 20 (no menu there)
+L-PAIRED  a header and a footer: elbows in all four corners, the
+         title in the middle of the top bar, the status in the middle
+         of the bottom bar; the menu left; on the right only the
+         elbows' short ends (narrow); one pane
+TX       where the bars start (past the left elbows)
+
+@block title="LCARS: layouts side, closed" type=part
+: L-SIDE ( -- )   // side by side: two panes, a menu beside each
+    312 BW - 8 1 ORANGE ELBOW+
+    8 8  312 BW - 8 -  ORANGE LBAR
+    312 V-W @ - ORANGE MENU-TOP
+    312 V-W @ - 42 430 ORANGE 0 AREA!
+    328 8 0 LAVENDER ELBOW+
+    328 BW + 8  632 328 BW + -  LAVENDER RBAR  8 LAVENDER TITLE-R
+    328 LAVENDER MENU-TOP
+    328 42 430 LAVENDER 1 AREA!
+    1 4  312 BW - 8 - DN8 8 / 1-  55  0 PANE!
+    328 BW + 8 + UP8 8 /  4  OVER 79 SWAP -  55  1 PANE!
+    2 #PANES ! ;
+: L-CLOSED ( -- )   // closed: four elbows, the bars cut in two
+    8 8 0 ORANGE ELBOW+   8 448 2 ORANGE ELBOW+
+    BW 8 + 8    320 BW 8 + -  ORANGE BAR   320 8 2 H-H SEG
+    BW 8 + 460  320 BW 8 + -  ORANGE BAR   320 460 2 H-H SEG
+    BW 16 + 8 ORANGE TITLE-AT
+    320 SLOT-W - 8 - 460 ORANGE SLOT
+    8 ORANGE MENU-TOP
+    8 42 404 ORANGE 0 AREA!  8 446 V-W @ 2 SEG
+    V-W @ >R  NARROW
+    600 8 1 LAVENDER ELBOW+   600 448 3 LAVENDER ELBOW+
+    322 8    278 LAVENDER BAR   322 460 278 LAVENDER BAR
+    612 32 416 LAVENDER VBAR   612 238 20 2 SEG
+    R> V-W !
+    LEFT-COL 4  OVER 74 SWAP -  52  0 PANE!  1 #PANES ! ;
+
+CREATE LAYOUTS  ' L-SINGLE , ' L-STACKED , ' L-OPEN , ' L-MIRRORED ,
+                ' L-PAIRED , ' L-SIDE , ' L-CLOSED ,
+@shadow
+L-SIDE    two halves, each a pane with its elbow: the left one turns
+         down at its right (menu A there), the right one at its left
+         (menu B), the title in its bar at the right end; each half
+         one colour
+L-CLOSED  elbows in all four corners, every bar cut in two by a
+         black line (orange left, lavender right); the title and the
+         status inside the bars (black); the menu left; one pane
+LAYOUTS  the seven layouts' xts, by G-LAYOUT
+
+@block title="LCARS: events, status message" type=part
+// the status message: a pop-up at the bottom of pane 0
+VARIABLE MSG-ON  VARIABLE MSG-END
+: MSG-OFF ( -- )  MSG-ON @ IF FALSE MSG-ON ! UNDER-RESTORE THEN ;
+: MESSAGE ( a n -- )   // for 3 seconds, or to the next key or click
+    MSG-OFF  PANE# @ >R  0 PANE
+    P-COLS @ 4 - MIN  DUP 8 * 32 + UP8 >R          ( a n  R: w )
+    P-PX0 P-PH + 24 -  SWAP P-PW R@ - 2/ + DN8 SWAP     ( a n x y )
+    2DUP R@ 16 UNDER-SAVE
+    MINT Q-COL !  2DUP R@ 16 8 RBOX
+    4 +  SWAP R> 3 PICK 8 * - 2/ +  SWAP  MINT BAR-TEXT
+    R> PANE  MILLIS @ 3000 + MSG-END !  TRUE MSG-ON ! ;
+
+// an event: a key (EKEY), or a click on a hot area: $1000 + its code
+$1000 CONSTANT CLICK
+: EVENT ( -- x )
+    BEGIN
+        MSG-ON @ IF MILLIS @ MSG-END @ - 0< 0= IF MSG-OFF THEN THEN
+        KEY? IF EKEY MSG-OFF EXIT THEN
+        0 MOUSE-CLICK? IF
+            CLICK-XY HOT?
+            DUP 0< 0= IF CLICK + MSG-OFF EXIT THEN  DROP
+        THEN
+        G-TICK @ ?DUP IF EXECUTE THEN
+        PAUSE
+    AGAIN ;
+: UPC ( c -- C )  DUP [CHAR] a [CHAR] z 1+ WITHIN IF 32 - THEN ;
+: ENTER? ( x -- f )  DUP 13 = SWAP 10 = OR ;
+VARIABLE LT-C  VARIABLE LT-N  VARIABLE LT-S  VARIABLE LT-I
+VARIABLE LT-K  VARIABLE LT-XT
+: LETTER ( c n sel xt -- i k )   // of n labels (xt: i -- a n), k
+    LT-XT ! LT-S ! LT-N ! UPC LT-C !  -1 LT-I !  0 LT-K !   // start
+    LT-N @ 0 ?DO                         // with c; i the first after
+        LT-S @ I + 1+ LT-N @ MOD         // sel (round)
+        DUP LT-XT @ EXECUTE IF C@ UPC LT-C @ = ELSE DROP FALSE THEN
+        IF 1 LT-K +!  LT-I @ 0< IF LT-I ! ELSE DROP THEN
+        ELSE DROP THEN
+    LOOP  LT-I @ LT-K @ ;
+: ERR$ ( code -- a n )   // an error's text
+    DUP -13 = IF DROP S" UNDEFINED WORD" EXIT THEN
+    DUP -4 = IF DROP S" STACK UNDERFLOW" EXIT THEN
+    DUP -10 = IF DROP S" DIVISION BY ZERO" EXIT THEN
+    DUP -14 = IF DROP S" COMPILE ONLY" EXIT THEN
+    DUP -33 = IF DROP S" NO CARD" EXIT THEN
+    DUP -262 = IF DROP S" NO VOLUME" EXIT THEN
+    DUP -266 = IF DROP S" NOT FOUND" EXIT THEN
+    DUP -1 = OVER -2 = OR IF DROP S" ABORTED" EXIT THEN
+    DUP ABS 0 <# #S ROT SIGN  BL HOLD  [CHAR] R HOLD  [CHAR] O HOLD
+    [CHAR] R HOLD  [CHAR] R HOLD  [CHAR] E HOLD #> ;
+@shadow
+The status message is a pop-up: a MINT bar with round ends, black
+text, at the bottom of pane 0 in its middle. It stays 3 seconds, or
+until the next key or click (EVENT takes it away); a new one takes
+the place of the old.
+MESSAGE  ( a n -- ) show it
+MSG-OFF  ( -- ) take it away (what was under it back)
+
+EVENT    ( -- x ) wait for a key or a click (other tasks run: PAUSE;
+         G-TICK runs too, each time round):
+         a key as EKEY gives it (a character, K-UP, K-F1, ...), a
+         click on a hot area as CLICK + its code; a click elsewhere
+         is no event
+UPC      ( c -- C ) a small letter as a capital
+ENTER?   ( x -- f ) Enter (13 or 10)
+LETTER   ( c n sel xt -- i k ) a letter typed in a menu: k labels
+         start with it, i the first after the item sel; one: it is
+         chosen, more: the next is selected (the letter again: the
+         one after it)
+ERR$     ( code -- a n ) the text of an error (THROW's code): a few by
+         name, the others as ERROR n
+
+@block title="LCARS: confirmation" type=part
+// CONFIRM?: a question, CANCEL or CONFIRM (codes 200, 201)
+VARIABLE C-SEL  VARIABLE C-X  VARIABLE C-Y  VARIABLE C-W
+: C-LABEL ( n -- a n )  IF S" CONFIRM" ELSE S" CANCEL" THEN ;
+: C-BX ( n -- x )  96 *  C-X @ C-W @ 2/ + 92 - + ;
+: C-BUTTON ( n -- )   // 0 CANCEL, 1 CONFIRM
+    DUP C-SEL @ = IF YELLOW ELSE MINT THEN Q-COL !
+    DUP C-BX C-Y @ 72 + 88 24 8 RBOX
+    DUP C-LABEL  ROT C-BX 88 2 PICK 8 * - 2/ +  C-Y @ 80 +
+    Q-COL @ BAR-TEXT ;
+: C-KEY ( x -- r )   // 0 cancel, 1 confirm, -1 not yet
+    DUP CLICK 200 + = IF DROP 0 EXIT THEN
+    DUP CLICK 201 + = IF DROP 1 EXIT THEN
+    DUP 27 = IF DROP 0 EXIT THEN
+    DUP ENTER? IF DROP C-SEL @ EXIT THEN
+    DUP UPC [CHAR] Y = IF DROP 1 EXIT THEN
+    DUP UPC [CHAR] N = IF DROP 0 EXIT THEN
+    DUP K-LEFT = OVER K-RIGHT = OR SWAP 9 = OR IF
+        1 C-SEL @ - C-SEL !  0 C-BUTTON 1 C-BUTTON
+    THEN -1 ;
+: CONFIRM? ( a n -- f )   // TRUE: confirmed
+    MSG-OFF  60 MIN
+    DUP 8 * 48 + 232 MAX UP8 C-W !
+    640 C-W @ - 2/ DN8 C-X !  480 112 - 2/ DN8 C-Y !
+    C-X @ C-Y @ C-W @ 112 UNDER-SAVE
+    C-X @ C-Y @ C-W @ 112 LAVENDER RING
+    V-W @ >R  NARROW                         // the header
+    C-X @ 8 + C-Y @ 8 + 0 ORANGE ELBOW
+    C-X @ 8 + BW +  C-Y @ 8 +  C-W @ BW - 54 -  ORANGE BAR
+    C-X @ C-W @ + 36 -  C-Y @ 8 +  28 LAVENDER RBAR
+    R> V-W !
+    C-X @ C-W @ 2 PICK 8 * - 2/ +  C-Y @ 48 +  PEACH GAP-TEXT
+    HOTS# @ >R
+    0 C-BX C-Y @ 72 + 88 24 200 HOT+
+    1 C-BX C-Y @ 72 + 88 24 201 HOT+
+    0 C-SEL !  0 C-BUTTON 1 C-BUTTON
+    BEGIN EVENT C-KEY DUP 0< WHILE DROP REPEAT
+    R> HOTS# !  UNDER-RESTORE  0<> ;
+@shadow
+CONFIRM? ( a n -- f ) a pop-up in the middle of the screen: a frame
+         with a small elbow and its bar, the question, and two
+         buttons, CANCEL (selected first) and CONFIRM. Left, Right or
+         Tab choose, Enter takes the one chosen; Y confirms, N or ESC
+         cancel; or a click on a button. Then the screen as before.
+         TRUE: confirmed.
+C-BUTTON ( n -- ) button n drawn (YELLOW when chosen)
+C-KEY    ( x -- r ) what an event does: 0 cancel, 1 confirm, -1 not
+         decided yet
+The question: 60 characters at most.
+
+@block title="LCARS: pop-up menu" type=part
+// POPUP: a menu's labels in a list; the one chosen (codes 210 + i)
+VARIABLE PM  VARIABLE PM-SEL  VARIABLE PM-X  VARIABLE PM-Y
+VARIABLE PM-W
+: PM-ROW ( i -- )
+    DUP 16 * PM-Y @ + 8 +  >R
+    PM-X @ 4 + R@ PM-W @ 8 - 15
+    4 PICK PM-SEL @ = IF LAVENDER FULL ELSE BLACK THEN G-RECT
+    DUP PM @ SWAP M-ITEM I-LABEL  PM-X @ 12 + R@ 4 +
+    4 PICK PM-SEL @ = IF BLACK LAVENDER FULL ELSE PEACH FULL BLACK
+    THEN ON-PAPER
+    PM @ @ 1- < IF
+        PM-X @ 8 +  PM-X @ PM-W @ + 9 -  R@ 15 +  LAVENDER 4 SHADE
+        P-HLINE
+    THEN R> DROP ;
+: PM-LABEL ( i -- a n )  PM @ SWAP M-ITEM I-LABEL ;
+: PM-MOVE ( d -- )
+    PM-SEL @ DUP >R +  PM @ @ +  PM @ @ MOD PM-SEL !
+    R> PM-ROW  PM-SEL @ PM-ROW ;
+: PM-KEY ( x -- r )   // the item, -1 none, -2 not yet
+    DUP CLICK AND IF
+        CLICK - 210 -  DUP 0 PM @ @ WITHIN IF EXIT THEN  DROP -1 EXIT
+    THEN
+    DUP 27 = IF DROP -1 EXIT THEN
+    DUP ENTER? IF DROP PM-SEL @ EXIT THEN
+    DUP K-UP = IF DROP -1 PM-MOVE -2 EXIT THEN
+    DUP K-DOWN = IF DROP 1 PM-MOVE -2 EXIT THEN
+    DUP BL 1+ 127 WITHIN IF
+        PM @ @ PM-SEL @ ['] PM-LABEL LETTER
+        DUP 0= IF 2DROP -2 EXIT THEN  1 = IF EXIT THEN
+        PM-SEL @ SWAP PM-SEL !  PM-ROW PM-SEL @ PM-ROW -2 EXIT
+    THEN DROP -2 ;
+: POPUP ( m x y -- i )   // at x y (moved onto the screen); -1 none
+    MSG-OFF  ROT PM !  0 PM-SEL !
+    PM @ M-WIDTH 8 * 32 + UP8 PM-W !
+    PM @ @ 16 * 16 + >R
+    472 R@ - MIN 8 MAX DN8 PM-Y !
+    632 PM-W @ - MIN 8 MAX DN8 PM-X !
+    PM-X @ PM-Y @ PM-W @ R@ UNDER-SAVE
+    PM-X @ PM-Y @ PM-W @ R> LAVENDER RING
+    HOTS# @ >R
+    PM @ @ 0 ?DO
+        I PM-ROW  PM-X @ 4 +  I 16 * PM-Y @ + 8 +  PM-W @ 8 - 16
+        210 I + HOT+
+    LOOP
+    BEGIN EVENT PM-KEY DUP -2 = WHILE DROP REPEAT
+    R> HOTS# !  UNDER-RESTORE ;
+@shadow
+POPUP    ( m x y -- i ) the labels of menu m in a framed list at x y
+         (moved so that it is on the screen); Up and Down choose,
+         Enter takes it, a letter the label with it (more of them:
+         the next is chosen, Enter takes it), ESC or a
+         click elsewhere none (-1); a click on a label takes it. The
+         items' xts are not run: POPUP gives the number.
+PM-ROW   ( i -- ) row i: the chosen one LAVENDER with black text, the
+         others PEACH on black; a dim line between two rows
+PM-MOVE  ( d -- ) the choice up (-1) or down (1), round
+PM-KEY   ( x -- r ) what an event does: the item, -1 none, -2 not
+         decided yet
+
+@block title="LCARS: screens, keys" type=part
+// a screen: drawn, its events until it is left
+: REDRAW ( -- )   // the screen CUR: frame, menus, status, panes
+    MSG-OFF  0 HOTS# !  FALSE ST-ON !
+    FALSE 0 AREA 4 CELLS + !  FALSE 1 AREA 4 CELLS + !
+    GRAPHIC  0 0 640 480 BLACK G-RECT  G-MARK 0 ROW-ADDR W!
+    MENU-W V-W !
+    CUR @ 4 CELLS + @ ?DUP 0= IF G-LAYOUT @ CELLS LAYOUTS + @ THEN
+    EXECUTE
+    SEL @ NITEMS 1- MIN 0 MAX SEL !
+    0 DRAW-MENU  1 DRAW-MENU  STATUS-DRAW
+    #PANES @ 0 ?DO I PANE P-TEXT LOOP  0 PANE
+    CUR @ 3 CELLS + @ EXECUTE ;
+: BACK ( -- )  TRUE G-LEAVE ! ;      // leave the screen
+VARIABLE G-BACK   // what ESC and the elbows do: BACK, or the screen's
+: RUN-ITEM ( gi -- )   // select it, run it (an error: a message)
+    DUP SEL!  ITEM-AT I-XT CATCH ?DUP IF ERR$ MESSAGE THEN ;
+: F-KEY? ( x -- f )  K-F1 DUP 12 + WITHIN ;
+: DISPATCH ( x -- )
+    DUP CLICK AND IF
+        CLICK -  DUP 255 = IF DROP G-BACK @ EXECUTE EXIT THEN
+        DUP NITEMS < IF RUN-ITEM EXIT THEN  CLICK +
+    ELSE
+        DUP 27 = IF DROP G-BACK @ EXECUTE EXIT THEN
+        DUP F-KEY? IF
+            DUP K-F1 - DUP NITEMS < IF NIP RUN-ITEM EXIT THEN DROP
+        THEN
+    THEN
+    CUR @ 2 CELLS + @ CATCH ?DUP IF NIP ERR$ MESSAGE THEN ;
+: SCREEN-RUN ( scr -- )   // show it until it is left, then the one
+    CUR @ >R  SEL @ >R  G-BACK @ >R           // before it again
+    CUR !  0 SEL !  ['] BACK G-BACK !  REDRAW  FALSE G-LEAVE !
+    BEGIN EVENT DISPATCH G-LEAVE @ G-QUIT @ OR UNTIL
+    FALSE G-LEAVE !  R> G-BACK !  R> SEL !
+    R> DUP CUR !  G-QUIT @ 0= AND IF REDRAW THEN ;
+
+// the keys of a menu: Up, Down, Enter, a letter
+: MENU-LABEL ( gi -- a n )  ITEM-AT I-LABEL ;
+: MENU-KEYS ( x -- )
+    NITEMS 0= IF DROP EXIT THEN
+    DUP K-UP = IF DROP SEL @ 1- NITEMS + NITEMS MOD SEL! EXIT THEN
+    DUP K-DOWN = IF DROP SEL @ 1+ NITEMS MOD SEL! EXIT THEN
+    DUP ENTER? IF DROP SEL @ RUN-ITEM EXIT THEN
+    DUP BL 1+ 127 WITHIN IF
+        NITEMS SEL @ ['] MENU-LABEL LETTER
+        DUP 0= IF 2DROP EXIT THEN  1 = IF RUN-ITEM ELSE SEL! THEN EXIT
+    THEN DROP ;
+@shadow
+REDRAW   ( -- ) the screen CUR anew: all graphics and black, the
+         layout G-LAYOUT with its menus, status and panes (text,
+         blank), then the screen's init fills them
+BACK     ( -- ) leave the screen (a menu item can do it)
+G-BACK   what ESC and a click on an elbow do: BACK; a screen's init
+         can put another xt there (the editor asks first when its
+         block is not written); SCREEN-RUN keeps the one before
+RUN-ITEM ( gi -- ) select item gi and run its xt; an error THROWn
+         in it is shown as a status message
+DISPATCH ( x -- ) an event: a click on an item runs it, on an elbow
+         leaves (G-BACK); ESC the same; F1 .. F12 run item 1 .. 12;
+         any other key or click (a function key without an item too)
+         goes to the screen's handler (an error in it: a status
+         message)
+SCREEN-RUN ( scr -- ) the screen shown, its events until it is left;
+         then the screen before it (CUR, SEL) drawn again (not when
+         G-QUIT leaves them all)
+MENU-LABEL ( gi -- a n ) the label of item gi
+MENU-KEYS ( x -- ) the handler of a menu: Up, Down select, Enter runs
+         the selected item; a letter runs the item that starts with
+         it, or selects the next of those when there are more (S:
+         SYSTEM, SCAN)
+
+@block title="LCARS: system, files, scan" type=part
+// what the main menu shows
+CREATE T-BUF 64 ALLOT  VARIABLE T#     // CAPTURE$'s text
+: T-EMIT ( c -- )
+    T# @ 63 < IF T-BUF T# @ + C! 1 T# +! ELSE DROP THEN ;
+: CAPTURE$ ( xt -- a n )
+    0 T# !  ['] T-EMIT (CAPTURE) DROP  T-BUF T# @ ;
+: HEAD ( a n -- )  P-PAGE PEACH P-INK! P-TYPE P-CR P-CR MINT P-INK! ;
+: .NOW ( -- )  NOW .STAMP ;
+: P-KB ( u -- )  1024 / P-. S"  KB" P-TYPE ;
+: P-TAB ( -- )  P-CR S"            " P-TYPE ;    // under the values
+: HEAP-STATS ( -- free largest used blocks )   // of the FORTH heap
+    0 0 0 0 FORTH-HEAP @
+    BEGIN DUP HEAP-END? 0= WHILE
+        DUP HEAP-OK? 0= IF DROP EXIT THEN
+        DUP >R HEAP-SIZE  R@ HEAP-USED? IF ROT + SWAP 1+ ELSE
+            >R 2SWAP R@ MAX SWAP R> + SWAP 2SWAP
+        THEN  R> HEAP-NEXT
+    REPEAT DROP ;
+: P-HEAPS ( -- )   // the dictionary, the FORTH heap, the Lisp heap
+    P-CR S" DICTIONARY " P-TYPE UNUSED P-KB S"  FREE" P-TYPE
+    P-CR S" FORTH HEAP " P-TYPE LISP-HEAP @ FORTH-HEAP @ - P-KB
+    HEAP-STATS  P-TAB P-. S"  BLOCKS, " P-TYPE P-KB S"  USED" P-TYPE
+    P-TAB SWAP P-KB S"  FREE, LARGEST " P-TYPE P-KB
+    P-CR S" LISP HEAP  " P-TYPE $3BF00000 LISP-HEAP @ - P-KB ;
+: TASK-NAME ( task -- a n )
+    TASK-XT HIS @ ?DUP IF DUP 8 - SWAP 4 - C@ TUCK - SWAP
+    ELSE S" OPERATOR" THEN ;
+: P-TASK ( task -- )   // a line: * the running one, its name, its state
+    P-CR  DUP UP@ = IF S"  * " ELSE S"    " THEN P-TYPE
+    DUP TASK-NAME 12 MIN DUP >R P-TYPE  13 R> - 0 ?DO BL P-EMIT LOOP
+    DUP STATUS HIS @ IF S" AWAKE" ELSE S" ASLEEP" THEN P-TYPE
+    L0 HIS @ IF S"  LISP" P-TYPE THEN ;
+: P-TASKS ( -- )  P-CR P-CR S" TASKS" P-TYPE
+    OPERATOR BEGIN DUP P-TASK  LINK HIS @  DUP OPERATOR = UNTIL DROP ;
+// a scan: graphics in a pane
+VARIABLE S-X  VARIABLE S-Y  VARIABLE S-R  VARIABLE S-D  VARIABLE S-C
+: PLOT ( dx dy -- )  S-Y @ + SWAP S-X @ + SWAP S-C @ P! ;
+: 4P ( x y -- )  2DUP PLOT  2DUP NEGATE PLOT
+    2DUP SWAP NEGATE SWAP PLOT  SWAP NEGATE SWAP NEGATE PLOT ;
+: CIRCLE ( r c -- )   // round S-X S-Y (the midpoint algorithm)
+    S-C !  DUP 1 SWAP - S-D !  0 SWAP                ( x y )
+    BEGIN 2DUP <= WHILE
+        2DUP 4P 2DUP SWAP 4P
+        S-D @ 0< IF OVER 2* 3 + S-D +!
+        ELSE 2DUP - 2* 5 + S-D +! 1- THEN  SWAP 1+ SWAP
+    REPEAT 2DROP ;
+: DOT ( dx dy c -- )  >R S-Y @ + 1- SWAP S-X @ + 1- SWAP 3 3 R> RECT ;
+@shadow
+CAPTURE$ ( xt -- a n ) what xt prints, as a string (63 at most)
+HEAD     ( a n -- ) the pane blank, a heading in PEACH, then MINT
+P-KB     ( u -- ) u bytes in KB      P-TAB  a new line, to the values
+HEAP-STATS  walks through the FORTH heap: the bytes free, the largest
+         free block, the bytes in use, the blocks in use
+P-HEAPS  the dictionary (free), the FORTH heap (its size and
+         HEAP-STATS), the Lisp heap (its size)
+P-TASK   ( task -- ) its line: * the running one, its name (TASK-NAME),
+         AWAKE or ASLEEP, LISP when it has a Lisp stack (L0)
+P-TASKS  every task of the ring, from OPERATOR
+The scan draws into a graphics pane: circles (the midpoint
+algorithm, as the demo's), lines, dots.
+PLOT     ( dx dy -- ) a pixel of S-C at S-X + dx, S-Y + dy
+4P       ( x y -- ) its four mirror images
+CIRCLE   ( r c -- ) a circle round S-X S-Y in colour c (palette)
+DOT      ( dx dy c -- ) a dot of 3 x 3 there, colour c (0 .. 7)
+
+@block title="LCARS: system, each second" type=part
+// SYSTEM: the clock, how long it runs and the temperature each second
+VARIABLE SYS-ROW   // the row of NOW in pane 0 (UP, TEMP under it)
+VARIABLE SYS-SCR   // P-SCROLLS then
+VARIABLE SYS-SEC   // the second shown (NOW)
+: .TEMP ( -- )   // the DS3231's temperature: 23.25 C, or NONE
+    RTC@ IF DROP ELSE S" NONE" P-TYPE EXIT THEN
+    RTC-TEMP                                        // quarters of 1 C
+    DUP 0< IF [CHAR] - P-EMIT NEGATE THEN
+    4 /MOD P-.  [CHAR] . P-EMIT  25 * 0 <# # # #> P-TYPE
+    S"  C" P-TYPE ;
+: P-VALUE ( row -- )   // the row's value blank (from column 11), the
+    11 P-X !  DUP P-Y !                         // cursor there
+    P-COLS @ 11 - 0 MAX 0 ?DO BL P-EMIT LOOP  11 P-X !  P-Y ! ;
+: SYS-VALUES ( row -- )   // NOW, UP, TEMP: their values from row
+    DUP P-VALUE ['] .NOW CAPTURE DROP
+    DUP 1+ P-VALUE  MILLIS @ 1000 / P-. S"  S" P-TYPE
+    2 + P-VALUE .TEMP ;
+: SYS-AT ( -- row )  SYS-ROW @ P-SCROLLS @ SYS-SCR @ - - ;  // now
+: SYS-TICK ( -- )   // G-TICK of SYSTEM: a new second, new values
+    NOW SYS-SEC @ = IF EXIT THEN  NOW SYS-SEC !
+    PANE# @ >R  0 PANE  P-X @ >R P-Y @ >R  P-INK @ >R  MINT P-INK!
+    SYS-AT DUP 0< IF DROP 0 G-TICK ! ELSE SYS-VALUES THEN
+    R> P-INK !  R> P-Y !  R> P-X !  R> PANE ;
+: DO-SYSTEM ( -- )
+    0 PANE P-TEXT  S" SYSTEM" HEAD
+    S" PROCESSOR  FLO64, " P-TYPE CPU-HZ 1000000 / P-. S"  MHZ" P-TYPE
+    P-CR S" MEMORY     1 GB" P-TYPE  P-HEAPS
+    P-CR S" SCREEN     640 X 480, 256 COLOURS" P-TYPE
+    P-CR S" NOW" P-TYPE  P-Y @ SYS-ROW !  P-SCROLLS @ SYS-SCR !
+    P-CR S" UP" P-TYPE  P-CR S" TEMP" P-TYPE  SYS-AT SYS-VALUES
+    P-CR S" CARD       " P-TYPE ['] SD-BLOCKS CATCH IF S" NONE" ELSE
+        ?DUP IF 2048 / P-. S"  MB" ELSE S" NONE" THEN THEN P-TYPE
+    P-TASKS  S" SYSTEM READY" MESSAGE
+    NOW SYS-SEC !  ['] SYS-TICK G-TICK ! ;
+: DO-FILES ( -- )
+    0 PANE P-TEXT  S" FILES" HEAD
+    ['] DIR CAPTURE ?DUP IF ERR$ MESSAGE THEN ;
+@shadow
+SYSTEM's NOW (date and time), UP (seconds since the start) and TEMP
+(the DS3231's temperature) are new each second: G-TICK is SYS-TICK
+while pane 0 shows SYSTEM. The three lines keep their places; only
+their values are written again.
+SYS-ROW  the row of NOW in pane 0; UP and TEMP are the next two
+SYS-SCR  P-SCROLLS when the row was taken: when pane 0 scrolled since
+         (a long list of tasks), the row is that much higher; gone
+         off the top: SYS-TICK stops
+SYS-SEC  the second (NOW) the values are of
+.TEMP    ( -- ) RTC-TEMP (quarters of a degree) as 23.25 C, -1.75 C;
+         NONE when no DS3231 answers. It measures every 64 seconds
+P-VALUE  ( row -- ) the row blank from column 11 (after its label),
+         the cursor there
+SYS-VALUES ( row -- ) NOW, UP and TEMP from row: their values
+SYS-AT   ( -- row ) NOW's row now (SYS-ROW less the scrolls since)
+SYS-TICK ( -- ) when NOW has a new second: the values again, in pane
+         0, its cursor, its colour and the pane chosen as before
+DO-SYSTEM  the processor, the memory and the heaps, the screen, the
+         date and time, how long it runs, the temperature, the card,
+         the tasks: pane 0; then SYS-TICK keeps NOW, UP and TEMP new
+DO-FILES   DIR: the current directory, as FILE shows it
+
+@block title="LCARS: scan, main menu" type=part
+: SCAN ( -- )   // the current pane: graphics, a sensor scan
+    P-GRAPHIC
+    P-PX0 P-PH 2/ + S-Y !  P-PW 2/ + S-X !
+    P-PW P-PH MIN 2/ 20 - 8 MAX S-R !
+    S-R @ LAVENDER FULL CIRCLE
+    S-R @ 2* 3 / LAVENDER 5 SHADE CIRCLE
+    S-R @ 3 / LAVENDER 3 SHADE CIRCLE
+    S-X @ S-R @ - 8 -  S-X @ S-R @ + 8 +  S-Y @  PEACH 3 SHADE P-HLINE
+    S-X @  S-Y @ S-R @ - 8 -  S-Y @ S-R @ + 8 +  PEACH 3 SHADE P-VLINE
+    S-X @ S-Y @  S-X @ S-R @ 7 10 */ +  S-Y @ S-R @ 7 10 */ -
+    MINT FULL P-LINE
+    S-R @ 3 /  S-R @ 2/ NEGATE  RED DOT
+    S-R @ 2/ NEGATE  S-R @ 4 /  YELLOW DOT
+    S-R @ 2/  S-R @ 3 /  MINT DOT
+    S" SCAN" P-PX0 SWAP 8 + SWAP 8 + PEACH GAP-TEXT
+    P-PX0 P-PH + 16 - SWAP 8 + SWAP S" SECTOR 001" 2SWAP
+    LAVENDER GAP-TEXT ;
+: DO-SCAN ( -- )
+    #PANES @ 1- PANE SCAN 0 PANE  S" SCAN COMPLETE" MESSAGE ;
+: DO-TIME ( -- )  ['] .NOW CAPTURE$ MESSAGE ;
+: DO-CLEAR ( -- )  #PANES @ 0 ?DO I PANE P-TEXT LOOP  0 PANE ;
+: DO-EXIT ( -- )  S" LEAVE LCARS?" CONFIRM? IF BACK THEN ;
+
+MENU M-LAYOUTS
+' NOTHING ITEM" SINGLE"    ' NOTHING ITEM" STACKED"
+' NOTHING ITEM" OPEN"      ' NOTHING ITEM" MIRRORED"
+' NOTHING ITEM" PAIRED"    ' NOTHING ITEM" SIDE"
+' NOTHING ITEM" CLOSED"
+END-MENU
+: DO-LAYOUT ( -- )   // a layout from a pop-up menu
+    SEL @ WHERE B-L ! B-A !
+    M-LAYOUTS  B-X V-W @ + 8 +  B-Y  POPUP
+    DUP 0< IF DROP EXIT THEN
+    DUP G-LAYOUT !  REDRAW  M-LAYOUTS SWAP M-ITEM I-LABEL MESSAGE ;
+: WELCOME ( -- )   // the main screen's panes
+    0 PANE  S" LCARS  FLO64 FORTH" HEAD
+    S" THE MENU: F1 .. F12, A CLICK," P-TYPE P-CR
+    S" UP, DOWN AND ENTER, OR THE" P-TYPE P-CR
+    S" FIRST LETTER OF AN ITEM" P-TYPE P-CR
+    S" (AGAIN: THE NEXT WITH IT)" P-TYPE P-CR P-CR
+    S" ESC OR A CLICK ON AN ELBOW:" P-TYPE P-CR
+    S" BACK, AND OUT OF LCARS" P-TYPE P-CR P-CR
+    S" LCARS STARTS IT AGAIN" P-TYPE P-CR
+    #PANES @ 1 > IF 1 PANE SCAN 0 PANE THEN ;
+@shadow
+SCAN     ( -- ) the current pane becomes graphics: a scan (circles, a
+         cross, a sweep, three contacts) and its labels
+DO-SCAN  the scan in the last pane (pane 1, or pane 0 with one pane)
+DO-TIME  the date and the time as a status message
+DO-CLEAR the panes text again, blank
+DO-EXIT  CONFIRM?: then out of the GUI
+M-LAYOUTS  the layouts' names, for POPUP
+DO-LAYOUT  a pop-up menu beside the selected button: the layout
+         chosen becomes G-LAYOUT, the screen is drawn anew
+WELCOME  the main screen's init: help in pane 0, the scan in pane 1
+
+@block title="LCARS: FORTH console" type=part
+// the GUI's screen: also after a program that had it
+: GUI-SCREEN ( -- )
+    60-ROWS 8 G-MODE  0 ROW-ADDR 320 80 60 2 T-SURF SURFACE!
+    G-PALETTE  MOUSE-VARS @ IF MOUSE-SHOW ELSE MOUSE-ON THEN ;
+// a FORTH console in pane 0: a line typed, Enter runs it
+CREATE CON-BUF 80 ALLOT  VARIABLE CON#
+CREATE CON-OLD 80 ALLOT  VARIABLE CON-OLD#
+: CON-MAX ( -- n )  P-COLS @ 3 - 78 MIN ;
+: CURSOR ( f -- )   // the cursor shown (TRUE) or not, at P-X P-Y
+    P-X @ P-COLS @ < IF
+        BL SWAP IF P-INK @ 16 LSHIFT ELSE P-INK @ 24 LSHIFT THEN OR
+        P-X @ P-Y @ P-CELL W!
+    ELSE DROP THEN ;
+: CON-STATUS ( -- )   // the depth of the stack
+    DEPTH 0 <# #S BL HOLD [CHAR] K HOLD [CHAR] C HOLD [CHAR] A HOLD
+    [CHAR] T HOLD [CHAR] S HOLD #> STATUS! ;
+: CON-SHOW ( -- )   // the prompt, the line so far, the cursor
+    PEACH P-INK! S" > " P-TYPE MINT P-INK!
+    CON-BUF CON# @ P-TYPE  TRUE CURSOR ;
+: (CON-EVAL) ( -- )  CON-BUF CON# @ EVALUATE ;
+: CON-DONE ( code -- )   // after a line or a menu item: ok or error
+    SCREEN-OK? 0= IF
+        GUI-SCREEN REDRAW ?DUP IF ERR$ MESSAGE THEN EXIT THEN
+    BL P-EMIT
+    ?DUP IF RED P-INK! ERR$ ELSE PEACH P-INK! S" ok" THEN P-TYPE
+    P-CR  CON-SHOW  CON-STATUS ;
+: CON-ENTER ( -- )
+    FALSE CURSOR  CON-BUF CON-OLD CON# @ MOVE  CON# @ CON-OLD# !
+    P-CR  ['] (CON-EVAL) CAPTURE  0 CON# !  CON-DONE ;
+: CON-UNTYPE ( -- )   // the line typed taken off the screen
+    FALSE CURSOR
+    CON# @ 0 ?DO P-X @ 1- P-X !  BL P-X @ P-Y @ P-PUT LOOP  0 CON# ! ;
+: CON-KEY ( x -- )
+    DUP ENTER? IF DROP CON-ENTER EXIT THEN
+    DUP 8 = OVER 127 = OR IF DROP CON# @ IF
+        FALSE CURSOR  -1 CON# +!  P-X @ 1- P-X !
+        BL P-X @ P-Y @ P-PUT  TRUE CURSOR THEN EXIT THEN
+    DUP K-UP = IF DROP CON-UNTYPE
+        CON-OLD CON-BUF CON-OLD# @ CON-MAX MIN DUP CON# ! MOVE
+        CON-BUF CON# @ P-TYPE TRUE CURSOR EXIT THEN
+    DUP BL < OVER 255 > OR OVER 127 160 WITHIN OR IF DROP EXIT THEN
+    CON# @ CON-MAX < IF
+        FALSE CURSOR  DUP CON-BUF CON# @ + C!  1 CON# +!
+        P-EMIT TRUE CURSOR
+    ELSE DROP THEN ;
+: CON-DO ( xt -- )   // a menu item of the console: FORTH's output
+    FALSE CURSOR P-CR CAPTURE CON-DONE ;
+: CON-INIT ( -- )
+    0 PANE  S" FLO64 FORTH" HEAD
+    S" ENTER RUNS THE LINE, UP" P-TYPE P-CR
+    S" GIVES THE LAST ONE AGAIN" P-TYPE P-CR
+    S" ESC OR AN ELBOW: BACK" P-TYPE P-CR P-CR
+    0 CON# !  CON-SHOW  CON-STATUS
+    #PANES @ 1 > IF 1 PANE S" THE STACK STAYS WHEN YOU LEAVE" HEAD
+        0 PANE THEN ;
+@shadow
+The console reads a line in pane 0 (the prompt > , the line, a cursor)
+and runs it with EVALUATE: what FORTH prints goes into the pane
+(CAPTURE), then ok or the error, and the stack's depth in the status.
+The stack is FORTH's own: what a line leaves on it is still there
+after the GUI.
+CON-MAX  the line's length: it fits a row of the pane, 78 at most
+CURSOR   ( f -- ) the cursor (a cell in the colours swapped) shown
+CON-SHOW ( -- ) the prompt, the line typed so far, the cursor
+CON-DONE ( code -- ) ok or the error's text, a new prompt. After a
+         program that took the screen (an app, CLS): the GUI anew
+GUI-SCREEN ( -- ) 640 x 480 with graphics, the GUI's colours, the
+         mouse and its pointer
+CON-ENTER ( -- ) the line run; it is kept for Up
+CON-UNTYPE ( -- ) the line typed so far taken away
+CON-KEY  ( x -- ) the console's handler: characters, Backspace,
+         Enter, Up (the last line again)
+CON-DO   ( xt -- ) xt run with its output into the console
+CON-INIT ( -- ) the console's init: help, the prompt
+
+@block title="LCARS: browse" type=part
+// BROWSE: the current directory as a list in pane 0: .. (not in the
+// root), the directories, then the files
+256 CONSTANT #BR
+CREATE BR-LIST  #BR 2* CELLS ALLOT   // each: directory block, entry
+VARIABLE BR#   VARIABLE BR-SEL   VARIABLE BR-TOP
+: BR-U ( k -- a )  2* CELLS BR-LIST + ;
+: BR-ADD ( u i -- )
+    BR# @ #BR < IF BR# @ BR-U TUCK CELL+ ! !  1 BR# +!
+    ELSE 2DROP THEN ;
+: BR-E ( k -- e|0 )   // a copy of its entry, until the next; 0: ..
+    BR-U DUP @ IF DUP @ SWAP CELL+ @ ENTRY E-COPY ELSE DROP 0 THEN ;
+: DIR? ( e -- f )  E-KIND C@ 3 = ;
+: ROOT? ( -- f )  HERE-DIR ROOT-DIR = ;
+: BR-SCAN ( -- )   // the list: .., then directories, then files
+    0 BR# !  ROOT? 0= IF 0 0 BR-ADD THEN
+    2 0 DO
+        HERE-DIR BEGIN ?DUP WHILE
+            DIR-ENTRIES 0 DO
+                DUP I ENTRY DUP C@ IF
+                    DIR? J 0= = IF DUP I BR-ADD THEN
+                ELSE DROP THEN
+            LOOP DIR-NEXT
+        REPEAT
+    LOOP  0 BR-SEL !  0 BR-TOP ! ;
+: BR-ROWS ( -- n )  P-ROWS @ 2 - 1 MAX ;     // under the path
+: BR-W ( -- n )  P-COLS @ 18 - 4 MAX ;       // the names' width
+: P-SPACES ( n -- )  0 MAX 0 ?DO BL P-EMIT LOOP ;
+: .FIELD ( a n w -- )  >R R@ MIN TUCK P-TYPE R> SWAP - P-SPACES ;
+: .SIZE ( u -- )  0 <# #S #> 10 OVER - P-SPACES P-TYPE ;
+: BR-COL ( e|0 -- c )
+    ?DUP 0= IF PEACH EXIT THEN  E-KIND C@
+    DUP 3 = IF DROP PEACH EXIT THEN  2 = IF MINT ELSE LAVENDER THEN ;
+: BR-LINE ( k -- )   // entry k's row, when it is shown
+    DUP BR# @ < 0= IF DROP EXIT THEN
+    DUP BR-TOP @ -  DUP 0 BR-ROWS WITHIN 0= IF 2DROP EXIT THEN
+    2 + P-Y !  DUP BR-E DUP BR-COL                     ( k e c )
+    ROT BR-SEL @ = IF FULL P-PAPER ! 0 P-INK ! ELSE P-INK! THEN
+    P-Y @ P-BLANK  0 P-X !
+    ?DUP IF
+        DUP 32 -TRAILING BR-W .FIELD  BL P-EMIT
+        DUP E-KIND C@ KIND-NAME 7 .FIELD
+        DUP DIR? IF DROP 10 P-SPACES ELSE E-LEN W@ .SIZE THEN
+    ELSE S" .." BR-W .FIELD BL P-EMIT S" up" 7 .FIELD 10 P-SPACES
+    THEN  0 P-PAPER !  MINT P-INK! ;
+: (COUNT) ( -- )  BR# @ ROOT? 0= + 0 .R  S"  ENTRIES" TYPE ;
+: BR-SHOW ( -- )   // the path, the rows shown, the count as status
+    P-PAGE PEACH P-INK!
+    ['] PWD CAPTURE$ DUP P-COLS @ - 0 MAX /STRING P-TYPE  MINT P-INK!
+    BR# @ 0 ?DO I BR-LINE LOOP  ['] (COUNT) CAPTURE$ STATUS! ;
+@shadow
+BROWSE shows the current directory (CWD of FILE) in pane 0: its path,
+then a row for each entry: .. first (the directory above; not in the
+root), the directories, then the files, each in the directory's
+order. A row: the name, the kind, the length in bytes; directories
+PEACH, apps MINT, the others LAVENDER, the selected one in the
+colours swapped. A long list scrolls.
+BR-LIST  the entries listed (256 at most): directory block and entry
+         number of each (0 0: ..); BR# how many, BR-SEL the selected
+         one, BR-TOP the first row shown
+BR-E     ( k -- e|0 ) entry k (a copy, FILE's E-COPY: other tasks may
+         take the block's buffer); 0 for ..
+DIR?     ( e -- f ) a directory    ROOT? ( -- f ) CWD is the root
+BR-SCAN  ( -- ) the list made from CWD (its blocks: DIR-NEXT)
+BR-ROWS  ( -- n ) the rows for entries (the pane's, less 2)
+BR-W     ( -- n ) the names' width: the row less 18 (kind 7, length 10)
+.FIELD   ( a n w -- ) a string in w columns: cut, spaces after
+.SIZE    ( u -- ) a number in 10 columns, on the right
+BR-COL   ( e|0 -- c ) an entry's colour
+BR-LINE  ( k -- ) entry k's row (nothing when it is not shown)
+BR-SHOW  ( -- ) the pane anew; the status: how many entries
+
+@block title="LCARS: browse 2" type=part
+: BR-INFO ( -- )   // pane 1 (when there is one): the selected entry
+    #PANES @ 2 < IF EXIT THEN  1 PANE P-PAGE
+    BR# @ IF BR-SEL @ BR-E ?DUP IF
+        PEACH P-INK! DUP 32 -TRAILING P-TYPE P-CR P-CR MINT P-INK!
+        S" KIND    " P-TYPE DUP E-KIND C@ KIND-NAME P-TYPE P-CR
+        S" FORMAT  " P-TYPE DUP E-KIND C@ OVER E-FORMAT C@
+        FORMAT-NAME P-TYPE P-CR
+        S" BLOCK   " P-TYPE DUP E-FIRST W@ P-. P-CR
+        DUP DIR? 0= IF
+            S" BLOCKS  " P-TYPE DUP E-COUNT W@ P-. P-CR
+            S" BYTES   " P-TYPE DUP E-LEN W@ P-. P-CR
+        THEN DROP
+    THEN THEN  0 PANE ;
+: BR-SEL! ( k -- )   // select entry k, the list scrolled to it
+    BR# @ 1- MIN 0 MAX  BR-SEL @ SWAP BR-SEL !        ( old )
+    BR-SEL @ BR-TOP @ <  BR-SEL @ BR-TOP @ BR-ROWS + < 0= OR IF
+        DROP  BR-SEL @ BR-ROWS 2/ - 0 MAX BR-TOP !  BR-SHOW
+    ELSE BR-LINE BR-SEL @ BR-LINE THEN  BR-INFO ;
+: BR-NEW ( -- )  BR-SCAN BR-SHOW BR-INFO ;
+: BR-FIND ( u -- k )   // the row of directory u (0: none)
+    BR# @ 0 ?DO
+        I BR-E ?DUP IF E-FIRST W@ OVER = IF DROP I UNLOOP EXIT THEN THEN
+    LOOP DROP 0 ;
+: BR-PARENT ( -- )   // up; the directory left selected
+    ROOT? IF EXIT THEN
+    HERE-DIR DUP DIR-UP CWD !  BR-SCAN BR-FIND BR-SHOW BR-SEL! ;
+: BR-ROOT ( -- )  ROOT-DIR CWD !  BR-NEW ;
+: BR-OPEN ( -- )   // the selected entry: .. up, a directory in, an
+    BR# @ 0= IF EXIT THEN                     // app loaded (after
+    BR-SEL @ BR-E ?DUP 0= IF BR-PARENT EXIT THEN    // the GUI)
+    DUP DIR? IF E-FIRST W@ CWD ! BR-NEW EXIT THEN
+    DUP E-KIND C@ 2 = IF E-FIRST W@ G-RUN ! TRUE G-QUIT ! EXIT THEN
+    DROP S" NOT AN APP" MESSAGE ;
+@shadow
+BR-INFO  ( -- ) the selected entry in pane 1 (in the layouts with two
+         panes): name, kind, format, first block, blocks, bytes
+BR-SEL!  ( k -- ) select entry k (within the list); the list scrolls
+         when it is not shown (it comes to the middle)
+BR-NEW   ( -- ) the list of CWD anew, the first row selected
+BR-FIND  ( u -- k ) the row of the entry of directory u (0: none)
+BR-PARENT ( -- ) to the directory above (not from the root), the one
+         just left selected
+BR-ROOT  ( -- ) to the root
+BR-OPEN  ( -- ) the selected entry: .. goes up, a directory in (CWD
+         changes: the console and DIR see it), an app (kind 2) is
+         loaded: the GUI ends (G-QUIT), then GUI-RUN LOADs its first
+         block (G-RUN); another file: a status message
+
+@block title="LCARS: browse 3" type=part
+: BR-LABEL ( k -- a n )  BR-E ?DUP IF 32 -TRAILING ELSE S" .." THEN ;
+: BR-CLICK ( -- )   // a click on the list: that row opened
+    MOUSE-Y @ P-PX0 NIP 16 + - 8 / BR-TOP @ +
+    DUP BR# @ < IF BR-SEL! BR-OPEN ELSE DROP THEN ;
+: BR-KEYS ( x -- )   // the browser's handler
+    DUP CLICK 250 + = IF DROP BR-CLICK EXIT THEN
+    DUP K-UP = IF DROP BR-SEL @ 1- BR-SEL! EXIT THEN
+    DUP K-DOWN = IF DROP BR-SEL @ 1+ BR-SEL! EXIT THEN
+    DUP K-PRIOR = IF DROP BR-SEL @ BR-ROWS - BR-SEL! EXIT THEN
+    DUP K-NEXT = IF DROP BR-SEL @ BR-ROWS + BR-SEL! EXIT THEN
+    DUP K-HOME = IF DROP 0 BR-SEL! EXIT THEN
+    DUP K-END = IF DROP BR# @ 1- BR-SEL! EXIT THEN
+    DUP ENTER? IF DROP BR-OPEN EXIT THEN
+    DUP 8 = OVER 127 = OR IF DROP BR-PARENT EXIT THEN
+    DUP BL 1+ 127 WITHIN IF
+        BR# @ BR-SEL @ ['] BR-LABEL LETTER IF BR-SEL! ELSE DROP THEN
+        EXIT
+    THEN DROP ;
+: BR-INIT ( -- )   // the browser's init: the list hot (code 250)
+    0 PANE  P-PX0 16 + P-PW BR-ROWS 8 * 250 HOT+  BR-NEW ;
+MENU M-BROWSE
+' BR-OPEN ITEM" OPEN"  ' BR-PARENT ITEM" UP"  ' BR-ROOT ITEM" ROOT"
+' BACK ITEM" BACK"
+END-MENU
+M-BROWSE 0 ' BR-KEYS ' BR-INIT SCREEN S-BROWSE
+    TEXT" BROWSE"  TEXT" "
+: DO-BROWSE ( -- )   // the browser, when the card has a volume
+    ['] HERE-DIR CATCH ?DUP IF ERR$ MESSAGE EXIT THEN DROP
+    S-BROWSE SCREEN-RUN ;
+@shadow
+BR-LABEL ( k -- a n ) the name of entry k (for LETTER)
+BR-CLICK ( -- ) the row under the pointer selected and opened
+BR-KEYS  ( x -- ) Up Down Page Up Page Down Home End select, Enter
+         opens, Backspace goes up, a letter selects the next entry
+         with it; a click on a row opens it
+BR-INIT  ( -- ) the list in pane 0, hot (code 250)
+M-BROWSE the browser's menu: OPEN, UP, ROOT, BACK
+S-BROWSE the browser's screen; DO-BROWSE runs it when FILE finds the
+         card's volume (else a status message)
+
+@block title="LCARS: the screens, LCARS" type=part
+: DO-WORDS ( -- )  ['] WORDS CON-DO ;
+: DO-ORDER ( -- )  ['] ORDER CON-DO ;
+: DO-STACK ( -- )  ['] .S CON-DO ;
+: DO-CON-CLEAR ( -- )  FALSE CURSOR P-PAGE CON-SHOW ;
+MENU M-FORTH
+' DO-CON-CLEAR ITEM" CLEAR"  ' DO-WORDS ITEM" WORDS"
+' DO-ORDER ITEM" ORDER"      ' DO-STACK ITEM" STACK"
+' BACK ITEM" BACK"
+END-MENU
+M-FORTH 0 ' CON-KEY ' CON-INIT SCREEN S-FORTH
+    TEXT" FORTH"  TEXT" STACK 0"
+: DO-FORTH ( -- )  S-FORTH SCREEN-RUN ;
+
+MENU M-MAIN
+' DO-SYSTEM ITEM" SYSTEM"  ' DO-BROWSE ITEM" BROWSE"
+' DO-FILES ITEM" FILES"    ' DO-FORTH ITEM" FORTH"
+' DO-LAYOUT ITEM" LAYOUT"  ' DO-SCAN ITEM" SCAN"
+' DO-EXIT ITEM" EXIT"
+END-MENU
+MENU M-AUX
+' DO-TIME ITEM" TIME"  ' DO-CLEAR ITEM" CLEAR"  ' DO-SCAN ITEM" SCAN"
+END-MENU  M-MAIN M-AUX ' MENU-KEYS ' WELCOME SCREEN S-MAIN
+    TEXT" FLO64 LCARS"  TEXT" READY"
+
+// starting and ending: at the end the screen as large as it was, blank
+VARIABLE G-MOUSE  VARIABLE G-COLS  VARIABLE G-ROWS  VARIABLE G-COLOUR
+: GUI-START ( -- )
+    COLUMNS G-COLS !  ROWS G-ROWS !  COLOURS @ G-COLOUR !
+    MOUSE-VARS @ G-MOUSE !  GUI-SCREEN
+    0 MOUSE-CLICK? DROP  0 CUR !  0 SEL !  0 HOTS# !  FALSE MSG-ON ! ;
+: GUI-END ( -- )
+    MOUSE-OFF  0 G-MODE  PAL-RESTORE
+    G-COLS @ 160 = IF 160-COLUMNS ELSE
+        G-ROWS @ 60 = IF 60-ROWS ELSE 80-COLUMNS THEN THEN
+    G-COLOUR @ COLOURS !  CLS
+    G-MOUSE @ ?DUP IF 3 = IF MOUSE-SHOW ELSE MOUSE-HIDE THEN THEN ;
+VARIABLE G-TOP   VARIABLE G-AGAIN
+: MAIN ( -- )  G-TOP @ SCREEN-RUN ;
+: GUI-ONCE ( -- )   // the GUI, then the app chosen
+    TRUE GUI-ON !  FALSE G-AGAIN !  FALSE G-QUIT !  0 G-RUN !
+    BASE @ >R DECIMAL  GUI-START  ['] MAIN CATCH  GUI-END
+    FALSE GUI-ON !  R> BASE !  THROW  G-RUN @ ?DUP IF LOAD THEN ;
+: GUI-RUN ( scr -- )   // with screen scr at the top; not twice
+    GUI-ON @ IF DROP EXIT THEN  G-TOP !
+    BEGIN GUI-ONCE G-AGAIN @ 0= UNTIL ;
+
+FORTH-WORDLIST SET-CURRENT       // LCARS in FORTH: found anywhere
+: LCARS ( -- )  S-MAIN GUI-RUN ;
+: GUI-AGAIN ( -- )  TRUE G-AGAIN ! ;   // for an app
+ONLY FORTH DEFINITIONS
+[UNDEFINED] LEDIT-LOADS [IF] LCARS [THEN]
+@shadow
+M-FORTH  the console's menu: CLEAR, WORDS, ORDER, STACK (.S), BACK
+S-FORTH  the console's screen (DO-FORTH runs it)
+M-MAIN   the main menu: SYSTEM, BROWSE, FILES, FORTH (the console),
+         LAYOUT (a pop-up menu), SCAN, EXIT (a confirmation)
+M-AUX    menu B of the layouts with two menus: TIME, CLEAR, SCAN
+S-MAIN   the main screen
+
+GUI-START ( -- ) the GUI's screen (GUI-SCREEN); what was there is not
+         kept, only its size
+GUI-END  ( -- ) the mouse, the palette, the columns and rows as they
+         were, no graphics, the screen blank, the cursor at the top
+GUI-RUN  ( scr -- ) the GUI with screen scr at the top, until it is
+         left; an error ends it, and is THROWn after GUI-END (a
+         program of its own: S-MINE GUI-RUN). An app chosen in BROWSE
+         is LOADed after it (G-RUN). It does not start while a GUI runs
+GUI-AGAIN ( -- ) in FORTH, for an app: said while it is LOADed, the GUI
+         comes back when the LOAD has ended (GUI-ONCE again)
+LCARS    ( -- ) in FORTH: starts the GUI (not while a GUI runs)
+LEDIT-LOADS  is there when LEDIT loads LCARS (blocks 11000 ..): then
+         the LOAD does not start it

@@ -1,0 +1,164 @@
+# app_lcars.txt: what apptest.py types for LCARS and LEDIT, and the answers. "= name" begins a run; each begins with the lines before the first one.
+# FILE is at block 1024, LCARS at 1700, LEDIT at 1760, the PWM module at 1900
+1024 LOAD
+|  ok
+DECIMAL S" FILES" NEW-VOLUME 1100 200 SET-RANGE SOURCE 1400 6 SET-RANGE DIR 1500 100 SET-RANGE DATA
+| *ok
+MKDIR games 1900 ADD-SOURCE 1500 3 10000 -1 0 ADD-FILE song.mp3 1503 2 5000 -1 0 ADD-FILE a.txt
+| * ok
+= lcars1
+# the keyboard: the main screen, SYSTEM, BROWSE and into a directory and out, EXIT
+1700 LOAD
++{pic255}
++{kb}<f15>
++{pic1}
++{kb}<f2><F1><f8>
++{pic2}
++{kb}<f2>b<f8><Down><Down><f2>
++{pic3}
++{kb}<f2><Home><Enter><f6><BS><f6><Esc><f8>e<f6>
++{pic4}
++{kb}<f2>n<f4><F7><f4>y
+| * ok
+.S ORDER COLUMNS . ROWS .
+| [0] search: FORTH COMPUTER (ROOT)
+| definitions: FORTH 160 45  ok
+= lcars4
+# the console: a line, an error, CLS (LCARS draws itself anew); from 80 columns
+80-COLUMNS 1700 LOAD
++{pic255}
++{kb}<f14><F4><f8>1 2 + .<Enter>nix<Enter>7<Enter><f8>
++{pic1}
++{kb}<f2>CLS<Enter><f14>
++{pic2}
++{kb}<f2><Esc><f12><Esc>
+| * ok
+.S DROP ORDER COLUMNS . ROWS .
+| [1] 7 search: FORTH COMPUTER (ROOT)
+| definitions: FORTH 80 45  ok
+= lcars2
+# the seven layouts
+1700 LOAD
++{pic255}
++{kb}<f12><Esc>
+| * ok
+ALSO SYSTEM ALSO GUI : T-SYNC 0 COLOURS ! 0 58 AT-XY CR ." > " BEGIN KEY 13 = UNTIL BEGIN KEY 13 = UNTIL ;
+|  ok
+: T-LAYOUTS GUI-START S-MAIN CUR ! 7 0 DO I G-LAYOUT ! MILLIS @ REDRAW BLIT-WAIT MILLIS @ SWAP - T-SYNC LOOP GUI-END ;
+|  ok
+T-LAYOUTS
+| *
+y
++{pic1}
++{kb}<f2>
++x
+y
++{pic2}
++{kb}<f2>
++x
+y
++{pic3}
++{kb}<f2>
++x
+y
++{pic4}
++{kb}<f2>
++x
+y
++{pic5}
++{kb}<f2>
++x
+y
++{pic6}
++{kb}<f2>
++x
+y
++{pic7}
++{kb}<f2>
++x
+.S
+| [7] * ok
+= lcars3
+# the mouse: LAYOUT and SIDE in its pop-up; EDIT from the console
+1700 LOAD
++{pic255}
++{kb}<f12><m -127 -92 0 0><m -127 0 0 0><m -36 0 0 0><f2><m 0 0 0 1><m 0 0 0 0><f4>
++{pic1}
++{kb}<f2><m 80 90 0 0><f1><m 0 0 0 1><m 0 0 0 0><f14>
++{pic2}
++{kb}<f2><F4><f10>1024 EDIT<Enter><f20><F12><f12>
++{pic3}
++{kb}<f2><Esc><f12><Esc>
+| * ok
+.S
+| [0]  ok
+= lcars7
+# BROWSE in two panes, an app from it
+1700 LOAD
++{pic255}
++{kb}<f14><F5><f4>s<Enter><f14><F2><f10><End><f3>
++{pic1}
++{kb}<f2><Up><Up><f3><Enter>
+| * ok
+.S ORDER [DEFINED] PCA .
+| [0] * ok
+= lcars5
+# out by a click on an elbow, after a second LOAD too
+1700 LOAD
++{pic255}
++{kb}<f14><Esc>
+| * ok
+1700 LOAD
++{pic255}
++{kb}<f14><m -127 -112 0 0><m -127 -113 0 0><m -36 0 0 0><f2><m 0 0 0 1><m 0 0 0 0>
+| * ok
+.S
+| [0]  ok
+= lcars6
+# a game from the console, on the same screen as LCARS; what it prints is on its own screen; then LCARS anew
+1700 LOAD
++{pic255}
++{kb}<f14><F4><f8>1200 LOAD<Enter><f40>
++{pic1}
++{kb}<f2><+Esc><f3><-Esc><f14>
++{pic2}
++{kb}<f2><Esc><f12><Esc>
+| * ok
+.S ORDER COLUMNS . ROWS .
+| [0] search: FORTH COMPUTER (ROOT)
+| definitions: FORTH 160 45  ok
+= ledit1
+# LEDIT loads LCARS; the title, the text, NEXT asked, the shadow block, INFO, out refused, written, out
+1100 NEW-SOURCE S" first" TITLE S" : A 1 ;" 0 LINE SWAP MOVE UPDATE 1100 SCR !
+|  ok
+1760 LOAD
++{pic255}
++{kb}<f14>x<Down><Down>line 3<F5><Up><F1><End>!<f4>
++{pic1}
++{kb}<f2><F4><f3>1102<f2>
++{pic2}
++{kb}<f2><Enter><f2><F1><F10><f3>shadow<F7><F8><f5>
++{pic3}
++{kb}<f2><F12><f4>
++{pic4}
++{kb}<f2>n<f3><F2><f8><F12>
+| * ok
+.S 1100 BLOCK DUP 36 + W@ . DUP 4 + 32 TYPE DUP 64 + 10 TYPE 64 + 216 + 7 TYPE 1101 BLOCK 143 + 6 TYPE
+| [0] 1102 first!                          x: A 1 ;   line 3shadow ok
+= ledit2
+# from LCARS's console, a shadow block; a click on a key of the menu (F9), F3; back to the console, out
+1760 LOAD
++{pic255}
++{kb}<f14><Esc>
+|  ok
+LCARS
++{pic255}
++{kb}<f14><F4><f8>1901 LEDIT<Enter><f12><m -127 -10 0 0><m -127 0 0 0><m -36 0 0 0><f2><m 0 0 0 1><m 0 0 0 0><f4>
++{pic1}
++{kb}<f2><F3><f6>
++{pic2}
++{kb}<f2><Esc><f12><Esc><f12><Esc>
+| * ok
+.S ORDER
+| [0] search: FORTH COMPUTER (ROOT)
+| definitions: FORTH  ok

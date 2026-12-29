@@ -668,7 +668,7 @@ Each is tested in simulation before the next one.
 7. **Done** (2026-12-28): the word lists and the directories ("The word lists and the directories, as they are built"), the
    assembler in FORTH (`assembler.md`), and the block editor with `LIST+` (`editor.md`).
 8. **Done** (2026-12-28): floats, `PERF` ("The floats, as they are built").
-9. The devices' words, then the apps, guarded. **Done** (2026-12-28): the graphics (`graphics.md`), the sound (`sound.md`), the mouse (`mouse.md`), the serial devices with the timers, the interrupt inputs and the clock (`devices.md`), the network (`net.md`), the apps from the flo32 (`apps.md`), Scheme among them (`scheme.md`).
+9. The devices' words, then the apps, guarded. **Done** (2026-12-28): the graphics (`graphics.md`), the sound (`sound.md`), the mouse (`mouse.md`), the serial devices with the timers, the interrupt inputs and the clock (`devices.md`), the network (`net.md`), the apps from the flo32 (`apps.md`), among them Scheme (`scheme.md`) and the GUI LCARS (`lcars.md`).
 
 ## The floats, as they are built
 

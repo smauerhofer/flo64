@@ -16,7 +16,7 @@ its shadow block (the documentation of it); the lines after it are the block's t
     ...
 
 **An app is not loaded twice**: the first line of a block of type app (but for comments) must be
-    [DEFINED] NAME [IF] \\\\S [THEN]     or     [DEFINED] NAME [IF] NAME \\\\S [THEN]
+    [DEFINED] NAME [IF] \\\\S [THEN]     or     [DEFINED] NAME [IF] NAME \\\\S [THEN]     (its arguments may stand in front of the second NAME)
 and of an app in Scheme     (if (not (defined? 'NAME)) (load N))     N: the block with its code
 else the file is refused (forth.md, "The card and the blocks").
 
@@ -141,7 +141,7 @@ def block(title, nxt, shadow, typ, text, fmt=0):
     return head.ljust(HEAD, b"\0") + text
 
 
-GUARD = re.compile(r"\[DEFINED\]\s+(\S+)\s+\[IF\]\s+(?:\1\s+)?\\\\S\s+\[THEN\](\s|$)", re.I)
+GUARD = re.compile(r"\[DEFINED\]\s+(\S+)\s+\[IF\]\s+(?:(?:[^\s\[]+\s+)*?\1\s+)?\\\\S\s+\[THEN\](\s|$)", re.I)
 SCM_GUARD = re.compile(r"\(if\s+\(not\s+\(defined\?\s+'\S+\)\)\s+\(load\s+\d+\)\)", re.I)
 
 

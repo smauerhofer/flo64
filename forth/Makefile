@@ -11,7 +11,7 @@
 #   make system    source/file.fb, the directories, for the range SYSTEM; type 512 RECEIVE. COLD loads it then at every start
 #   make file FILE=song.mp3                any file for the directories; type 0 RECEIVE-FILE song.mp3
 #   make slides    the slideshows' letters and photos, build/entris.fnt, grenchen.fnt, grenchen.pic (apps.md)
-#   make apps      the games, pwm and Scheme in simulation (apps.md), APPS=shows the demo and the slideshows: below 30 minutes each; APPS="invaders chess" for some
+#   make apps      the games, pwm and Scheme in simulation (apps.md), APPS=shows the demo and the slideshows, APPS=lcars the GUI, APPS=ledit its editor: below 30 minutes each; APPS="invaders chess" for some
 
 PYTHON ?= python
 PORT   ?= COM4

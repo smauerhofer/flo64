@@ -2,7 +2,7 @@
 """apptest.py: the apps of source/ on the simulated computer (apps.md, "Testing"); make apps.
 
   python apptest.py [name ..]      build/app_NAME.txt what FORTH says, build/app_NAME_n.png the pictures
-  no name: the games, pwm and scheme; shows: demo, entris and grenchen. So each part takes less than 30 minutes
+  no name: the games, pwm and scheme; shows: demo, entris and grenchen; lcars: the GUI; ledit: its editor. So each part takes less than 30 minutes
 
 Each app is loaded from the card and ended with Esc. Then its own steps run without waiting for the pictures, with keys held down, and at
 some places a picture is taken. Then it is loaded a second time. In the slideshows and the demo a wait takes no time here. The simulated
@@ -16,9 +16,9 @@ import sys
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 SIDE = int(os.environ.get("SIDE", 8))              # so many at a time
-LIMIT = 1500                                       # seconds for one
+LIMIT = 1780                                       # seconds for one
 FIRST = dict(flo32=1080, demo=1300, invaders=1100, climb=1200, chess=1300, firefly=1400, lander=1500, brickfall=1600, defense=1700,
-             swarm=1800, pwm=1900, scheme=1700, entris=1300, grenchen=1300)
+             swarm=1800, pwm=1900, scheme=1700, file=1024, lcars=1700, ledit=1760, entris=1300, grenchen=1300)
 
 # a game: its vocabulary, a frame's steps, and what is played before each picture: a key to move, a key to fire, so many frames
 GAMES = {
@@ -113,6 +113,15 @@ def prepare(app):
             before = ": T-OPEN SCREEN32 %s ;\n|  ok\n" % first
             runs.append((run, start + typed(voc, (before, "T-OPEN"), each, last + " SCREEN-BACK") + "ONLY FORTH DEFINITIONS\n| * ok\n" + SAME))
         return runs
+    if app in ("lcars", "ledit"):
+        s = open("source/ledit.fb", encoding="utf8").read()
+        assert "10000 LOAD  //" in s
+        open("build/app_ledit.fb", "w", encoding="utf8", newline="\n").write(s.replace("10000 LOAD  //", "%d LOAD  //" % FIRST["lcars"]))
+        begin, *parts = re.split(r"(?m)^= (\S+)\n", open("app_lcars.txt", encoding="utf8").read())
+        runs = list(zip(parts[::2], parts[1::2]))
+        for run, _ in runs:
+            card(run, [("source/file.fb", FIRST["file"]), ("source/flo32.fb", FIRST["flo32"]), ("source/invaders.fb", 1200), ("source/lcars.fb", FIRST["lcars"]), ("build/app_ledit.fb", FIRST["ledit"]), ("source/pwm.fb", FIRST["pwm"])])
+        return [(run, begin + text) for run, text in runs if run.rstrip("0123456789") == app]
     card(app, [("source/%s.fb" % app, FIRST[app])] + ([("apptest.scm", 1900)] if app == "scheme" else []))
     return [(app, open("app_%s.txt" % app, encoding="utf8").read())]
 
