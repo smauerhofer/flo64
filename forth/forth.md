@@ -390,6 +390,7 @@ flo32's (`reference.md` there), plus those named above.
 | `wordlists.fs` | word lists, `VOCABULARY`, the search order |
 | `source/file.fb` | the vocabulary FILE, the directories: source blocks for the card's range SYSTEM (`make system`) |
 | `blocks.fs` | the card, blocks, source blocks, `[IF]`, the volume, `INSTALL` |
+| `card.py`, `cardcheck.py`, `live.cpp` | a new card in one go (`make card`: `apps.md`); its tests; what connects them with the simulation |
 | `blocks.py` | source blocks from a text file on the PC (`make blocks`) |
 | `tasktest.fs`, `cardtest.fs`, `loadtest.fs`, `cardtyped.txt`, `loaddemo.fb` | the tests of the tasks, the card and `LOAD`, in images of their own; what is typed behind those of the card; an app for them |
 | `screentest.fs`, `screentyped.txt` | the tests of the screen and the keyboard; what is typed at the serial port and at the USB keyboard |
@@ -406,7 +407,7 @@ flo32's (`reference.md` there), plus those named above.
 | `tester.fs` | `T{ .. -> .. }T`, and `CHECKED` for the checks that `test.py` makes |
 | `bench.fs` | small programs whose ticks are counted (`make bench`) |
 | `forth_tb.v`, `test.py` | the test bench; what judges its output, and makes the random programs |
-| `Makefile` | `make`, `make test`, `make send PORT=COM4`, `make install PORT=COM4`, `make blocks FB=file.fb FIRST=1024 PORT=COM4`, `make system PORT=COM4`, `make file FILE=song.mp3 PORT=COM4`, `make slides`, `make apps` |
+| `Makefile` | `make`, `make test`, `make send PORT=COM4`, `make install PORT=COM4`, `make blocks FB=file.fb FIRST=1024 PORT=COM4`, `make system PORT=COM4`, `make file FILE=song.mp3 PORT=COM4`, `make slides`, `make apps`, `make card PORT=COM4` |
 | `source/` | the directories (`file.fb`), the apps and what they share (`apps.md`) |
 | `tools/` | what makes the slideshows' letters and photos |
 | `apptest.py` | the tests of the apps (`make apps`) |

@@ -10,6 +10,11 @@
 #   make blocks FB=demo.fb FIRST=1024      source blocks for the card; type 1024 RECEIVE
 #   make system    source/file.fb, the directories, for the range SYSTEM; type 512 RECEIVE. COLD loads it then at every start
 #   make file FILE=song.mp3                any file for the directories; type 0 RECEIVE-FILE song.mp3
+#   make card      a new card in one go (card.py, apps.md): the bitstream into the FPGA, then the kernel, the fonts, the directories and all apps
+#                  over the serial port onto the card, IN PLACE OF ALL THAT IS ON IT. Nothing to type on the board. KEEP=1: the card's other blocks stay;
+#                  PRESS=1: no bitstream, press S1 when asked; BURN=1: the bitstream into the flash, too; SLIDES=0: without the slideshows' letters
+#                  and photos; YES=1: it does not ask first. It never builds a bitstream
+#   make cardcheck its tests, without a board; make cardcheck-sim: with the real kernel in simulation
 #   make slides    the slideshows' letters and photos, build/entris.fnt, grenchen.fnt, grenchen.pic (apps.md)
 #   make apps      the games, pwm and Scheme in simulation (apps.md), APPS=shows the demo and the slideshows, APPS=lcars the GUI, APPS=ledit its editor: below 30 minutes each; APPS="invaders chess" for some
 
@@ -25,7 +30,7 @@ FILE   ?= song.mp3
 COMP   := ../computer
 SOURCE := forth.s memmap.inc core.fs tasks.fs wordlists.fs asm.fs float.fs perf.fs editor.fs screen.fs graphics.fs sound.fs keyboard.fs mouse.fs blocks.fs devices.fs net.fs
 
-.PHONY: all test bench send install blocks system file slides apps
+.PHONY: all test bench send install blocks system file slides apps card cardcheck cardcheck-sim
 all: build/forth.img
 
 build/forth.img: $(SOURCE) $(COMP)/asm.py $(COMP)/image.py
@@ -185,6 +190,29 @@ bench: build/bench.img
 
 send install: build/forth.img
 	$(PYTHON) $(COMP)/send.py --port $(PORT) build/forth.img
+
+# a new card: each file and its block, as in apps.md
+VOLUME ?= flo64
+CARD   := build/fonts.bin:256 source/file.fb:512 source/demo.fb:1024 source/flo32.fb:1080 source/invaders.fb:1100 source/climb.fb:1200 \
+          source/chess.fb:1300 source/firefly.fb:1400 source/lander.fb:1500 source/brickfall.fb:1600 source/defense.fb:1700 source/swarm.fb:1800 \
+          source/pwm.fb:1900 source/scheme.fb:5000 source/lcars.fb:10000 source/ledit.fb:11000 source/entris.fb:20000 source/grenchen.fb:21000
+SHOWS  := build/entris.fnt:20100 build/grenchen.fnt:21100 build/grenchen.pic:21200
+SLIDE  := $(if $(filter 0,$(SLIDES)),,1)
+
+build/fonts.bin: ../display/fonts.py ../display/fonts.hex
+	mkdir -p build
+	$(PYTHON) $^ $@
+
+card: build/forth.img build/fonts.bin $(if $(SLIDE),slides)
+	$(PYTHON) card.py --port $(PORT) --volume $(VOLUME) $(if $(filter 1,$(KEEP)),--keep) $(if $(filter 1,$(PRESS)),--press) \
+	    $(if $(filter 1,$(BURN)),--burn) $(if $(filter 1,$(YES)),--yes) $(CARD) $(if $(SLIDE),$(SHOWS))
+
+cardcheck: build/fonts.bin
+	$(PYTHON) cardcheck.py
+
+cardcheck-sim: build/forth.img
+	$(MAKE) -C $(COMP) build/vl_forthlive/run
+	$(PYTHON) cardcheck.py sim
 
 blocks:
 	mkdir -p build

@@ -34,6 +34,35 @@ with one LOAD:
 - **A second LOAD** loads nothing again: it starts the app, and for the PWM module does nothing.
 - An app's words are in a vocabulary of its own, whose name is in its first block; only its start word is in FORTH.
 
+## All of it at once: make card
+
+    make card PORT=COM4
+
+fills a new card: the kernel, flo32's fonts 0 to 4 (range FONTS), the directories (`source/file.fb`), and every file of the table above at its block, with
+the slideshows' letters and photos. **All that was on the card is lost;** it asks before it begins. The PC types the FORTH words itself, over the serial port
+(`card.py`); about 7 minutes. No terminal may be open meanwhile.
+
+1. The bitstream `../computer/build/flo64.fs` goes into the FPGA, until the power is off. It is not built here: if there is none, it says so.
+2. The boot loader asks for a kernel and gets it. If one starts from the card or the flash, that one installs the new one, and the computer starts again.
+3. `S" flo64" NEW-VOLUME`, `INSTALL`, and a `RECEIVE` for each file.
+4. The computer starts again, and FORTH must come from the card without a complaint.
+
+| | |
+|---|---|
+| `KEEP=1` | brings an older card up to date: no `NEW-VOLUME`, all other blocks stay |
+| `PRESS=1` | no bitstream (the board has one in its flash, say): press S1 when asked, twice or three times |
+| `BURN=1` | the bitstream into the flash, too |
+| `SLIDES=0` | without the slideshows' letters and photos: about 5 minutes |
+| `VOLUME=name` | the card's name |
+| `YES=1` | does not ask |
+
+It stops at the first error, and says where and what the board answered; then simply once more. An app that the card starts by itself is ended with Esc, and
+its startup block removed. Invaders and Barrel Climb look only at the USB keyboard: press Esc there, or hold S2 while the computer starts.
+
+**Tested:** `make cardcheck` (10 s): a board written in Python, with a new card, older kernels, startup blocks, and 14 faults at which it must stop, each at the right place.
+`make cardcheck-sim` (16 minutes): the same `card.py` talks with the real loader and the real kernel in the simulated computer: an empty card, the kernel, the volume, INSTALL,
+three files (one at block 11000), the start from the card, and an app from it. Not tested: a real serial port, openFPGALoader, a real card.
+
 ## The slideshows' fonts and pictures
 
 Their letters are smooth: the PC renders them from its own fonts, Grenchen's photos too. Both need Python with Pillow.

@@ -100,6 +100,11 @@ build/vl_forth/run: ../forth/forth_tb.v $(CPU)/control.vh $(CPU)/selectors.vh $(
 	mkdir -p build
 	sh ../display/verilate.sh build forth $(filter %.v,$^)
 
+# the same, for a program on the PC that talks with it (../forth/cardcheck.py)
+build/vl_forthlive/run: ../forth/forth_tb.v ../forth/live.cpp $(CPU)/control.vh $(CPU)/selectors.vh $(SRC) $(MODEL)
+	mkdir -p build
+	sh ../display/verilate.sh build forthlive $(filter %.v,$^) ../../../forth/live.cpp
+
 run-forth: build/vl_forth/run $(FONTS) build/boot3.hex
 	$(VRUN) build/vl_forth/run +card=../forth/build/$(RUN).img +type=../forth/build/$(RUN).bin $(PLUS) > ../forth/build/$(RUN).txt || true
 

@@ -7,13 +7,20 @@
 //   whole picture goes into the file of +picture= (n: with .n behind its name), a line rrggbb for each dot; n = 255: only the clock, but not before
 //   the screen has 640 x 480 dots; 6 and n: wait for n pictures. The end: a last prompt
 // The board's register says 5 MHz, so FORTH's millisecond has 5000 ticks, a tenth of a real one.
+//   With LIVE defined all that comes from a pipe instead (live.cpp, cardcheck.py), and the card has 48 MB.
 //   +long=n: it stops after n ms, not 1200; one second is 50 million ticks
 //   +sound=file: the samples that go out     +net: the Ethernet module is there     +frames=file: the frames that go out, a line of hex each
 // What the computer says goes to the output. Simulated time is limited to 1.2 s, 60 million ticks, but for +long; test.py judges.
 `timescale 1ns/1ps
 module forth_tb;
     localparam BAUD = 5_000_000;                   // 10 ticks a bit, for a short simulation
+`ifdef LIVE
+    localparam SIZE = 50331648;                // 48 MB: LCARS and LEDIT, too
+    import "DPI-C" function int live_get();    // live.cpp
+    integer    live = -1, pause = 0;
+`else
     localparam SIZE = 8388608;                 // 8 MB: the ranges BOOT .. SOURCE
+`endif
     reg  clk = 0, reset = 1, line = 1, s2 = 0, kbd = 1;
     // what is connected (devtest.fs): UART1 to itself, 2 and 3 to each other; the sending wires of 4 and 5 to the interrupt inputs 1 and 2;
     // SPI bus 0: a flash is device 5; bus 1: MOSI to MISO, its other wires to the interrupt inputs 10 .. 14; I2C: devices $68 (a clock whose
@@ -104,6 +111,16 @@ module forth_tb;
         n = 0;
         if ($value$plusargs("type=%s", name)) begin f = $fopen(name, "rb"); n = $fread(typed, f); $fclose(f); end
         repeat (5) @(posedge clk); #1 reset = 0;
+`ifdef LIVE
+        while (live != -2) begin
+            live = live_get();
+            if (live == -1) #20_000;
+            else if (live[15:8] == 0) begin put(live[7:0]); #(pause * 200); end
+            else if (live[15:8] == 7) begin reset = 1; repeat (5) @(posedge clk); #1 reset = 0; end
+            else if (live[15:8] == 8) pause = live[7:0];
+        end
+        done("end");
+`endif
         for (at = 0; at < n; at = at + 2)
             if (typed[at] == 1) begin wait (prompts != 0); prompts = 0; #(20 * bit_ns); end
             else if (typed[at] == 2)

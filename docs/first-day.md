@@ -105,22 +105,16 @@ FAILED means: `../computer/computer.md`. Then type: it comes back. S1 starts it 
     : SQ DUP * ;   7 SQ .          49
     SD-BLOCKS .                    the card's size in blocks of 512 bytes; 0: no card
 
-**The card. This overwrites what is on it.** On the board:
+**The card. This overwrites all that is on it.** End the terminal, then:
 
-    S" FLO64" NEW-VOLUME
+    make card
 
-Then end the terminal, and
+It asks once, then does everything by itself: the kernel, the directories, all apps, Scheme, LCARS and LEDIT, about 7 minutes (`../forth/apps.md`, "All of it at once").
+At the end the board must start FORTH from the card, `sd card: loading ..`. If it stops, it says where; then once more. By hand, one file after the other, it goes too: `make install`,
+`make system`, `make blocks` (`../forth/forth.md`).
 
-    make install                   type INSTALL
-    make system                    type 512 RECEIVE
-
-S1: now the kernel must come from the card, `sd card: loading ..`. Then a first app and the GUI:
-
-    make blocks FB=source/flo32.fb FIRST=1080          1080 RECEIVE
-    make blocks FB=source/invaders.fb FIRST=1100       1100 RECEIVE     1100 LOAD
-    make blocks FB=source/lcars.fb FIRST=10000         10000 RECEIVE    10000 LOAD
-
-The others: `../forth/apps.md`. Without a USB keyboard an app that wants held keys cannot be played; Esc from the terminal may not end it, S1 does.
+    1100 LOAD                      Invaders (the USB keyboard comes in step 7; S1 ends it)
+    10000 LOAD                     LCARS
 
 ### 7. The modules, one at a time
 
