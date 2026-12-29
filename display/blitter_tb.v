@@ -41,7 +41,7 @@ module blitter_tb;
     integer      i_wait, seed0;
     integer      list = -1;                         // the batch whose commands are listed
     integer      only = -1;                         // one operation, a command a batch
-    integer      seed = 1, wrong = 0, batches = 30, batch, i, j, n_cmd = 0, n_px = 0, fulls = 0, errors = 0, aborts = 0, resets = 0, waits = 0, overlaps = 0, slow = 0;
+    integer      seed = 1, wrong = 0, batches = 30, batch, i, j, n_cmd = 0, n_px = 0, fulls = 0, errors = 0, aborts = 0, probes = 0, resets = 0, waits = 0, overlaps = 0, slow = 0;
     integer      count [0:9];
     reg  [7:0]   img [0:SIZE-1], img0 [0:SIZE-1], may [0:SIZE-1];       // as it must be; before the batch; may: any of what was drawn
     reg          loose;                                                 // the batch broke off: a byte may be old or new
@@ -55,6 +55,8 @@ module blitter_tb;
     always @(posedge v_clk) if (b_take === 1'b1) begin
         if (b_addr[29:17] != BASE[29:17]) bad("an order outside the region");
     end
+    // BUSY ends when nothing is on its way any more: no order, no line
+    always @(posedge clk) if (!reset & !dut.busy & (dut.used != 0 | dut.asked != 0 | dut.have | dut.put)) bad("not busy, and something is on its way");
     // ================================================================ the video unit reads
     reg  [24:0]  asked [0:63];
     integer      vput = 0, vget = 0, left = 0, vseed = 5, vl;
@@ -271,13 +273,29 @@ module blitter_tb;
             end
         end
     endtask
+    // after an ABORT the pixels of the batch may be old or new. So that a line of the command that broke off cannot pass for right, another one
+    // comes at once: a COPY whose source nobody has touched, and whose pixels must all be right
+    reg          probe;
+    task choose_probe;
+        begin
+            probe = 0; tries = 0;
+            while (!probe && tries < 200) begin
+                tries = tries + 1; probe = 1;
+                op = COPY; fmt = 2; rop = 0; clip = 0; see = 0; keyed = 0; irq_ = 0; sync = 0; same = 0; bpp = 4; sbpp = 4; alpha = 255;
+                w = 1 + rnd(40); h = 1 + rnd(6); dstride = 4 * (w + rnd(30)); sstride = 4 * (w + rnd(30)); dx = 0; dy = 0; sx = 0; sy = 0;
+                dbase = 4 * rnd((SIZE - h * dstride) / 4); sbase = 4 * rnd((SIZE - h * sstride) / 4);
+                slowest = sbase; shighest = sbase + h * sstride - 1; lowest = dbase; highest = dbase + h * dstride - 1;
+                if (slowest <= highest && lowest <= shighest) probe = 0;
+                for (a = slowest; a <= shighest; a = a + 1) if (may[a]) probe = 0;
+            end
+        end
+    endtask
     task send;                                      // the registers and CMD; every one, or CMD again as after exception 14
         begin
             access(1, 12'h20, BASE + dbase); access(1, 12'h24, dstride); access(1, 12'h28, {dy[15:0], dx[15:0]}); access(1, 12'h2C, {4'd0, h[11:0], 4'd0, w[11:0]});
             access(1, 12'h30, BASE + sbase); access(1, 12'h34, sstride); access(1, 12'h38, {sy[15:0], sx[15:0]}); access(1, 12'h3C, {4'd0, sh[11:0], 4'd0, sw[11:0]});
             access(1, 12'h40, colour); access(1, 12'h44, colour2); access(1, 12'h48, key); access(1, 12'h4C, alpha); access(1, 12'h50, {y2[15:0], x2[15:0]});
             access(1, 12'h54, thick); access(1, 12'h60, {cy0[15:0], cx0[15:0]}); access(1, 12'h64, {cy1[15:0], cx1[15:0]}); access(1, 12'h68, sline);
-            command;
         end
     endtask
     task command;
@@ -316,8 +334,8 @@ module blitter_tb;
     endtask
     task finish;
         begin
-            $display("blitter: seed %0d, %0d commands (FILL %0d COPY %0d KEY %0d BLEND %0d FBLEND %0d ROP %0d EXPAND %0d LINE %0d FRAME %0d STRETCH %0d), %0d pixels, %0d overlaps, %0d waits, %0d fulls, %0d errors, %0d aborts, %0d resets; %0d wrong",
-                seed0, n_cmd, count[0], count[1], count[2], count[3], count[4], count[5], count[6], count[7], count[8], count[9], n_px, overlaps, waits, fulls, errors, aborts, resets, wrong + mem.mc.wrong);
+            $display("blitter: seed %0d, %0d commands (FILL %0d COPY %0d KEY %0d BLEND %0d FBLEND %0d ROP %0d EXPAND %0d LINE %0d FRAME %0d STRETCH %0d), %0d pixels, %0d overlaps, %0d waits, %0d fulls, %0d errors, %0d aborts (%0d with a COPY at once), %0d resets; %0d wrong",
+                seed0, n_cmd, count[0], count[1], count[2], count[3], count[4], count[5], count[6], count[7], count[8], count[9], n_px, overlaps, waits, fulls, errors, aborts, probes, resets, wrong + mem.mc.wrong);
             $finish;
         end
     endtask
@@ -350,11 +368,20 @@ module blitter_tb;
                 if (batch == list) $display("batch %0d breaks %0d store %h: op %0d fmt %0d clip %0d (%0d,%0d..%0d,%0d) same %0d w %0d h %0d d %0d,%0d base %0d stride %0d s %0d,%0d base %0d stride %0d; to %0d %0d.. %0d", batch, breaks,
                     store ? (s_line - BASE[29:5]) * 32 : 0, op, fmt, clip, cx0, cy0, cx1, cy1, same, w, h, dx, dy, dbase, dstride, sx, sy, sbase, sstride, out_, lowest, highest);
                 draw;
-                send;
+                send; command;
             end
             if (breaks) begin
                 repeat (rnd(400)) @(posedge clk);
-                if (breaks == 1) begin access(1, 12'h0C, 32'h8000_0000); aborts = aborts + 1; if (rnd(2)) command; end    // the last command once more, at once
+                if (breaks == 1) begin
+                    probe = 0; if (rnd(4)) choose_probe;
+                    if (probe) begin send; repeat (rnd(200)) @(posedge clk); end                        // only the registers: CMD follows the ABORT
+                    wait (!store & !early);
+                    access(1, 12'h0C, 32'h8000_0000); aborts = aborts + 1;
+                    if (probe) begin
+                        command; probes = probes + 1; loose = 0; draw;
+                        for (y = 0; y < h; y = y + 1) for (x = 0; x < 4 * w; x = x + 1) may[dbase + y * dstride + x] = 0;
+                    end else if (rnd(2)) command;                                                       // the last command once more, at once
+                end
                 else begin @(posedge clk); #1 reset = 1; repeat (1 + rnd(3)) @(posedge clk); #1 reset = 0; resets = resets + 1; end
             end
             idle;
@@ -379,7 +406,7 @@ module blitter_tb;
             op = o_; fmt = f_; clip = 0; see = 0; keyed = 0; sync = 0; irq_ = 0; rop = 6; bpp = 1 << f_; sbpp = (op == BLEND) ? 4 : bpp;
             dbase = 0; dstride = 320 * bpp; sbase = 65536 + 4; sstride = (op == EXPAND) ? 40 : 160 * sbpp; dx = 3; dy = 0; sx = 0; sy = 0; w = 100; h = 50; sw = 50; sh = 25; x2 = 102; y2 = 49;
             thick = 1; alpha = 128; colour = 32'h80FF_4020; colour2 = 0; key = 32'h1234_5678; cx0 = 0; cy0 = 0; cx1 = 0; cy1 = 0; sline = 0;
-            send; t0 = $time; got = 1; while (!dut.done) @(posedge clk);
+            send; command; t0 = $time; got = 1; while (!dut.done) @(posedge clk);
             j = ($time - t0) / 20; i = (op == LINE) ? 100 : 5000;
             $display("%0s: %0d pixels in %0d ticks, %0d.%0d pixels a tick, %0d MB/s", name, i, j, i / j, (i * 10 / j) % 10, i * bpp * 50 / j);
         end

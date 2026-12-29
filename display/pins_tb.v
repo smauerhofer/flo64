@@ -37,6 +37,25 @@ module pins_tb;
     reg  [23:0] got, want;
     reg         h, h_was;
     always @(dut.pix_mode) begin #200 if (dut.locked | !dut.clocks.pll_reset) bad("a new mode without a new start of the PLL"); end
+    // ---- the serializers' reset: it ends while the fast clock stands, long after its last edge and long before the next; and all four
+    //      load a word in the same tick, not at the pixel clock's edge
+    real        t_fast = 0, t_clear = 0, t_pix = 0, t_near = 1000, t_after = 1000, t_load = 0, gap_b, gap_a;
+    integer     n_clear = 0;
+    always @(dut.fast) begin
+        if (n_clear > 0 && t_clear > t_fast && $realtime - t_clear < 100) bad("the reset ends, and the clock runs at once");
+        t_fast = $realtime;
+    end
+    always @(negedge dut.hdmi.clear) begin
+        t_clear = $realtime; n_clear = n_clear + 1;
+        if (t_fast > 0 && t_clear - t_fast < 100) bad("the reset ends while the clock runs");
+        if (dut.locked) bad("a reset while locked");
+    end
+    wire [3:0]  up = {dut.hdmi.pair[3].ser.d_up0, dut.hdmi.pair[2].ser.d_up0, dut.hdmi.pair[1].ser.d_up0, dut.hdmi.pair[0].ser.d_up0};
+    always @(posedge dut.pix) begin #0.01 if (dut.locked) begin gap_b = $realtime - 0.01 - t_load; if (gap_b < t_near) t_near = gap_b; end t_pix = $realtime - 0.01; end
+    always @(posedge dut.fast) begin
+        if (dut.locked && up != 4'h0 && up != 4'hF) bad("the four do not load together");
+        if (up == 4'hF) begin t_load = $realtime; gap_a = $realtime - t_pix; if (dut.locked && gap_a < t_after) t_after = gap_a; end
+    end
     // ---- the serial port
     integer     j_tx, khz, n_said = 0;
     reg  [8*60-1:0] text = 0, said = 0;
@@ -101,7 +120,9 @@ module pins_tb;
         if (dut.khz !== 20'h10995) bad("counting in decimal digits");
         force dut.frame = 1; repeat (37) @(negedge clk); force dut.frame = 0;
         if (dut.frames !== 8'h37) bad("counting frames");
-        $display("pins, mode %0d: %0.3f MHz, \"%0s\"; %0d wrong", mode, 1000.0 / period, said[8*46-1:0], wrong);
+        if (n_clear != mode + 1) bad("one reset for each mode");
+        if (t_near < period / 6 || t_after < period / 6) bad("a word is loaded at the pixel clock's edge");
+        $display("pins, mode %0d: %0.3f MHz, a word loaded %0.1f ns after the pixel clock, %0.1f before; \"%0s\"; %0d wrong", mode, 1000.0 / period, t_after, t_near, said[8*46-1:0], wrong);
         $finish;
     end
     initial begin #3_000_000 $display("pins, mode %0d: no end; 1 or more wrong", mode); $finish; end

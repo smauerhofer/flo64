@@ -45,8 +45,11 @@ The one warning left, PR1014 ("generic routing resource will be used to clock si
 means the oscillator's pin V22 does not reach a global clock line directly. Harmless at
 these speeds; the computer will take its clocks from a PLL fed by V22.
 
+**When the board is there: `docs/first-day.md`**, step by step.
+
 | file | what |
 |------|------|
+| `docs/first-day.md` | the board's first day: what to load in which order, what must be seen, what to write down |
 | `hello/hello.v` | sends "flo64", CR, LF once every second, 115,200 baud |
 | `hello/top.v`, `hello/top.cst`, `hello/top.sdc` | the Console's clock (V22, 50 MHz), button (AA13), serial port (U15) |
 | `hello/build.tcl` | Gowin EDA without the GUI: `gw_sh build.tcl` -> `impl/pnr/hello.fs` |

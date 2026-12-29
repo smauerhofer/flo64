@@ -74,7 +74,7 @@ Base address `7000_0000`, 32 bits each: LDRW and STRW.
 
 | offset | register | |
 |---|---|---|
-| `0x00` | VERSION | read: the day of the hardware (`version.txt`), as hex digits: `$2026_1226` |
+| `0x00` | VERSION | read: the day of the hardware (`version.txt`), as hex digits: `$2026_1229` |
 | `0x04` | CLK_HZ | read: the processor's clock in Hz, as the FPGA was built |
 | `0x08` | BUTTONS | read: bit 0 S1, bit 1 S2: 1 while pressed, not debounced |
 | `0x0C` | CTRL | bit 0 S1INT, bit 1 S1IE, bit 2 S2IE (below) |

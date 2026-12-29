@@ -21,7 +21,7 @@
 
 **S2 held at the reset** passes over the card and the flash: the way out of a bad kernel there.
 
-    flo64 boot, hardware 20261226
+    flo64 boot, hardware 20261229
     sd card: loading 000009A0 bytes to 00010000  ok, start at 00010000
 
 A dot comes at each 64 KB. With an image from the serial port nothing is said until it is all there: flo32 found that

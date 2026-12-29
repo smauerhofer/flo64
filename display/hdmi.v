@@ -3,7 +3,8 @@
 module hdmi (
     input  wire       pix,
     input  wire       fast,                 // 5 x pix, from the same divider
-    input  wire       reset,
+    input  wire       clear,                // the serializers' reset, which ends while the clocks stand (clocks.v)
+    input  wire       reset,                // no signal: all wires stand still
     input  wire [7:0] red, green, blue,
     input  wire       visible, hsync, vsync,
     input  wire [2:0] mode,
@@ -34,14 +35,16 @@ module hdmi (
     tmds b (.pix(pix), .data(d[7:0]),   .control({d[24], d[25]}), .visible(d[26]), .code(enc[0]));
     tmds g (.pix(pix), .data(d[15:8]),  .control({1'b0, pre_video | pre_island}), .visible(d[26]), .code(enc[1]));
     tmds r (.pix(pix), .data(d[23:16]), .control({1'b0, pre_island}),             .visible(d[26]), .code(enc[2]));
-    assign code[0] = own ? own0 : enc[0];
-    assign code[1] = own ? own1 : enc[1];
-    assign code[2] = own ? own2 : enc[2];
-    assign code[3] = 10'b0000011111;
+    reg         on = 0;
+    always @(posedge pix) on <= !reset;
+    assign code[0] = {10{on}} & (own ? own0 : enc[0]);
+    assign code[1] = {10{on}} & (own ? own1 : enc[1]);
+    assign code[2] = {10{on}} & (own ? own2 : enc[2]);
+    assign code[3] = {10{on}} & 10'b0000011111;
     genvar i;
     generate for (i = 0; i < 4; i = i + 1) begin : pair
         wire serial;
-        OSER10 ser (.PCLK(pix), .FCLK(fast), .RESET(reset),
+        OSER10 ser (.PCLK(pix), .FCLK(fast), .RESET(clear),
             .D0(code[i][0]), .D1(code[i][1]), .D2(code[i][2]), .D3(code[i][3]), .D4(code[i][4]),
             .D5(code[i][5]), .D6(code[i][6]), .D7(code[i][7]), .D8(code[i][8]), .D9(code[i][9]), .Q(serial));
         ELVDS_OBUF pins (.I(serial), .O(tmds_p[i]), .OB(tmds_n[i]));

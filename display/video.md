@@ -475,11 +475,15 @@ The kHz and Hz are measured, against the board's 50 MHz. `nothing` instead of `m
 - `pins_tb.v`: the whole test with Gowin's own models of the PLL, the divider and the serializer. The bits are read from the pins as a
   monitor does it: pixel clock, lines, colours; also the button and the serial port.
 
-16 mistakes put in on purpose are all found. **What it cannot say:** whether the PLL locks, and how good the signal is on the cable.
+18 mistakes put in on purpose are all found. **What it cannot say:** whether the PLL locks, and how good the signal is on the cable.
 `make picture MODE=3` writes a frame as `build/mode3.png`.
 
-**To look at on the board:** the serializers' reset ends on the pixel clock, and Gowin reports that this is too late for the fast clock (about 10 ns, "Recovery").
-It happens once after each new MODE, before there is a picture, and `place.py` does not judge it. If a mode sometimes comes up with wrong colours or without a picture, look here first.
+**The start of the serializers** (changed 2026-12-29). All four, and the divider that makes the pixel clock, must leave their reset in the same tick of the fast clock,
+2.7 ns long. Before, the reset ended on the pixel clock, and Gowin's report ("Recovery") said it came up to 3.6 ns too late, so one pair of wires might have started a tick
+behind the others. In Gowin's model of the serializer each word was also loaded exactly at the pixel clock's edge, with nothing to spare. Now the PLL lets its clock out only
+when the reset has ended (`ENCLK0`, `clocks.v`): 16 ticks of 20 ns after it. So all start with the clock's first edge, and a word is loaded in the middle of a pixel, 5.4 ns before
+the edge at 74 MHz. While there is no picture (`hdmi_psv` off, a new mode) the wires stand still, as before. `pins_tb.v` checks all this, and finds both parts of it undone.
+Gowin's tools have not seen it yet. If a mode still comes up with wrong colours sometimes, or without a picture, look here first.
 
 ## Step 2: the text layer
 

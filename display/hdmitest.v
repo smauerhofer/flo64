@@ -40,9 +40,9 @@ module hdmitest #(
     end
 
     // ================================================================ the picture
-    wire        pix, fast, locked;
+    wire        pix, fast, clear, locked;
     wire [2:0]  pix_mode;
-    video_clocks clocks (.clk(clk), .reset(reset), .mode(mode), .pix_mode(pix_mode), .fast(fast), .pix(pix), .locked(locked));
+    video_clocks clocks (.clk(clk), .reset(reset), .mode(mode), .pix_mode(pix_mode), .fast(fast), .pix(pix), .clear(clear), .locked(locked));
     reg  [3:0]  off = 4'hF;                 // the reset in the pixel clock; comes at once, goes in step with it
     always @(posedge pix or negedge locked)
         if (!locked) off <= 4'hF; else off <= {off[2:0], 1'b0};
@@ -54,7 +54,7 @@ module hdmitest #(
         .width(width), .height(height));
     pattern pattern (.pix(pix), .reset(pix_reset), .mode(pix_mode), .x(x), .y(y), .width(width), .height(height),
         .visible(visible), .hsync(hsync), .vsync(vsync), .rgb(rgb), .o_visible(p_visible), .o_hsync(p_hsync), .o_vsync(p_vsync));
-    hdmi hdmi (.pix(pix), .fast(fast), .reset(pix_reset), .red(rgb[23:16]), .green(rgb[15:8]), .blue(rgb[7:0]),
+    hdmi hdmi (.pix(pix), .fast(fast), .clear(clear), .reset(pix_reset), .red(rgb[23:16]), .green(rgb[15:8]), .blue(rgb[7:0]),
         .visible(p_visible), .hsync(p_hsync), .vsync(p_vsync),
         .mode(pix_mode), .sound_on(1'b0), .sample(32'd0), .sample_new(1'b0), .tmds_p(tmds_p), .tmds_n(tmds_n));
 

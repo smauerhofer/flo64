@@ -22,7 +22,7 @@ module hdmi_tb;
     reg  [23:0] rgb = 0;
     always @(posedge pix) rgb <= $random;
     wire [3:0]  p, n;
-    hdmi dut (.pix(pix), .fast(1'b0), .reset(reset), .red(rgb[23:16]), .green(rgb[15:8]), .blue(rgb[7:0]), .visible(visible), .hsync(hsync), .vsync(vsync),
+    hdmi dut (.pix(pix), .fast(1'b0), .clear(1'b0), .reset(reset), .red(rgb[23:16]), .green(rgb[15:8]), .blue(rgb[7:0]), .visible(visible), .hsync(hsync), .vsync(vsync),
         .mode(m), .sound_on(on), .sample(sample), .sample_new(new_), .tmds_p(p), .tmds_n(n));
     // ---- 48,000 samples a second, on a clock of their own; what was sent
     reg  [31:0] sent [0:65535];

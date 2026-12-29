@@ -237,9 +237,9 @@ module video #(
         io_rdata <= !(two & !we & ok) ? 32'd0 : r_font ? font_q : r_pal ? pal_q : r_spr ? spr_q[32*addr[3:2] +: 32] : r_reg ? value : r_cop ? cop_reg_q : r_list ? cop_list_q : 32'd0;
 
     // ================================================================ the pixel clock's side
-    wire        fast, locked;
+    wire        fast, clear, locked;
     wire [2:0]  pix_mode;
-    video_clocks clocks (.clk(clk), .reset(1'b0), .mode(mode), .pix_mode(pix_mode), .fast(fast), .pix(pix), .locked(locked));
+    video_clocks clocks (.clk(clk), .reset(1'b0), .mode(mode), .pix_mode(pix_mode), .fast(fast), .pix(pix), .clear(clear), .locked(locked));
     reg  [3:0]  off = 4'hF;
     reg  [1:0]  show = 0;
     always @(posedge pix or negedge locked)
@@ -333,7 +333,7 @@ module video #(
         .p_we(row_we), .p_wa(b_wa[7:0]), .p_d(v_data), .pal_addr(s_pal_addr), .pal_q(s_pal_q),
         .i_rgb(m_rgb), .i_visible(m_visible), .i_hsync(m_hsync), .i_vsync(m_vsync), .i_solid(m_solid),
         .rgb(rgb), .o_visible(t_visible), .o_hsync(t_hsync), .o_vsync(t_vsync), .over(s_over), .c_go(c_go), .c_item(c_item), .c_ack(c_ack));
-    hdmi hdmi (.pix(pix), .fast(fast), .reset(p_reset | !show[1]), .red(rgb[23:16]), .green(rgb[15:8]), .blue(rgb[7:0]),
+    hdmi hdmi (.pix(pix), .fast(fast), .clear(clear), .reset(p_reset | !show[1]), .red(rgb[23:16]), .green(rgb[15:8]), .blue(rgb[7:0]),
         .visible(t_visible), .hsync(t_hsync), .vsync(t_vsync),
         .mode(pix_mode), .sound_on(snd_on), .sample(snd_sample), .sample_new(snd_new), .tmds_p(tmds_p), .tmds_n(tmds_n));
     assign hdmi_psv = hdmi_on;

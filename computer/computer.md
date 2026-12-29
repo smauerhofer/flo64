@@ -45,7 +45,7 @@ the interrupt controller, the timers, the microSD card, the two SPI buses, the S
 
 It runs at once, and again after every reset. On the serial port (115,200 baud, 8N1):
 
-    flo64, built 20261226, clock 02FAF080
+    flo64, built 20261229, clock 02FAF080
     arithmetic, shifts ........ ok
     64 x 64 = 128 bits ........ ok
     whole divisions ........... ok

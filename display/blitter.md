@@ -228,12 +228,15 @@ the video unit use the DDR3 at the same time and look at their lines. 0 wrong.
 
 A short run also goes through Icarus Verilog, which knows undefined values.
 
-49 mistakes put in on purpose: 43 are found, one of them (bytes left over after an error in the middle of a line) only by runs of one operation alone;
-such runs are in `make blits` too. Six are not found:
+49 mistakes put in on purpose: 44 are found, one of them (bytes left over after an error in the middle of a line) only by runs of one operation alone;
+such runs are in `make blits` too. Five are not found:
 
 - a line read that is not needed: it only costs time;
 - two in FRAME, where its parts lie over each other in the same colour;
-- the limit of 16 lines on their way, and the DDR3 port's limit for the blitter: other limits keep them already;
-- after an ABORT, not waiting for the lines still on their way: **no test shows that this wait works.**
+- the limit of 16 lines on their way, and the DDR3 port's limit for the blitter: other limits keep them already.
+
+**After an ABORT** the blitter waits for the lines that are still on their way (2026-12-29: now a test shows that it does, and must). The bench took any pixel for right that the broken-off
+command might have drawn, also one made of a line that came too late. Now a COPY follows the ABORT at once, from a place nobody has touched, and every byte of it must be right; and when BUSY ends, no order and no line may be on its way.
+Four mistakes in this wait are found, three of them by the COPY in every one of 48 runs; the fourth, not waiting for the last writes, by the look at BUSY.
 
 In the computer: `test.s` (`../computer/computer.md`), with the copy of what the processor stored just before, exception 14 and interrupt 7.
