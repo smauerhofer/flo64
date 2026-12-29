@@ -2,7 +2,7 @@
 
 The processor has tagged values, list opcodes, an allocation pointer with a heap limit that calls the garbage collector, and a stack
 of its own for the values the collector must find. On top of that runs a **Scheme**, written in FORTH as an app on the SD card
-([source/scheme.fb](source/scheme.fb), blocks 5000 .. 5043), from the flo32. New here: 64-bit values (fixnums of 62 bits), two spaces of
+([source/scheme.fb](source/scheme.fb), blocks 5000 .. 5045), from the flo32. New here: 64-bit values (fixnums of 62 bits), two spaces of
 127 MB, and the kernel's hook for a full heap.
 
 This file is the whole picture: what the hardware gives (in short; the details are in
@@ -74,7 +74,10 @@ case (`Define` is `define`), as in R5RS, so the keyboard's capitals do no harm.
 | `(set! x e)` | a defined variable (a global must be defined first) |
 | `(lambda (a b) body ...)`, `(lambda args ...)`, `(lambda (a . rest) ...)` | a closure |
 | `(begin e ...)` | the last one's value |
-| `(let ((v e) ...) body ...)` | a new frame (named `let`: later) |
+| `(let ((v e) ...) body ...)` | a new frame; no e sees the v |
+| `(let f ((v e) ...) body ...)` | the named `let`: f is a procedure of the v with this body, called with the e: a call of f in the tail is a loop |
+| `(let* ((v e) ...) body ...)` | one after the other: an e sees the v before it |
+| `(letrec ((v e) ...) body ...)`, `letrec*` | every e sees all the v: functions that call each other. The e are evaluated in their order; one that needs a later v is an error ("unbound variable") |
 | `(cond (test e ...) ... (else e ...))` | a clause `(test)` gives the test's value |
 | `(and e ...)`, `(or e ...)` | the last one in the tail |
 | `` `(a ,b ,@c) ``, `(quasiquote ...)` | a copy of the template: `,x` the value of x, `,@x` the elements of the list x spliced in; nested `` ` `` keep their own `,` (a level each); vectors are not walked |
@@ -102,62 +105,62 @@ that defines it (`DEFPRIM`).
 
 | primitive | arguments | gives | block |
 |---|---|---|---|
-| `+` `*` | n ... | the sum, the product (`(+)` 0, `(*)` 1) | 5024 |
-| `-` | n n ... | the difference; `(- n)` the negation | 5024 |
-| `quotient` `remainder` `modulo` | n n | truncated quotient and remainder; `modulo` floored | 5024 |
-| `=` `<` `>` `<=` `>=` | n n ... | #t when it holds for each neighbouring pair | 5024 |
-| `abs` | n | the absolute value | 5028 |
-| `min` `max` | n n ... | the smallest, the largest | 5028 |
-| `zero?` `positive?` `negative?` `odd?` `even?` | n | #t / #f | 5028 |
-| `square` | n | n * n | 5028 |
-| `gcd` `lcm` | n ... | the greatest common divisor (`(gcd)` 0), the least common multiple (`(lcm)` 1), >= 0 | 5028 |
-| `expt` | n k | n to the power k | 5028 |
-| `bitwise-and` `bitwise-ior` `bitwise-xor` | n ... | the bits combined (`(bitwise-and)` -1, the others 0) | 5030 |
-| `bitwise-not` | n | -n - 1 | 5030 |
-| `arithmetic-shift` | n n2 | n shifted left by n2 (right when n2 < 0, the sign kept) | 5030 |
-| `bit-count` | n | the 1 bits of n >= 0, the 0 bits of n < 0 (PCNT) | 5030 |
-| `integer-length` | n | the bits n needs without its sign: `(integer-length 255)` 8 (CLZ) | 5030 |
-| `first-set-bit` | n | the number of the lowest 1 bit, -1 for 0 | 5030 |
-| `bit-set?` | k n | #t when bit k of n is 1 | 5030 |
-| `car` `cdr` | pair | its car, its cdr | 5026 |
-| `cons` | x x2 | a new pair | 5026 |
-| `set-car!` `set-cdr!` | pair x | changes the pair | 5026 |
-| `list` | x ... | a new list of them | 5026 |
-| `length` | l | its number of elements | 5026 |
-| `append` | l ... x | a list of the elements of each, then the last (not copied) | 5032 |
-| `reverse` | l | a new list, reversed | 5032 |
-| `list-tail` | l k | l after k cdrs | 5032 |
-| `list-ref` | l k | element k (0: the first) | 5032 |
-| `memq` `memv` `member` | x l | the first tail of l whose car is x (`eq?`, `eqv?`, `equal?`), else #f | 5032 |
-| `assq` `assv` `assoc` | x l | the first pair of the list l whose car is x, else #f | 5032 |
-| `map` | f l | a new list of `(f x)` for each element (one list) | 5032 |
-| `for-each` | f l | `(f x)` for each element, in order; no value | 5032 |
-| `apply` | f l | f called with the elements of l | 5026 |
-| `null?` `pair?` `list?` `number?` `symbol?` `string?` `char?` `vector?` `boolean?` `procedure?` | x | #t / #f (`list?`: a proper list) | 5026 .. 5034 |
-| `not` | x | #t for #f, else #f | 5026 |
-| `eq?` `eqv?` | x x2 | the same value (fixnums and characters are immediate) | 5026 |
-| `equal?` | x x2 | the same, or lists and strings with equal parts | 5026 |
-| `vector` | x ... | a new vector of them | 5034 |
-| `make-vector` | k [x] | a new vector of k elements, each x (0 without it) | 5034 |
-| `vector-length` | v | its number of elements | 5026 |
-| `vector-ref` | v k | element k | 5026 |
-| `vector-set!` | v k x | sets element k | 5034 |
-| `vector->list` `list->vector` | v / l | the elements as a new list / vector | 5034 |
-| `char->integer` `integer->char` | c / k | the code 0 .. 255, the character | 5034 |
-| `string-length` | s | its number of characters | 5034 |
-| `string-ref` | s k | character k | 5034 |
-| `string=?` | s s2 | the same characters | 5034 |
-| `substring` `string-copy` | s k k2 / s [k [k2]] | a new string of characters k .. k2 - 1 (`string-copy`: all of s without k, k2) | 5038 |
-| `string-append` | s ... | a new string of them all | 5038 |
-| `symbol->string` `string->symbol` | sym / s | its name; the symbol of that name (the case kept) | 5038 |
-| `number->string` | n [radix] | its digits (radix 2 .. 36, 10 without it) | 5038 |
-| `string->number` | s | the fixnum it reads as (decimal), else #f; too big: an error | 5038 |
-| `display` `write` | x | x shown as the printer shows it: strings and characters as they are / as the reader reads them back | 5038 |
-| `newline` | | a new line | 5038 |
-| `load` | k | reads and evaluates the Scheme blocks from block k (its chain) | 5040 |
-| `defined?` | sym | #t when the symbol has a global value | 5040 |
-| `gc` | | collects; the bytes free | 5026 |
-| `exit` | | the REPL ends after this datum: back to FORTH | 5026 |
+| `+` `*` | n ... | the sum, the product (`(+)` 0, `(*)` 1) | 5026 |
+| `-` | n n ... | the difference; `(- n)` the negation | 5026 |
+| `quotient` `remainder` `modulo` | n n | truncated quotient and remainder; `modulo` floored | 5026 |
+| `=` `<` `>` `<=` `>=` | n n ... | #t when it holds for each neighbouring pair | 5026 |
+| `abs` | n | the absolute value | 5030 |
+| `min` `max` | n n ... | the smallest, the largest | 5030 |
+| `zero?` `positive?` `negative?` `odd?` `even?` | n | #t / #f | 5030 |
+| `square` | n | n * n | 5030 |
+| `gcd` `lcm` | n ... | the greatest common divisor (`(gcd)` 0), the least common multiple (`(lcm)` 1), >= 0 | 5030 |
+| `expt` | n k | n to the power k | 5030 |
+| `bitwise-and` `bitwise-ior` `bitwise-xor` | n ... | the bits combined (`(bitwise-and)` -1, the others 0) | 5032 |
+| `bitwise-not` | n | -n - 1 | 5032 |
+| `arithmetic-shift` | n n2 | n shifted left by n2 (right when n2 < 0, the sign kept) | 5032 |
+| `bit-count` | n | the 1 bits of n >= 0, the 0 bits of n < 0 (PCNT) | 5032 |
+| `integer-length` | n | the bits n needs without its sign: `(integer-length 255)` 8 (CLZ) | 5032 |
+| `first-set-bit` | n | the number of the lowest 1 bit, -1 for 0 | 5032 |
+| `bit-set?` | k n | #t when bit k of n is 1 | 5032 |
+| `car` `cdr` | pair | its car, its cdr | 5028 |
+| `cons` | x x2 | a new pair | 5028 |
+| `set-car!` `set-cdr!` | pair x | changes the pair | 5028 |
+| `list` | x ... | a new list of them | 5028 |
+| `length` | l | its number of elements | 5028 |
+| `append` | l ... x | a list of the elements of each, then the last (not copied) | 5034 |
+| `reverse` | l | a new list, reversed | 5034 |
+| `list-tail` | l k | l after k cdrs | 5034 |
+| `list-ref` | l k | element k (0: the first) | 5034 |
+| `memq` `memv` `member` | x l | the first tail of l whose car is x (`eq?`, `eqv?`, `equal?`), else #f | 5034 |
+| `assq` `assv` `assoc` | x l | the first pair of the list l whose car is x, else #f | 5034 |
+| `map` | f l | a new list of `(f x)` for each element (one list) | 5034 |
+| `for-each` | f l | `(f x)` for each element, in order; no value | 5034 |
+| `apply` | f l | f called with the elements of l | 5028 |
+| `null?` `pair?` `list?` `number?` `symbol?` `string?` `char?` `vector?` `boolean?` `procedure?` | x | #t / #f (`list?`: a proper list) | 5028 .. 5036 |
+| `not` | x | #t for #f, else #f | 5028 |
+| `eq?` `eqv?` | x x2 | the same value (fixnums and characters are immediate) | 5028 |
+| `equal?` | x x2 | the same, or lists and strings with equal parts | 5028 |
+| `vector` | x ... | a new vector of them | 5036 |
+| `make-vector` | k [x] | a new vector of k elements, each x (0 without it) | 5036 |
+| `vector-length` | v | its number of elements | 5028 |
+| `vector-ref` | v k | element k | 5028 |
+| `vector-set!` | v k x | sets element k | 5036 |
+| `vector->list` `list->vector` | v / l | the elements as a new list / vector | 5036 |
+| `char->integer` `integer->char` | c / k | the code 0 .. 255, the character | 5036 |
+| `string-length` | s | its number of characters | 5036 |
+| `string-ref` | s k | character k | 5036 |
+| `string=?` | s s2 | the same characters | 5036 |
+| `substring` `string-copy` | s k k2 / s [k [k2]] | a new string of characters k .. k2 - 1 (`string-copy`: all of s without k, k2) | 5040 |
+| `string-append` | s ... | a new string of them all | 5040 |
+| `symbol->string` `string->symbol` | sym / s | its name; the symbol of that name (the case kept) | 5040 |
+| `number->string` | n [radix] | its digits (radix 2 .. 36, 10 without it) | 5040 |
+| `string->number` | s | the fixnum it reads as (decimal), else #f; too big: an error | 5040 |
+| `display` `write` | x | x shown as the printer shows it: strings and characters as they are / as the reader reads them back | 5040 |
+| `newline` | | a new line | 5040 |
+| `load` | k | reads and evaluates the Scheme blocks from block k (its chain) | 5042 |
+| `defined?` | sym | #t when the symbol has a global value | 5042 |
+| `gc` | | collects; the bytes free | 5028 |
+| `exit` | | the REPL ends after this datum: back to FORTH | 5028 |
 
 An argument of the wrong type is an error (`not a number`, `not a pair`, `not a
 vector`, `not a string`, `not a list`, `index out of range`, ...), a result beyond the
@@ -292,7 +295,7 @@ meanwhile), except the two operands of that CONS. Such code keeps its
 values on the Lisp stack (`>L ... L>`) or in LVARs. The reader, for instance, keeps a
 list's items on the Lisp stack until the `)`, then builds the list with CONSes only.
 
-**Texts in the heap.** The string primitives that make a string (block 5038) keep a
+**Texts in the heap.** The string primitives that make a string (block 5040) keep a
 source's text as *base k n* (base the payload's start, k an offset, n a length) and
 make the base good again after the one ALLOC. A GC changes in the old space only the
 first two words of each object it copies (the header becomes `FWD`, the first payload
@@ -369,7 +372,7 @@ word, any other pair is an application, anything else is its own value.
 
 An **environment** is `()` (the global one: each symbol's value cell) or a list of
 **frames**, the innermost first; a frame is a pair whose car is a list of bindings
-`(symbol . value)`. A closure's call makes one frame (`BIND`), so does `let`; a
+`(symbol . value)`. A closure's call makes one frame (`BIND`), so do `let` and `letrec`; `let*` makes one for each binding, the named `let` one for its name and one for the call; a
 `define` inside a body adds a binding to the first frame.
 
 **Tail calls.** A special form's word gives either a value or "go on": then it has
@@ -449,19 +452,20 @@ that uses them, no call.
 | 5012 reader | `READ ( -- x )`, `READ-ITEM READ-LIST READ-QUOTED READ-STRING READ-CHAR READ-HASH` |
 | 5014 environments | `L2@ L3@ L4@ L1! L2! L3! LPICK`; `T-CLOSURE T-PRIM CLOSURE? PRIM? MAKE-CLOSURE CLO-PARAMS CLO-BODY CLO-ENV`; `EVAL ( x env -- v )`; `LOOKUP VAR-VALUE VAR-SET DEFINE-VAR` |
 | 5016 apply | `TAIL-SEQ EVAL-SEQ EVLIS BIND ARGC-OK? APPLY-PRIM APPLY-PROC` |
-| 5018 special forms | `F-QUOTE F-IF F-DEFINE F-SET F-LAMBDA F-BEGIN F-LET F-COND F-AND F-OR`; the names `S-IF ... S-ELSE` |
-| 5020 quasiquote | `FORM? LIST2 APPEND2 QQ F-QUASI` |
-| 5022 eval | `SPECIALS SPECIAL APPLICATION (EVAL) EVAL-SYMBOLS` |
-| 5024 primitives 1 | `ARG1 ARG2 NUM (T+) (T-) P+ P- P* FIX* P-QUOTIENT P-REMAINDER P-MODULO COMPARE P= P< P> P<= P>= EQUAL?` |
-| 5026 primitives 2 | `P-CAR ... P-GC`, `DONE?`; `DEFPRIM PRIM-LINK` and the table of the primitives |
-| 5028 primitives 3 | numbers: `FOLD FOLD1 ABS-T GCD-T LCM-T`, `P-ABS ... P-EXPT` |
-| 5030 primitives 4 | bits: `P-BIT-AND ... P-BIT-SET? BITS`; `PCNT CLZ ARSHIFT` are the kernel's |
-| 5032 primitives 5 | lists: `CHECK-LIST LIST-REVERSE LIST-APPEND (APPEND) TAIL MEM ASS`, `P-APPEND ... P-FOR-EACH` |
-| 5034 primitives 6 | vectors, characters, strings: `CHECK-VEC CHECK-STR CHECK-INDEX`, `P-VECTOR? ... P-STRING=?` |
-| 5036 printer | `WRITE ( x -- ) DISPLAY ( x -- ) PRINT` |
-| 5038 primitives 7 | `FRESH >TEXT MAKE-STRING3 SPAN APPEND-P`, `P-SUBSTRING P-STRING-APPEND P-SYMBOL->STRING P-STRING->SYMBOL P-NUMBER->STRING P-STRING->NUMBER P-DISPLAY P-WRITE P-NEWLINE` |
-| 5040 load | `FMT-SCHEME ?CR SCHEME-BLOCK BLOCK-REFILL SAVE-SRC RESTORE-SRC LOAD-LOOP .WHERE SCM-BLOCKS P-LOAD P-DEFINED?`; `EOF?` (block 5010) |
-| 5042 REPL | `MAKE-PRIM INIT-PRIMS REPL REPL-ONE .ERROR`; the tests `IOTA LSUM .HEAP GC-TEST`; `SCHEME-INIT ( u -- )`; `SCHEME` and `SCM-LOAD` (in FORTH) |
+| 5018 special forms | `F-QUOTE F-IF F-DEFINE F-SET F-LAMBDA F-BEGIN F-COND F-AND F-OR`; the names `S-IF ... S-ELSE` |
+| 5020 let | `NEW-FRAME BINDINGS COLUMN LET-BODY F-NAMED F-LET F-LET* F-LETREC` |
+| 5022 quasiquote | `FORM? LIST2 APPEND2 QQ F-QUASI` |
+| 5024 eval | `SPECIALS SPECIAL APPLICATION (EVAL) EVAL-SYMBOLS` |
+| 5026 primitives 1 | `ARG1 ARG2 NUM (T+) (T-) P+ P- P* FIX* P-QUOTIENT P-REMAINDER P-MODULO COMPARE P= P< P> P<= P>= EQUAL?` |
+| 5028 primitives 2 | `P-CAR ... P-GC`, `DONE?`; `DEFPRIM PRIM-LINK` and the table of the primitives |
+| 5030 primitives 3 | numbers: `FOLD FOLD1 ABS-T GCD-T LCM-T`, `P-ABS ... P-EXPT` |
+| 5032 primitives 4 | bits: `P-BIT-AND ... P-BIT-SET? BITS`; `PCNT CLZ ARSHIFT` are the kernel's |
+| 5034 primitives 5 | lists: `CHECK-LIST LIST-REVERSE LIST-APPEND (APPEND) TAIL MEM ASS`, `P-APPEND ... P-FOR-EACH` |
+| 5036 primitives 6 | vectors, characters, strings: `CHECK-VEC CHECK-STR CHECK-INDEX`, `P-VECTOR? ... P-STRING=?` |
+| 5038 printer | `WRITE ( x -- ) DISPLAY ( x -- ) PRINT` |
+| 5040 primitives 7 | `FRESH >TEXT MAKE-STRING3 SPAN APPEND-P`, `P-SUBSTRING P-STRING-APPEND P-SYMBOL->STRING P-STRING->SYMBOL P-NUMBER->STRING P-STRING->NUMBER P-DISPLAY P-WRITE P-NEWLINE` |
+| 5042 load | `FMT-SCHEME ?CR SCHEME-BLOCK BLOCK-REFILL SAVE-SRC RESTORE-SRC LOAD-LOOP .WHERE SCM-BLOCKS P-LOAD P-DEFINED?`; `EOF?` (block 5010) |
+| 5044 REPL | `MAKE-PRIM INIT-PRIMS REPL REPL-ONE .ERROR`; the tests `IOTA LSUM .HEAP GC-TEST`; `SCHEME-INIT ( u -- )`; `SCHEME` and `SCM-LOAD` (in FORTH) |
 
 Each source block has a shadow block (the odd one after it) that says what its words
 do: `5003 LIST`, or `5002 EDIT` and its shadow there.
@@ -478,7 +482,7 @@ next line:
 | `in block u line n` (before the error) | the error came from a `(load)`: where it was reading |
 | `error: value stack full` / `empty` | exception 12 / 13 (`THROW -276` / `-277`): the Lisp stack |
 | `error: too deep (the return stack)` | `THROW -5`: calls nested too deep, not in tail positions (or a list nested too deep for the printer) |
-| `FORTH error <n>` | any other THROW |
+| `FORTH error <n>` | any other THROW; -23: a special form that lacks a part, as `(let ((a)) a)` |
 
 ## Testing from FORTH
 
@@ -494,12 +498,12 @@ next line:
 `GC-TEST` runs the whole path: CONS traps, GC-TRAP with LPUSH / LPOP, the copy of
 the roots, and the symbol table found again after it.
 
-Tested in simulation (`app_scheme.txt`, by `make apps`): 68 typed lines with their answers. Among them the largest and the smallest fixnum, an error of each
-kind, a Scheme app loaded twice, and collections with a space of 64 KB until it is full.
+Tested in simulation (`app_scheme.txt`, by `make apps`): 88 typed lines with their answers. Among them the largest and the smallest fixnum, an error of each
+kind, a Scheme app loaded twice, and collections with a space of 64 KB until it is full, also inside `let*`, `letrec` and a named `let`. It takes 17 minutes.
 
 ## Not there yet
 
-- errors as Scheme values, named `let`, `let*`, `letrec`
+- errors as Scheme values, `do`, `case`, `when`, `unless`
 - `map` over several lists; the graphics, sound and mouse words as primitives; the fractions and floats
 - a compiler to flo64 code: subroutine threaded as FORTH, with CAR, CDR and TADD inlined
 - the reader per task (below)

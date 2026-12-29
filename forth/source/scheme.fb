@@ -23,13 +23,13 @@ These lines, before the first @block, are a comment: they stay on the PC.
 
 @block title="Scheme" type=app
 [DEFINED] SCHEME [IF] SCHEME \\S [THEN]   // loaded: only started
-// Scheme: 5000 LOAD loads the blocks 5000 .. 5042, then starts the
+// Scheme: 5000 LOAD loads the blocks 5000 .. 5044, then starts the
 // REPL SCHEME; (exit) goes back to FORTH.
 @shadow
 Scheme: the app's block. A second 5000 LOAD only starts the REPL.
 
 The heap is set up once, when the words are loaded (SCHEME-INIT, block
-5042): what was read or defined stays from one SCHEME to the next.
+5044): what was read or defined stays from one SCHEME to the next.
 
 @block title="Scheme: primitives" type=part
 // Scheme's words are in the vocabulary SCHEMEV; SCHEME (in FORTH)
@@ -546,7 +546,7 @@ CLOSURE? PRIM?  a closure (T-CLOSURE 3: params, body, env), a primitive
          arguments, the name)
 MAKE-CLOSURE ( params body env -- clo ) the three on the Lisp stack
          while it allocates
-EVAL     ( x env -- v ) through 'EVAL ((EVAL), block 5022)
+EVAL     ( x env -- v ) through 'EVAL ((EVAL), block 5024)
 
 An environment is () (global: each symbol's value) or a list of
 frames, the innermost first; a frame is a pair, its car the bindings
@@ -618,7 +618,7 @@ APPLY-PROC ( args f -- v ) a primitive or a closure, not in a tail
 
 @block title="Scheme: special forms" type=part
 LVAR S-IF  LVAR S-DEFINE  LVAR S-SET  LVAR S-LAMBDA  LVAR S-BEGIN
-LVAR S-LET  LVAR S-COND  LVAR S-AND  LVAR S-OR  LVAR S-ELSE
+LVAR S-COND  LVAR S-AND  LVAR S-OR  LVAR S-ELSE
 // each ( -- v TRUE ) a value, or ( -- FALSE ): L1 (x), L2 (env) are
 // set to what EVAL goes on with (a tail call). L: x env
 : F-QUOTE  ( -- v t )  L@ CDR CAR TRUE ;
@@ -639,16 +639,6 @@ LVAR S-LET  LVAR S-COND  LVAR S-AND  LVAR S-OR  LVAR S-ELSE
 : F-BEGIN ( -- v t | f )
     L@ CDR DUP PAIR? 0= IF DROP UNSPEC TRUE EXIT THEN
     TAIL-SEQ FALSE ;
-: F-LET ( -- f )   // (let ((v e) ..) body ..): a new frame
-    L@ CDR CAR SYMBOL? IF L@ S" named let: not yet" ERROR-WITH THEN
-    NIL >L  L2@ CDR CAR >L                // L: rest bnds x env
-    BEGIN L@ PAIR? WHILE
-        L@ CAR CDR CAR  L4@ EVAL
-        L@ CAR CAR SWAP CONS  L2@ CONS L2!
-        L@ CDR L1!
-    REPEAT LDROP
-    L@ NIL CONS  L3@ CONS  LDROP  L2!
-    L@ CDR CDR TAIL-SEQ FALSE ;
 : F-COND ( -- v t | f )
     L@ CDR >L                             // L: clauses x env
     BEGIN L@ PAIR? WHILE
@@ -682,11 +672,69 @@ F-SET    (set! x e)
 F-LAMBDA (lambda (a b) body ...), (lambda args ...), (lambda (a . r)
          ...): a closure of the environment it is evaluated in
 F-BEGIN  (begin e ...)
-F-LET    (let ((v e) ...) body ...): the e evaluated, then a new frame
-         (named let: later)
 F-COND   (cond (test e ...) ... (else e ...)); a clause (test) gives
          the test's value
 F-AND F-OR  the last form in the tail
+
+@block title="Scheme: let" type=part
+LVAR S-LET  LVAR S-LET*  LVAR S-LETREC  LVAR S-LETREC*
+: NEW-FRAME ( bnds env -- env' )  >L NIL CONS L> CONS ;
+: BINDINGS ( x -- x )   // ((v e) ..), maybe none
+    DUP PAIR? OVER NIL = OR 0= IF S" bad bindings" ERROR-WITH THEN ;
+: COLUMN ( bnds f -- list )   // f: the expressions, else the names
+    OVER PAIR? 0= IF 2DROP NIL EXIT THEN
+    >R >L  L@ CDR R@ RECURSE
+    L> CAR  R> IF CDR THEN CAR  SWAP CONS ;
+: LET-BODY ( -- f )  L@ CDR CDR TAIL-SEQ FALSE ;   // L: x env
+: F-NAMED ( -- f )   // (let f ((v e) ..) body ..)
+    L@ CDR CDR CAR BINDINGS TRUE COLUMN  L2@ EVLIS >L
+    L2@ CDR CAR UNBOUND CONS NIL CONS  L3@ NEW-FRAME >L
+    L3@ CDR CDR CAR FALSE COLUMN          // L: env' vals x env
+    L3@ CDR CDR CDR  L@ MAKE-CLOSURE
+    DUP L> CAR CAR CAR SET-CDR!           // f is the closure
+    L> SWAP BIND L2!
+    L@ CDR CDR CDR TAIL-SEQ FALSE ;
+: F-LET ( -- f )   // (let ((v e) ..) body ..): a new frame
+    L@ CDR CAR SYMBOL? IF F-NAMED EXIT THEN
+    NIL >L  L2@ CDR CAR BINDINGS >L       // L: rest bnds x env
+    BEGIN L@ PAIR? WHILE
+        L@ CAR CDR CAR  L4@ EVAL
+        L@ CAR CAR SWAP CONS  L2@ CONS L2!
+        L@ CDR L1!
+    REPEAT LDROP
+    L> L2@ NEW-FRAME L2!  LET-BODY ;
+: F-LET* ( -- f )   // each e sees the names before it
+    L@ CDR CAR BINDINGS >L                // L: rest x env
+    L@ NIL = IF NIL L3@ NEW-FRAME L3! THEN
+    BEGIN L@ PAIR? WHILE
+        L@ CAR CDR CAR  L3@ EVAL
+        L@ CAR CAR SWAP CONS NIL CONS  L3@ NEW-FRAME L3!
+        L@ CDR L1!
+    REPEAT LDROP LET-BODY ;
+: F-LETREC ( -- f )   // each e sees all the names
+    L@ CDR CAR BINDINGS >L  NIL L3@ NEW-FRAME L3!
+    BEGIN L@ PAIR? WHILE
+        UNBOUND L@ CAR CAR L3@ DEFINE-VAR  L@ CDR L1!
+    REPEAT  L2@ CDR CAR L1!
+    BEGIN L@ PAIR? WHILE
+        L@ CAR CDR CAR  L3@ EVAL
+        L@ CAR CAR L3@ VAR-SET  L@ CDR L1!
+    REPEAT LDROP LET-BODY ;
+@shadow
+The forms that bind names, as the special forms of the block before:
+FALSE, and x and env set to the body's last form and its environment.
+NEW-FRAME ( bnds env -- env' ) a frame with these bindings before env
+BINDINGS ( x -- x ) an error when x is no list
+COLUMN   ( bnds f -- list ) of ((v e) ...) the list of the e (f true)
+         or of the v, in their order
+F-LET    (let ((v e) ...) body ...): the e evaluated, then a new frame
+F-NAMED  (let f ((v e) ...) body ...): the e evaluated outside, then a
+         frame where f is the closure (lambda (v ...) body ...), and
+         its body with the values: a tail call of f is a loop
+F-LET*   a frame for each binding, so an e sees the names before it
+F-LETREC a frame with all names, UNBOUND at first (an e that uses one
+         too early: "unbound variable"), then the e in their order:
+         functions that call each other. letrec* is the same word.
 
 @block title="Scheme: quasiquote" type=part
 : FORM? ( t lvar -- f )   // t is (name x), name the lvar's symbol
@@ -742,7 +790,8 @@ F-QUASI  ( -- v t ) the special form: QQ at level 0
 CREATE SPECIALS   // the special forms: the LVAR of the name, the word
     S-QUOTE , ' F-QUOTE ,   S-IF , ' F-IF ,   S-DEFINE , ' F-DEFINE ,
     S-SET , ' F-SET ,   S-LAMBDA , ' F-LAMBDA ,   S-BEGIN , ' F-BEGIN ,
-    S-LET , ' F-LET ,   S-COND , ' F-COND ,   S-AND , ' F-AND ,
+    S-LET , ' F-LET ,   S-LET* , ' F-LET* ,   S-LETREC , ' F-LETREC ,
+    S-LETREC* , ' F-LETREC ,   S-COND , ' F-COND ,   S-AND , ' F-AND ,
     S-OR , ' F-OR ,   S-QUASI , ' F-QUASI ,   0 ,
 : SPECIAL ( x -- xt | 0 )   // the word of a special form's name
     DUP SYMBOL? 0= IF DROP 0 EXIT THEN
@@ -769,6 +818,8 @@ CREATE SPECIALS   // the special forms: the LVAR of the name, the word
     S" if" INTERN S-IF !  S" define" INTERN S-DEFINE !
     S" set!" INTERN S-SET !  S" lambda" INTERN S-LAMBDA !
     S" begin" INTERN S-BEGIN !  S" let" INTERN S-LET !
+    S" let*" INTERN S-LET* !  S" letrec" INTERN S-LETREC !
+    S" letrec*" INTERN S-LETREC* !
     S" cond" INTERN S-COND !  S" and" INTERN S-AND !
     S" or" INTERN S-OR !  S" else" INTERN S-ELSE ! ;
 @shadow
@@ -913,7 +964,7 @@ P-CAR ... P-GC  car cdr cons set-car! set-cdr! list length null? pair?
          (exit) sets DONE?: the REPL ends after this datum
 DEFPRIM  ( xt min max "name" -- ) an entry of the table (PRIM-LINK, a
          list in the dictionary: link, xt, min, max, the name counted).
-         max -1: any number. INIT-PRIMS (block 5042) makes a primitive
+         max -1: any number. INIT-PRIMS (block 5044) makes a primitive
          object of each and binds it to the symbol of its name.
 
 A new primitive: a word ( args -- v ), then  ' word min max DEFPRIM
@@ -1124,13 +1175,13 @@ P-MAP P-FOR-EACH  f, the list and the results on the value stack;
 ' P-STRING-REF 2 2 DEFPRIM string-ref ' P-STRING=? 2 2 DEFPRIM string=?
 @shadow
 vector? make-vector vector-set! vector->list list->vector vector
-         (vector-ref, vector-length: block 5026). (make-vector k x):
+         (vector-ref, vector-length: block 5028). (make-vector k x):
          k cells of x (0 without it); the fill waits on the value
          stack while ALLOC runs. vector is LIST>VECTOR of the args
 char? char->integer integer->char  a character is c * 256 + $0B;
          codes 0 .. 255 (the strings' bytes)
 string-length string-ref string=?  (substring and the other strings
-         that are made: block 5038)
+         that are made: block 5040)
 CHECK-VEC CHECK-STR ( x -- x ) "not a vector" / "not a string"
 CHECK-INDEX ( obj i n -- obj i ) "index out of range" unless 0 <= i < n
          (unsigned: a negative i is too large)
