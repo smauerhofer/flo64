@@ -2,7 +2,7 @@
 """apptest.py: the apps of source/ on the simulated computer (apps.md, "Testing"); make apps.
 
   python apptest.py [name ..]      build/app_NAME.txt what FORTH says, build/app_NAME_n.png the pictures
-  no name: the games, pwm and scheme; shows: demo, entris and grenchen; lcars: the GUI; ledit: its editor. So each part takes less than 30 minutes
+  no name: the games, pwm and scheme (three runs); shows: demo, entris and grenchen; lcars: the GUI; ledit: its editor. So each part takes less than 30 minutes
 
 Each app is loaded from the card and ended with Esc. Then its own steps run without waiting for the pictures, with keys held down, and at
 some places a picture is taken. Then it is loaded a second time. In the slideshows and the demo a wait takes no time here. The simulated
@@ -122,7 +122,12 @@ def prepare(app):
         for run, _ in runs:
             card(run, [("source/file.fb", FIRST["file"]), ("source/flo32.fb", FIRST["flo32"]), ("source/invaders.fb", 1200), ("source/lcars.fb", FIRST["lcars"]), ("build/app_ledit.fb", FIRST["ledit"]), ("source/pwm.fb", FIRST["pwm"])])
         return [(run, begin + text) for run, text in runs if run.rstrip("0123456789") == app]
-    card(app, [("source/%s.fb" % app, FIRST[app])] + ([("apptest.scm", 1900)] if app == "scheme" else []))
+    if app == "scheme":
+        begin, *parts = re.split(r"(?m)^= (\S+)\n", open("app_scheme.txt", encoding="utf8").read())
+        for run in parts[::2]:
+            card(run, [("source/scheme.fb", FIRST[app]), ("apptest.scm", 1900)])
+        return [(run, begin + text) for run, text in zip(parts[::2], parts[1::2])]
+    card(app, [("source/%s.fb" % app, FIRST[app])])
     return [(app, open("app_%s.txt" % app, encoding="utf8").read())]
 
 
@@ -146,7 +151,7 @@ def like(pattern, text):
 def simulate(run):
     of = "../forth/build/app_%s" % run
     with open("build/app_%s.txt" % run, "wb") as f:
-        subprocess.run(["wsl", "--", "timeout", str(LIMIT), "build/%s/run" % os.environ.get("BENCH", "vl_forth"), "+long=3000", "+picture=%s.hex" % of, "+card=../forth/build/%s.img"
+        subprocess.run(["wsl", "--", "timeout", str(LIMIT), "build/%s/run" % os.environ.get("BENCH", "vl_forth"), "+long=3500", "+picture=%s.hex" % of, "+card=../forth/build/%s.img"
                         % os.environ.get("IMG", "forth"), "+blocks=%s.blk" % of, "+type=%s.bin" % of], cwd="../computer", stdout=f, stderr=subprocess.STDOUT)
     return run
 
