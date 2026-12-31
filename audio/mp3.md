@@ -1,6 +1,6 @@
 # flo64: the MP3 decoder
 
-**Being built (2026-12-31): the model, the stream's part and the filters are done and tested; the registers and the interrupt are planned.**
+**Built and simulated (2026-12-31), not yet in the computer:** the way to the sound, the place in `computer.v` and the FORTH player are still to come.
 A device that decodes MP3 streams by itself: a program writes the file's bytes into it and hears the music. Its filters can also be used alone,
 by a program that has worked out the frequency values itself.
 
@@ -22,9 +22,9 @@ handler time.
 | reason | comes while | the handler | time left |
 |---|---|---|---|
 | IN | the input has room for 2 KB or more | writes bytes | 50 ms at 320 kbit/s |
-| OUT | half of the sample buffer is full, or the stream has ended (only if the program reads the samples) | reads samples | 12 ms at 48,000 |
+| OUT | 512 samples or more wait, or the stream has ended and some are left (only with PLAY = 0) | reads samples | any: the decoder waits |
 | DONE | the filters are through with a block (filter mode) | next values | the filters wait |
-| ERR | a frame was damaged, or the format changed | reads FORMAT, sets RATE | |
+| ERR | a frame was left out, or the format changed; the first frame counts as a change | reads FORMAT, sets RATE | 3 ms before the first sample |
 
 IN and OUT are levels: they go when the reason goes. DONE and ERR stay until a 1 is written to their bit in STATUS.
 
@@ -34,19 +34,19 @@ Base address `7004_0000`, 32 bits each (LDRW, STRW).
 
 | offset | register | |
 |---|---|---|
-| `0x00` | CTRL | bit 0 ON; 1 FILTER: filter mode; 2 PLAY: the samples go to the sound; 3 END: no more bytes come, play what is there; 4 .. 7 the enables of IN, OUT, DONE, ERR; 8 CLEAR: everything empty, as after reset |
-| `0x04` | STATUS | bits 0 .. 3 IN, OUT, DONE, ERR; 4 BUSY; 5 SYNC: frames are found; 6 EMPTY: all is played |
-| `0x08` | ROOM | the bytes the input can take |
-| `0x0C` | FORMAT | the last frame's: bits 16..0 samples a second; 17 stereo; 18 MPEG-2; 27..19 kbit/s |
+| `0x00` | CTRL | bit 0 ON; 1 FILTER: filter mode; 2 PLAY: the samples go to the sound; 3 END: no more bytes come, play what is there; 4 .. 7 the enables of IN, OUT, DONE, ERR; 8 CLEAR: everything empty (reads as 0). ON = 0 and a change of FILTER empty everything, too |
+| `0x04` | STATUS | bits 0 .. 3 IN, OUT, DONE, ERR; 4 BUSY: the filters work; 5 SYNC: frames are found; 6 EMPTY: END is set, and all samples are played or read |
+| `0x08` | ROOM | the bytes the input can take, up to 4,096; 0 while off and in filter mode |
+| `0x0C` | FORMAT | the last frame's: bits 16..0 samples a second; 17 stereo; 18 MPEG-2; 27..19 kbit/s (0: free format). 0 before the first |
 | `0x10` | FRAMES | frames decoded since CLEAR |
 | `0x14` | BAD | frames left out since CLEAR |
 | `0x18` | GO | filter mode: work out a block (below) |
-| `0x1C` | COUNT | the samples that can be read |
-| `0x20` | SAMPLE | read: the next sample, left in bits 15..0, right in 31..16 |
+| `0x1C` | COUNT | the samples that wait, up to 1,024 |
+| `0x20` | SAMPLE | read: the next sample, left in bits 15..0, right in 31..16; a mono one on both sides. 0 if there is none, and with PLAY = 1 |
 
 | address | |
 |---|---|
-| `7004_1000 - 7004_1FFF` | the stream: a store of 1, 2, 4 or 8 bytes anywhere here adds them, the lowest address first. No room: exception 7 |
+| `7004_1000 - 7004_1FFF` | the stream: a store of 1, 2, 4 or 8 bytes anywhere here adds them, the lowest address first. No room for all of them: exception 7, and none is taken |
 | `7004_2000 - 7004_28FF` | the values of the left channel, 576 of 32 bits |
 | `7004_3000 - 7004_38FF` | the values of the right channel |
 
@@ -62,10 +62,13 @@ With FILTER = 1 the stream's part stands still. The program writes 576 values of
 | 4 | with alias reduction |
 | 5 | with IMDCT and overlap |
 | 6 | with the filter bank |
+| 7 | MONO: the samples are for both sides |
 
 - **Any of the three steps may be left out.** With bit 6 alone it is the filter bank of Layers I and II: 18 times 32 values.
-- Without bit 6 the result stands in the values, to be read. With it the samples go the way of the decoder's.
-- Each channel keeps its overlap and its filter bank's past until CLEAR. A GO while BUSY: exception 7.
+- Without bit 6 the result stands in the values, to be read. With it the samples go the way of the decoder's:
+  they count when the right channel's are there, so the left channel goes first; with MONO at once. The GO waits until there is room for 576.
+- Each channel keeps its overlap and its filter bank's past until CLEAR.
+- **While BUSY** a GO or a store of a value raises exception 7, and a value reads as 0. BUSY is also 1 for 41 us after ON, CLEAR or a change of FILTER.
 
 ## The way to the sound
 
@@ -90,15 +93,13 @@ The three filters take 42,879 ticks a channel. The stream's part took at most 52
 that are harder than music (four pieces of the test streams: 2,500 to 7,900). Together at most about 139,000 of the 600,000 ticks a stereo granule lasts: less than a quarter.
 So no fast algorithm is needed, whose rounding would be harder to test.
 
-| Gowin's synthesis, not placed | `mp3filter.v` | `mp3stream.v` |
-|---|---|---|
-| LUTs | 1,159 | 3,178 |
-| registers | 570 | 1,097 |
-| block RAMs | 12 | 8 |
-| multipliers 27 x 36 | 1 (and one 12 x 12) | 1 |
-| clock, estimated (50 MHz are needed) | 83 MHz | 81 MHz |
-
-20 of the 36 free block RAMs so far; the samples' buffer will need 2 more.
+| Gowin's synthesis, not placed | `mp3filter.v` | `mp3stream.v` | all, with `mp3.v` |
+|---|---|---|---|
+| LUTs | 1,159 | 3,178 | 4,608 |
+| registers | 570 | 1,097 | 1,946 |
+| block RAMs | 12 | 8 | 22 of the 36 that are free |
+| multipliers 27 x 36 | 1 (and one 12 x 12) | 1 | 2 (and one 12 x 12) |
+| clock, estimated (50 MHz are needed) | 83 MHz | 81 MHz | 71 MHz |
 
 ## The numbers
 
@@ -116,7 +117,8 @@ The model and the hardware work the same way, bit for bit:
 | `mp3tables.py` | the tables: the standard's (taken from minimp3, CC0) and the calculated ones; writes `build/mp3tab.h` and `build/mp3_*.hex` |
 | `mp3model.c` | the whole decoder in whole numbers; also writes blocks for the simulation |
 | `mp3streams.py` | `make streams`: the model against known results |
-| `mp3stream.v`, `mp3stream_tb.v` | the stream's part; `make -j8 mp3`: both parts against the model |
+| `mp3stream.v`, `mp3stream_tb.v` | the stream's part; `make -j8 mp3`: all parts against the model |
+| `mp3.v`, `mp3_tb.v` | the device: registers, the samples' buffer, the interrupt |
 | `mp3random.py` | random streams that use everything the format has |
 | `mp3filter.v`, `mp3filter_tb.v` | the filters |
 
@@ -131,6 +133,9 @@ The model and the hardware work the same way, bit for bit:
 - Both parts together: the same 8 beginnings, from the file's bytes to the samples, as the model.
 - 22 mistakes put into the stream's part on purpose are all found by the nine streams of `make mp3` (stream 15 is there for the rarest case:
   MPEG-2, intensity stereo, mixed blocks).
+- The whole device, as a program sees it: 4 random files go in when the interrupt asks for them, with stores of all sizes, and come out through SAMPLE or
+  to the sound; 48 random blocks go through the filter mode. Also: a full input, CLEAR in the middle of a file, damaged frames, a GO that waits for room.
+- 23 mistakes put into `mp3.v` on purpose are all found.
 
 The streams are not in the repository: 18 MB from https://github.com/lieff/minimp3 (commit 928adbc), the folder `vectors` into `build/minimp3`.
 
@@ -139,6 +144,6 @@ and an encoder's information frame (Xing, LAME) is played as silence, and the en
 
 ## The steps
 
-1. Done: the model. 2. Done: `mp3filter.v`. 3. Done: `mp3stream.v`, from the bytes to the values. 4. `mp3.v`: registers, buffers, the interrupt.
+1. Done: the model. 2. Done: `mp3filter.v`. 3. Done: `mp3stream.v`, from the bytes to the values. 4. Done: `mp3.v`, registers, buffers, the interrupt.
    Each with its simulation.
 5. Into the computer and to the sound. 6. FORTH: a player for files on the card.

@@ -2,6 +2,7 @@
      mp3model in.mp3 out.pcm            decodes a file; the samples are 16 bits, left and right in turn
      mp3model in.mp3 out.pcm blocks 8   and writes the filters' input and output for the first 8 granules into the file blocks, for the simulation
      mp3model in.mp3 out.pcm trace file writes what the filters get, all of it: GO (bit 8: after a clear) and 576 values; then fff, the frames, those left out
+     mp3model in.mp3 out.pcm both info  a mono sample for both sides; info: frames, left out, and of the last frame: rate, stereo, MPEG-2, kbit/s
      mp3model random blocks seed n      n blocks of random values with random steps
    The tables come from mp3tables.py. All values have 32 bits, 1.0 is 2^26; what does not fit is held at the largest one. */
 #include <stdint.h>
@@ -345,7 +346,9 @@ int main(int argc, char **argv)
     fseek(f, 0, SEEK_END); size = ftell(f); rewind(f);
     in = calloc(size + 4096, 1);
     if (fread(in, 1, size, f) != (size_t)size) return 1;
-    if (argc == 5 && !strcmp(argv[3], "trace")) trace = fopen(argv[4], "w");
+    int both = argc == 5 && !strcmp(argv[3], "both");
+    if (both) ;
+    else if (argc == 5 && !strcmp(argv[3], "trace")) trace = fopen(argv[4], "w");
     else if (argc > 3) { blocks = fopen(argv[3], "w"); nblocks = argc > 4 ? atoi(argv[4]) : 8; }
     for (long at = 0; at + 4 <= size;) {
         const uint8_t *h = in + at;
@@ -362,8 +365,17 @@ int main(int argc, char **argv)
         if (!sync) clear();
         sync = 1; memcpy(last, h, 4);
         int k = frame(h, n, pcm);
-        if (k > 0) { fwrite(pcm, 2, k * ((h[3] >> 6) == 3 ? 1 : 2), o); frames++; } else bad++;
+        if (k > 0 && both && (h[3] >> 6) == 3) for (int i = 0; i < k; i++) { fwrite(pcm + i, 2, 1, o); fwrite(pcm + i, 2, 1, o); }
+        else if (k > 0) fwrite(pcm, 2, k * ((h[3] >> 6) == 3 ? 1 : 2), o);
+        if (k > 0) frames++; else bad++;
         if (k < 0) { sync = 0; at++; } else at += n;
+    }
+    if (both) {
+        static const int hz[2][3] = {{22050, 24000, 16000}, {44100, 48000, 32000}};
+        int v1 = (last[1] >> 3) & 1, r = (last[2] >> 2) & 3, n = frame_size(last, 0);
+        FILE *info = fopen(argv[4], "w");
+        fprintf(info, "%d %d %d %d %d %d\n", frames, bad, hz[v1][r], (last[3] >> 6) != 3, !v1, (n * (hz[v1][r] / 50) + 720 * (1 + v1)) / (1440 * (1 + v1)));
+        fclose(info);
     }
     if (trace) fprintf(trace, "fff\n%x\n%x\n", frames, bad);
     printf("%d frames, %d left out, %ld values held\n", frames, bad, held);
