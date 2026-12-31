@@ -36,6 +36,9 @@ module computer_tb;
         end
         spk_was = spk_ws;
     end
+    // the picture decoder and the blitter at their port of the DDR3: ticks in which both wait
+    integer     jp_both = 0, jp_orders = 0;
+    always @(posedge dut.v_clk) begin if (dut.jp_sel & dut.bl_sel) jp_both = jp_both + 1; if (dut.jp_take) jp_orders = jp_orders + 1; end
     // the MP3 decoder's samples: with RATE and VOL as after a reset each comes out one sample after it was taken
     reg  [31:0] mp_was = 0, mp_now = 0;
     integer     mp_heard = 0, mp_wrong = 0;
@@ -217,6 +220,7 @@ module computer_tb;
         wrong = wrong + flash.strange + (flash.bytes_read != 0);
         if (spk_on !== 1 | high < 100 | low < 100 | odd > 40 | on_hdmi < 100) begin wrong = wrong + 1; $display("the tone: %0d, %0d, %0d, %0d   WRONG", high, low, odd, on_hdmi); end
         if (mp_heard < 30 | mp_wrong != 0) begin wrong = wrong + 1; $display("the MP3: %0d samples heard, %0d others   WRONG", mp_heard, mp_wrong); end
+        if (jp_both < 10 | jp_orders < 100) begin wrong = wrong + 1; $display("the picture: %0d orders, %0d ticks beside the blitter   WRONG", jp_orders, jp_both); end
         if (led !== 1) begin wrong = wrong + 1; $display("the LED is off   WRONG"); end
         i = n;
         for (c = 11; c >= 0; c = c - 1) put(text[8*c +: 8]);

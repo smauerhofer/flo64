@@ -25,9 +25,10 @@ PORT     ?= COM4
 PROG     ?= boot
 NAME     := $(if $(filter boot,$(PROG)),flo64,flo64_$(PROG))
 CPU      := ../cpu
-SRC      := computer.v board.v memregs.v $(addprefix ../cache/,cache.v dcache.v icache.v ram.v) ../ddr3/ddr3.v \
+SRC      := computer.v board.v memregs.v $(addprefix ../cache/,cache.v dcache.v icache.v ram.v) ../ddr3/ddr3.v ../ddr3/share.v \
             ../uart/uart.v ../uart/uarts.v ../uart/uart_rx.v ../uart/uart_tx.v ../uart/fifo.v ../timer/timer.v ../spi/spi.v ../keyboard/keyboard.v ../i2c/i2c.v ../extint/extint.v ../audio/sound.v ../audio/speaker.v \
             $(addprefix ../audio/,mp3.v mp3stream.v mp3filter.v) \
+            $(addprefix ../picture/,jpeg.v jpegstream.v transform.v pixels.v jpegwrite.v) \
             $(addprefix ../net/,eth.v rmii_rx.v rmii_tx.v crc32.v) \
             $(addprefix ../display/,video.v text.v gfx.v sprites.v copper.v mix.v videofetch.v vram.v raster.v blitter.v blitwalk.v blitdraw.v blitport.v) \
             $(CPU)/cpu.v $(CPU)/perf.v $(CPU)/irqc.v $(CPU)/bus.v $(CPU)/stage1/fetch.v \
@@ -68,7 +69,7 @@ $(FONTS): ../display/fonts.py ../display/fonts.hex
 	mkdir -p build
 	$(PYTHON) $^ build
 
-build/test0.hex build/test1.hex: test.mp3
+build/test0.hex build/test1.hex: test.mp3 test.jpg
 
 # a program for the boot loader
 build/%.img: %.s asm.py image.py

@@ -180,7 +180,7 @@ run-gfxtest: PLUS = +picture=$(OF)/gfxpic.hex
 run-filetest run-roomtest run-dirtest: PLUS = +blocks=$(OF)/file.blk
 run-soundtest: PLUS = +sound=$(OF)/heard.txt
 run-nettest: PLUS = +net +frames=$(OF)/frames.txt
-run-inettest run-test: export LIMIT = 1300
+run-inettest run-test run-pairtest run-playtest: export LIMIT = 1300
 run-inettest: PLUS = +net +frames=$(OF)/iframes.txt
 run-playtest: PLUS = +blocks=$(OF)/sound.blk +sound=$(OF)/played.txt
 .PHONY: run-all $(addprefix run-,$(RUNS))

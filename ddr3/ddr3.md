@@ -12,7 +12,8 @@ the board.**)
 | `ddr3.cst` | the DDR3's pins, and the places of the PLL and the clock divider |
 | `model.v` | for the simulation, in place of Gowin's controller and `pll.v` |
 | `ddr3test.v`, `top.v`, `test.cst`, `top.sdc`, `build.tcl` | the test of the DDR3 alone, on the board |
-| `test_tb.v`, `port_tb.v` | the test benches: the test, and both ports together |
+| `share.v` | two devices at the blitter's port |
+| `test_tb.v`, `port_tb.v`, `share_tb.v` | the test benches: the test, both ports together, and `share.v` |
 | `Makefile` | `make test`, `make board`, `make load` |
 
 ## The controller
@@ -90,6 +91,8 @@ Also on `v_clk`. It reads and writes (`../display/blitter.md`):
 - **It comes last:** only when neither the video unit nor the processor wants something. A small memory of 64 bits remembers for each
   line on its way whether it is the video unit's or the blitter's.
 - **In order:** what the blitter gave before is done before every later order of the other two.
+- **Two at the blitter's port:** the blitter and the picture decoder (`../picture/jpeg.md`) share it, through `share.v`. Who has the port keeps it until his order
+  is taken; then it is the other's turn, if he waits. The orders pass without a register in between, so the order of things stays as above. Only the blitter reads.
 - A port that nobody uses must have its `sel` at 0: left open it stops everything in the simulation.
 
 ## The test on the board
@@ -119,5 +122,5 @@ Gowin's controller behaves as the model does. In Sipeed's example `cmd_en` and
 `wr_data_en` are 1 one tick after both ready were seen; in the usual reading of such a port an order counts in a tick in which enable and
 ready are both 1. Gowin's user guide was not at hand. `ddr3.v` gives an order only in a tick with ready, which fits both.
 
-`port_tb.v` (also in `make -j2 test`): both ports at once, 65,000 lines for the video unit and 3,000 reads and writes of the processor: each gets
+`port_tb.v` (also in `make -j3 test`): both ports at once, 65,000 lines for the video unit and 3,000 reads and writes of the processor: each gets
 its own lines, in order. The blitter's port is tested by `../display/blitter_tb.v`, with the other two at the same time.

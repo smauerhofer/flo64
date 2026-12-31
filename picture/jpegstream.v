@@ -170,9 +170,9 @@ module jpegstream (
     reg  [26:0] rest;                           // from this one to the picture's last
     reg  [15:0] left;                           // to the next restart marker
     reg  [17:0] jump;                           // to be left out, as markers are missing
-    reg  [2:0]  expect;                         // the next marker's number
+    reg  [2:0]  next_rst;                         // the next marker's number
     reg         lost;                           // up to the next marker nothing is drawn
-    wire [2:0]  missing = m[2:0] - expect;
+    wire [2:0]  missing = m[2:0] - next_rst;
     wire        no_restart = restart == 0;
     wire        advance = state == NEXT | state == JUMP & jump != 0 & rest != 0;
 
@@ -299,7 +299,7 @@ module jpegstream (
                 else state <= HS;
             end
             HEAD: if (go) begin state <= SIZE1; error <= 2'd0; bad <= 27'd0; end else if (skip) begin state <= SEARCH; ff <= 1'b0; end
-            SIZE1: begin across <= h2 ? width1[16:4] : width1[16:3]; down <= v2 ? height1[16:4] : height1[16:3]; column <= 13'd0; row <= 13'd0; expect <= 3'd0; state <= SIZE2; end
+            SIZE1: begin across <= h2 ? width1[16:4] : width1[16:3]; down <= v2 ? height1[16:4] : height1[16:3]; column <= 13'd0; row <= 13'd0; next_rst <= 3'd0; state <= SIZE2; end
             SIZE2: begin rest <= across * down; begin_bits; end
 
             // ---- a block: a code (CODE, SHIFT) and the value behind it (VALUE), again and again
@@ -335,7 +335,7 @@ module jpegstream (
                 else if (lost) seek <= 1'b1;
             end
             RST2: begin
-                expect <= m[2:0] + 1'b1;
+                next_rst <= m[2:0] + 1'b1;
                 jump <= missing[2] ? 18'd0 : (missing[0] ? restart : 16'd0) + (missing[1] ? {restart, 1'b0} : 17'd0);
                 state <= JUMP;
                 if (missing != 0) error <= DATA;

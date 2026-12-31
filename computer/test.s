@@ -8,7 +8,7 @@
 BOARD   = $7000_0000
 UART0   = $7001_0000
 MEMORY  = $7000_3000            ; the memory's registers
-RAM     = $2800                 ; the memory test: RAM .. RAM_END - 1
+RAM     = $2C00                 ; the memory test: RAM .. RAM_END - 1
 RAM_END = $3000
 PSTACK  = $37F8                 ; the stacks' first cells
 RSTACK  = $3FF8
@@ -35,6 +35,7 @@ VIDEO   = $7010_0000            ; the video unit
 BLIT    = $7000_F000            ; the blitter
 SOUND   = $7000_5000            ; the sound
 MP3     = $7004_0000            ; the MP3 decoder
+JPEG    = $7005_0000            ; the picture decoder
 BANKS   = $7003_0000            ; its two banks
 ETH     = $7000_E000            ; Ethernet
 ETHRX   = $7002_0000            ; its receive window
@@ -441,6 +442,10 @@ ethend:
         LIT     n_blit
         CALL    puts
         CALL    blits
+        CALL    result
+        LIT     n_jpeg
+        CALL    puts
+        CALL    jpegs
         CALL    result
         LIT     n_dcode
         CALL    puts
@@ -1765,6 +1770,108 @@ blit4:  LDRW3   r6, r5, 0
         GOTO    good
 blitx:  GOTO    bad
 
+; the picture decoder: test.jpg, 40 x 20 pixels in 4:2:0, into the DDR3, while the blitter fills a rectangle: they share a port (../ddr3/share.v).
+; The pixels' sum must be that of ../picture/jpegmodel.c. r8 = BLIT, r7 = JPEG
+jpegs:  LIT     BLIT
+        MOVR    r8, T
+        LIT     JPEG
+        MOVR    r7, T
+        MOVI2   r4, $21
+        STRW3   r4, r7, 0               ; CTRL: ON, interrupt for HEAD
+        LIT     photo                   ; the file goes in
+        MOVR    r5, T
+        LIT     JPEG + $1000
+        MOVR    r9, T
+        MOVI2   r6, 52                  ; 53 cells
+jpeg1:  LDR     T, r5
+        STR     T, r9
+        ADDI2   r5, 8
+        NEXT2   r6, jpeg1
+        CALL    jpegi                   ; HEAD
+        LDRW3   r4, r7, $0C             ; SIZE
+        LIT     20 << 16 | 40
+        CMPR    T, r4
+        B       NE, jpegx
+        LIT     DRAWN + $1_0000         ; the blitter: 256 x 64
+        STRW3   T, r8, $20
+        LIT     1024
+        STRW3   T, r8, $24
+        MOVI2   r4, 0
+        STRW3   r4, r8, $28
+        LIT     $0040_0100
+        STRW3   T, r8, $2C
+        LIT     $8765_4321
+        STRW3   T, r8, $40
+        LIT     $20
+        STRW3   T, r8, $70              ; FILL
+        LIT     DRAWN + $2_0000
+        STRW3   T, r7, $20              ; BASE
+        LIT     160
+        STRW3   T, r7, $24              ; STRIDE
+        MOVI2   r4, 2
+        STRW3   r4, r7, $28             ; FORM: ARGB8888
+        LIT     $49
+        STRW3   T, r7, 0                ; ON, END, interrupt for DONE
+        LIT     1 << 27
+        STR3    T, r22, 0               ; the interrupt's flag: HEAD's is over
+        MOVI2   r4, 1
+        STRW3   r4, r7, $2C             ; GO
+        CALL    jpegi                   ; DONE
+        LDRW3   r4, r7, $14             ; ERROR
+        CMPI2   r4, 0
+        B       NE, jpegx
+        LIT     DRAWN + $2_0000         ; the pixels
+        MOVR    r5, T
+        MOVI2   r3, 0
+        LIT     799
+        MOVR    r6, T
+jpeg2:  LDRW3   T, r5, 0
+        ADDR    T, r3
+        ROLI    7
+        MOVR    r3, T
+        ADDI2   r5, 4
+        NEXT2   r6, jpeg2
+        LIT     $DC35_A099_425B_45FE
+        CMPR    T, r3
+        B       NE, jpegx
+        CALL    drawn                   ; the blitter's
+        LIT     DRAWN + $1_0000
+        MOVR    r5, T
+        LIT     $8765_4321_8765_4321
+        MOVR    r3, T
+        LIT     8191
+        MOVR    r6, T
+jpeg3:  LDR     T, r5
+        CMPR    T, r3
+        B       NE, jpegx
+        ADDI2   r5, 8
+        NEXT2   r6, jpeg3
+        MOVI2   r4, 0
+        STRW3   r4, r7, 0               ; off
+        LIT     1 << 27
+        STR3    T, r22, 0
+        CALL    asks4
+        CMPI2   r4, 0
+        B       NE, jpegx
+        GOTO    good
+jpegx:  MOVI2   r4, 0
+        STRW3   r4, r7, 0
+        GOTO    bad
+
+jpegi:  LIT     1_000_000               ; until interrupt 27 asks
+        MOVR    r6, T
+jpegi1: CALL    asks4
+        LIT     1 << 27
+        ANDR    T, r4
+        CMPI2   T, 0
+        B       NE, jpegi2
+        NEXT2   r6, jpegi1
+jpegi2: RET
+        .align  8
+photo:
+        .incbin "test.jpg"
+        .align  8
+
 drawn:  LIT     1_000_000               ; until BUSY is 0
         MOVR    r6, T
 drawn1: LDRW3   T, r8, 4
@@ -2251,7 +2358,7 @@ n_divide: .ascii "whole divisions ........... ", 0
 n_float:  .ascii "floating point ............ ", 0
 n_stack:  .ascii "100 cells on the stack .... ", 0
 n_calls:  .ascii "60 calls deep ............. ", 0
-n_ram:    .ascii "2 KB of the boot RAM ...... ", 0
+n_ram:    .ascii "1 KB of the boot RAM ...... ", 0
 n_bytes:  .ascii "bytes, halves, words ...... ", 0
 n_code:   .ascii "code that is written ...... ", 0
 n_exc:    .ascii "exceptions 1 and 2 ........ ", 0
@@ -2276,6 +2383,7 @@ n_lines:  .ascii "the DDR3's address lines .. ", 0
 n_cells:  .ascii "48 KB of the DDR3 ......... ", 0
 n_wt:     .ascii "the write-through region .. ", 0
 n_video:  .ascii "the video unit: a screen .. ", 0
+n_jpeg:   .ascii "a JPEG of 40 x 20 ......... ", 0
 n_mp3:    .ascii "an MP3 of 170 bytes ....... ", 0
 n_sound:  .ascii "the sound, then a tone .... ", 0
 n_perf:   .ascii "the performance counters ... ", 0

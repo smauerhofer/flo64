@@ -3,6 +3,7 @@
 *.png binary
 *.bmp binary
 *.mp3 binary
+*.jpg binary
 # .fs: a bitstream of Gowin, but in forth/ a FORTH source
 *.fs binary
 forth/**/*.fs text diff merge eol=lf

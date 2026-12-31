@@ -363,7 +363,7 @@ The details (operations, the queue, registers): `../display/blitter.md`.
    | 23, 24 | timers 2, 3: slow ones, for example for switching tasks |
    | 25 | the board's buttons |
    | 26 | the MP3 decoder (`../audio/mp3.md`) |
-   | 27 | the picture decoder (`../picture/jpeg.md`; built, not yet in the computer) |
+   | 27 | the picture decoder (`../picture/jpeg.md`) |
    | 28 .. 31 | reserved |
    | 32 .. 49 | XINT0 .. XINT17 (32 .. 38 the PMODs, 39 .. 49 the expansion header) |
    | 50 .. 61 | reserved |
@@ -580,3 +580,4 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-31 | The picture decoder's transform and pixels are built (`picture/transform.v`, `picture/pixels.v`), the same as the model's bit for bit: 128 ticks a block with 8 multipliers, a pixel a tick, 1 block RAM. The transform takes the values in any order and knows nothing of JPEG, so MPEG-1/2 can use it |
 | 2026-12-31 | The picture decoder's stream part is built (`picture/jpegstream.v`), the same as the model's bit for bit, for damaged files too: a value in 3 ticks, 2 block RAMs. The next header is read only when the picture is drawn. A file that ends in a segment is a bad header (the model follows this, too) |
 | 2026-12-31 | The picture decoder's device is built (`picture/jpeg.v`), not yet in the computer: registers, 4 KB input, interrupt 27, and the blitter's `blitport.v` as its way to the DDR3. ERROR keeps the last drawn picture's error and the last refused header's apart. 5 block RAMs, 4 % of the logic |
+| 2026-12-31 | The picture decoder is in the computer: page `7005_0000`, interrupt 27. It shares the blitter's port of the DDR3 (`ddr3/share.v`), in turns, order by order; `ddr3.v` stays as it is. The test program decodes a small JPEG while the blitter draws; for its bytes the test of the boot RAM shrank from 2 KB to 1 |

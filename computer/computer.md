@@ -1,7 +1,7 @@
 # flo64: the computer
 
 What is built of it so far (2026-12-27): the processor, the boot RAM, the DDR3 with the I-cache and the D-cache,
-the interrupt controller, the timers, the microSD card, the two SPI buses, the SPI flash, the two I2C buses, the interrupt inputs, the keyboard with the mouse, UART0 to UART8, the video unit, the blitter, the sound, the MP3 decoder, Ethernet, the performance counters and a test program. Not yet on the board.
+the interrupt controller, the timers, the microSD card, the two SPI buses, the SPI flash, the two I2C buses, the interrupt inputs, the keyboard with the mouse, UART0 to UART8, the video unit, the blitter, the sound, the MP3 decoder, the picture decoder, Ethernet, the performance counters and a test program. Not yet on the board.
 
 | file | |
 |---|---|
@@ -22,11 +22,13 @@ the interrupt controller, the timers, the microSD card, the two SPI buses, the S
 | `../net/eth.v` | Ethernet, with a LAN8720 module (`../net/net.md`) |
 | `../audio/sound.v`, `../audio/speaker.v` | the sound, on the speaker and on HDMI (`../audio/audio.md`) |
 | `../audio/mp3.v`, `../audio/mp3stream.v`, `../audio/mp3filter.v` | the MP3 decoder (`../audio/mp3.md`) |
+| `../picture/jpeg.v`, `jpegstream.v`, `transform.v`, `pixels.v`, `jpegwrite.v` there | the picture decoder (`../picture/jpeg.md`) |
+| `../ddr3/share.v` | the blitter and the picture decoder at one port of the DDR3 |
 | `top.v`, `top.cst` | the Tang Console 138K around it: the reset, the pins |
 | `boot.s`, `image.py`, `send.py`, `hello.s` | the boot loader and what it loads (`boot.md`) |
 | `asm.py` | the assembler: for programs in the boot RAM, for the boot loader to load, and for the FORTH kernel |
 | `asm_test.py` | its test (`make test-asm`) |
-| `test.s`, `test.mp3` | the test program, and the 4 frames it plays |
+| `test.s`, `test.mp3`, `test.jpg` | the test program, the 4 frames it plays, and the picture it decodes |
 | `computer_tb.v` | the test bench |
 | `Makefile` | `make test`, `make test-boot`, `make run-forth` (for `../forth`), `make test-nocard` (no card in the slot), `make screen` (the test program's screen as `build/screen.png`), `make board`, `make tries`, `make load`, `make hello`, `make send`, `make burn`, `make burn-image` |
 | `place.py`, `area.txt`, `build.tcl` | the bitstream, in an area of the chip that makes it fast (below) |
@@ -53,7 +55,7 @@ It runs at once, and again after every reset. On the serial port (115,200 baud, 
     floating point ............ ok
     100 cells on the stack .... ok
     60 calls deep ............. ok
-    2 KB of the boot RAM ...... ok
+    1 KB of the boot RAM ...... ok
     bytes, halves, words ...... ok
     code that is written ...... ok
     exceptions 1 and 2 ........ ok
@@ -79,6 +81,7 @@ It runs at once, and again after every reset. On the serial port (115,200 baud, 
     the write-through region .. ok
     the video unit: a screen .. ok
     the blitter ............... ok
+    a JPEG of 40 x 20 ......... ok
     code written in the DDR3 .. ok
     tests run from the DDR3 ... ok
     the performance counters ... ok
@@ -121,6 +124,10 @@ test for the HDMI output alone. The screen stays; what is typed goes only to the
 **The blitter** copies 40 pixels that the processor stored just before, to another place in the line; fills a rectangle, and gets 40 commands behind it, more than
 its queue holds, so that exception 14 must come and nothing be lost; its interrupt 7 must come and go. At the end it draws a frame with a slanted line
 into the graphics on the screen: so there is one in each repetition of the x XOR y picture, at the bottom. FAILED: `../display/blitter.md`.
+
+**The JPEG** of 40 x 20 pixels (420 bytes, 4:2:0) goes into the picture decoder, which draws it into the DDR3 while the blitter fills a rectangle: they share a port.
+Interrupt 27 must come with the header and with the last pixel, the pixels' sum must be the model's, and the whole rectangle must be there. Nothing of it is on the
+screen, which shows 8-bit graphics. FAILED: `../picture/jpeg.md`.
 
 **The SPI flash** says its number: the maker (`EF` is Winbond), the kind, the size (`17`: 8 MB, `18`: 16 MB). FAILED: only zeros or only ones came. It is never written.
 
@@ -186,12 +193,14 @@ synthesis says less (212 for the 304).
 | DDR3 controller | 32 | 32 |
 | boot RAM | 32 | 8: 16 KB instead of 64 |
 | MP3 decoder | - | 22 |
+| picture decoder (`../picture/jpeg.md`) | - | 8 at most: 5 in the synthesis |
 | Ethernet | 20 | 20 |
 | sound | 16 | 16 |
-| **together, of 340** | **304** | **286**, 54 are free |
+| **together, of 340** | **304** | **294**, 46 are free |
 
-**No bitstream has been made since:** the right column is worked out from the synthesis of the parts that changed. The MP3 decoder's 4,600 LUTs and 1,950 registers are not
-in the size above, nor in the speeds below. A new area must be looked for (`make tries`) once the board is there.
+**No bitstream has been made since:** the right column is worked out from the synthesis of the parts that changed. The MP3 decoder and the picture decoder are not
+in the size above, nor in the speeds below. Synthesis alone of the whole computer with both (2026-12-31): 85,800 logic cells (63 % of the chip), 34,100 registers, 197 block RAMs
+as the synthesis counts them; the computer's clock 54 MHz, the DDR3 controller's 161 MHz. Place and route will give less. A new area must be looked for (`make tries`) once the board is there.
 
 **There is very little to spare.** How fast it gets depends on where Gowin's placer puts the parts, and
 about two thirds of the time of the slow ways is wire. Six areas side by side (2026-12-24):

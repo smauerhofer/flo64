@@ -1,6 +1,6 @@
 # flo64: the picture decoder (JPEG)
 
-**Built and simulated (2026-12-31); not yet in the computer.** The address and the interrupt's number below are the plan.
+**Built, simulated, and in the computer (2026-12-31).** Not yet on the board.
 A device that decodes JPEG pictures by itself: a program writes the file's bytes into it, and the finished pixels stand in the DDR3, ready for the screen
 or the blitter. Its parts are to serve MPEG-1/2 video later.
 
@@ -133,6 +133,7 @@ The size:
 go into one order; it is given when a pixel of another line comes, or the MCU ends.
 
 **The way to the DDR3** is the blitter's, `../display/blitport.v`, with orders that only write: 16 of them wait for the controller's clock.
+In the computer both share the controller's third port, in turns (`../ddr3/share.v`): each slows the other when both work.
 
 ## The numbers
 
@@ -205,5 +206,5 @@ the memory must then hold the model's pixels, and everything around them must be
 1. Done: this design and the model. 2. Done: the transform and the pixels in Verilog, with their simulation. 3. Done: the stream's part (header, tables, Huffman).
 4. Done: the device: registers, input, the way to the DDR3, interrupt.
    Each with its simulation against the model.
-5. Into the computer. `../ddr3/ddr3.md` has three ports; the decoder needs a fourth, or shares the blitter's. 6. FORTH: a word that shows a picture from the card.
+5. Done: into the computer, at the blitter's port of the DDR3; `../computer/test.s` decodes a picture there. 6. FORTH: a word that shows a picture from the card.
 7. MPEG-1/2 video.
