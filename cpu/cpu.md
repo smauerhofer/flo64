@@ -311,10 +311,11 @@ They are built (`../cache/cache.md`), and so is the DDR3 behind them (`../ddr3/d
 - **The I-cache asks the D-cache first** when it lacks a line, as the newest code may be
   only there; stage 4 goes before it.
 - **Store snoop:** the I-cache's tags have a second read port; a store drops its line.
-- The boot RAM is not cached: 64 KB, 32 block RAMs, 2 ports (fetch's lines; stage 4). An access of
-  stage 4 takes 2 ticks there, a store too: it reads the cells and writes them back whole.
+- The boot RAM is not cached: 16 KB, 8 block RAMs, 2 ports (fetch's lines; stage 4). Each port gives half a line a tick
+  (since 2026-12-31; before, 64 KB in 32 block RAMs gave a whole line). So a line of code and a load take 3 ticks there. A store takes 2: of a line
+  both halves are written one after the other; of a cell, it is read and written back whole.
 
-Together 38 block RAMs with the tags (place and route counts the wide ones twice: 76 of the 340).
+Together 38 block RAMs with the tags (place and route counts the 32 with the data twice, as they are 32 bits wide: 70 of the 340).
 
 ## Ticks
 

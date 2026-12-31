@@ -77,8 +77,13 @@ COMPUTER-WORDLIST CURRENT !
 VARIABLE G-FONT   8 G-FONT !   // 0 .. 7 have 8 x 8 pixels a character, 8 .. 15 8 x 16
 SYSTEM-WORDLIST CURRENT !
 VARIABLE FONTS?   0 FONTS? !   // the copy is there
+: ROWS-TWICE ( h -- w )  DUP 255 AND $101 * SWAP 8 RSHIFT 255 AND $1010000 * + ;   // two rows, each twice
 COMPUTER-WORDLIST CURRENT !
-: FONTS-COPY ( -- )  BLIT-WAIT 65536 0 DO $70110000 I + W@ V-FONTS I + W! 4 +LOOP  TRUE FONTS? ! ;   // after a change of a font
+: FONTS-COPY ( -- )   // after a change of a font. Fonts 8 .. 15 are 0 .. 7 with each row twice, as on the screen
+  BLIT-WAIT 32768 0 DO
+    $70110000 I + W@ DUP V-FONTS I + W!
+    I 8 AND IF DROP ELSE  V-FONTS 32768 + I + I 4 AND +  OVER ROWS-TWICE OVER W!  SWAP 16 RSHIFT ROWS-TWICE SWAP 4 + W! THEN
+  4 +LOOP  TRUE FONTS? ! ;
 : G-TYPE ( a n x y colour -- )   // text, only its ink
   FONTS? @ 0= IF FONTS-COPY THEN  -ROT 2>R -ROT 2R> 2SWAP 0 ?DO  ( colour x y a )
     2 PICK 2 PICK AIM  DUP C@ 4 LSHIFT G-FONT @ 15 AND 12 LSHIFT + V-FONTS + $30 BLIT!  1 $34 BLIT!  0 $38 BLIT!

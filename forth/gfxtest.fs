@@ -59,13 +59,15 @@ T{ CLG 20 10 5 3 G-CIRCLE 25 10 P@ 15 10 P@ 20 5 P@ 20 15 P@ 24 13 P@ 16 7 P@ 23
 T{ CLG 20 10 5 3 G-DISC 25 10 P@ 20 15 P@ 24 13 P@ 24 14 P@ 20 10 P@ 3 COUNTED CLG 20 10 0 3 G-DISC 3 COUNTED CLG 20 10 0 3 G-CIRCLE 3 COUNTED -> 3 3 3 0 3 97 1 1 }T
 T{ CLG 0 0 5 3 G-DISC 3 COUNTED CLG 200 200 5 3 G-CIRCLE 3 COUNTED -> 30 0 }T
 // ---------------------------------------------------------------- text: the letter as the font has it
+T{ $0201 ROWS-TWICE $FFA5 ROWS-TWICE -> $02020101 $FFFFA5A5 }T
+: ROW ( j -- row )  G-FONT @ 3 RSHIFT RSHIFT ;   // of fonts 8 .. 15 each row is there twice
 : SHAPE ( c font x y -- n )   // how many pixels differ from the font's
-  2SWAP 12 LSHIFT SWAP 4 LSHIFT + $70110000 + E !  0 -ROT  G-FONT @ 8 AND 8 + 0 DO 8 0 DO  ( n x y )
-    2DUP J + SWAP I + SWAP P@ 0<>  E @ J -4 AND + W@ J 3 AND 3 LSHIFT RSHIFT 7 I - RSHIFT 1 AND 0<>  <> IF ROT 1+ -ROT THEN
+  2SWAP 7 AND 12 LSHIFT SWAP 4 LSHIFT + $70110000 + E !  0 -ROT  G-FONT @ 8 AND 8 + 0 DO 8 0 DO  ( n x y )
+    2DUP J + SWAP I + SWAP P@ 0<>  E @ J ROW -4 AND + W@ J ROW 3 AND 3 LSHIFT RSHIFT 7 I - RSHIFT 1 AND 0<>  <> IF ROT 1+ -ROT THEN
   LOOP LOOP 2DROP ;
 T{ CLG FONTS? @ S" AbQ" 3 2 5 G-TYPE FONTS? @ 'A' 8 3 2 SHAPE 'b' 8 11 2 SHAPE 'Q' 8 19 2 SHAPE 0 COUNTED 5 COUNTED + -> 0 -1 0 0 0 1000 }T
 T{ CLG 0 G-FONT ! S" x" -3 2 5 G-TYPE S" xy" 30 9 5 G-TYPE 'x' 0 30 9 SHAPE 'y' 0 38 9 SHAPE 30 17 P@ 8 G-FONT ! PAD 0 0 0 5 G-TYPE -> 0 0 0 }T
-$70110000 16 'x' * 4096 8 * + + E !   : OTHER-X ( w -- w' )  E @ W@ SWAP E @ W! ;   // a changed letter, and back
+$70110000 16 'x' * + E !   : OTHER-X ( w -- w' )  E @ W@ SWAP E @ W! ;   // a changed letter, and back
 T{ $FF OTHER-X CLG S" x" 0 0 5 G-TYPE 0 0 P@ FONTS-COPY S" x" 0 0 5 G-TYPE 0 0 P@ ROT OTHER-X FONTS-COPY -> 0 5 $FF }T
 // ---------------------------------------------------------------- tasks: each its own canvas; the blitter's queue full
 TASK ONE   VARIABLE N1

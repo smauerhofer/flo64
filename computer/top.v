@@ -59,7 +59,7 @@ module top (
         reset <= !count[16];
     end
     computer #(.VERSION(`VERSION), .CLK_HZ(50_000_000), .BAUD(115_200),
-               .INIT0(`INIT0), .INIT1(`INIT1), .INIT2(`INIT2), .INIT3(`INIT3),
+               .INIT0(`INIT0), .INIT1(`INIT1),
                .FONT0(`FONT0), .FONT1(`FONT1), .FONT2(`FONT2), .FONT3(`FONT3), .PALETTE(`PALETTE)) computer (
         .clk(clk), .reset(reset), .buttons({!s2_n, !s1_n}), .led(led), .uart_rx(uart_rx), .uart_tx(uart_tx),
         .uarts_rx(uarts_rx), .uarts_tx(uarts_tx),

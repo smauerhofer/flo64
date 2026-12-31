@@ -112,7 +112,7 @@ sprite's global alpha (ALPHA, 255 after reset) multiplies each pixel's own alpha
 | byte | what |
 |---|---|
 | 0 | the character's code (0 .. 255) |
-| 1 | bits 3..0 the font (0 .. 15); bit 4 FRONT, bit 5 GFX (see Composition); bit 6 FLASH (bit 14 of the word); bit 7 BLINK (bit 15 of the word) |
+| 1 | bits 2..0 the font (0 .. 7), bit 3: each row twice (see The fonts); bit 4 FRONT, bit 5 GFX (see Composition); bit 6 FLASH (bit 14 of the word); bit 7 BLINK (bit 15 of the word) |
 | 2 | the paper colour (a palette number) |
 | 3 | the ink colour (a palette number) |
 
@@ -142,10 +142,13 @@ opaque).
   viewport on this line has no text over it (outside the text's viewport, or text off).
   So, as in flo32, rows of plain text cost no graphics from the DDR3.
 
-**The fonts:** 16 fonts of 256 characters in block RAM (the font RAM, 64 KB). Each
+**The fonts:** 8 fonts of 256 characters in block RAM (the font RAM, 32 KB). Each
 character has 16 bytes, one a row, the top row first, bit 7 the pixel on the left;
-a font of 8 x 8 uses rows 0 .. 7 and leaves 8 .. 15 unused. Character ch of font f,
-row y: font RAM byte `f * 4096 + ch * 16 + y`. FORTH loads fonts from the SD card into
+a font of 8 x 8 uses rows 0 .. 7 and leaves 8 .. 15 unused.
+**Fonts 8 .. 15 are fonts 0 .. 7 with each row twice:** row y of the cell shows row y / 2 of the character. So a font of 8 x 8 fills cells of
+8 x 16 without a second copy, as font f + 8; a font that has 16 rows of its own is shown there as font f. (Until 2026-12-31 there were 16 fonts,
+and fonts 8 .. 12 were such copies.) Character ch of font f,
+row y: font RAM byte `f * 4096 + ch * 16 + y`, f = 0 .. 7. FORTH loads fonts from the SD card into
 it, as in flo32.
 
 ### The graphics layer
@@ -311,7 +314,7 @@ All registers are 32 bits wide.
 | `0x400 .. 0x7FF` | PALETTE | 256 entries, ARGB8888 |
 | `0x800 .. 0xFFF` | SPR_TABLE | 128 sprites of 16 bytes |
 | `0x2000 .. 0x3FFF` | COP_LIST | 1024 commands of 8 bytes |
-| `0x10000 .. 0x1FFFF` | FONTS | 16 fonts of 4 KB |
+| `0x10000 .. 0x17FFF` | FONTS | 8 fonts of 4 KB. Behind them, up to `0x1FFFF`, nothing: it reads as 0 |
 
 All registers are written and read in 32 bits; other sizes store nothing and read 0.
 
@@ -319,7 +322,7 @@ After reset: MODE 3 (1280 x 720), SCALE x2 (640 x 360), HDMI on; the text off, a
 anything until it is written, but ready for 8 x 8 cells at `3C00_0000`: 80 x 45, STRIDE 320, viewport the whole picture. So a program
 clears the screen and writes 1 into TXT_CTRL. The graphics are off, but ready for 640 x 360 in 32 bits at `3C10_0000`: ALPHA 255, STRIDE 2560; sprites and copper off; the
 palette's colours and fonts 0 .. 4 as in flo32 (flo32's palette entries are ABGR: red
-and blue change places). Fonts 8 .. 12 are fonts 0 .. 4 with every row twice, for cells of 8 x 16.
+and blue change places). Fonts 5 .. 7 are empty, for programs.
 
 ## Memory and bandwidth
 
@@ -407,15 +410,16 @@ One line of 32 bytes is on the DDR3's pins for one tick. How close Gowin's contr
 
 ### Block RAM
 
-The chip has 340. The computer had 134 of them before the video unit, has 186 with the text layer, and 268 with everything so far (as place and route counts).
+The chip has 340. The computer had 134 of them before the video unit, and 268 with it (2026-12-27, as place and route counts): 134 for the video unit. With 8 fonts
+instead of 16 (2026-12-31) it has **118**. Synthesis counts fewer: a RAM of 512 cells or less that is 32 bits wide takes one block RAM there, but two after place and route.
 
 | | about |
 |---|---|
-| fonts, 64 KB | 32 |
-| two lines of graphics, two rows of text | 16 |
-| sprites: patterns and two finished lines, 128 entries twice | 25 |
+| fonts, 32 KB | 16 |
+| two lines of graphics, two rows of text | 32 |
+| sprites: patterns and two finished lines, 128 entries twice, their copies of the palette | 58 |
 | copper, 1024 commands | 4 |
-| palette, a copy for each reader (the sprites read four at once) | 6 |
+| the text's and the graphics' palettes, and small ones | 8 |
 
 ### The order
 
@@ -521,7 +525,7 @@ A screen of text, in FORTH's words: write the cells from `3C00_0000` on, then 1 
 - In the computer (`../computer`, `make test`) the test program writes a screen, and the bench compares its first rows. `make screen` there gives the
   whole picture as `build/screen.png`.
 
-**Size and speed:** in the computer about 2,100 LUTs, 1,500 registers and 52 block RAMs; the pixel clock's logic reaches 94 MHz, and 74.2 are needed.
+**Size and speed:** in the computer about 2,100 LUTs, 1,500 registers and 52 block RAMs (36 since there are 8 fonts); the pixel clock's logic reaches 94 MHz, and 74.2 are needed.
 
 **What it cannot say:** how fast the real DDR3 answers. If it is too slow, LATE says so.
 

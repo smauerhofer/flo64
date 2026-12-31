@@ -375,7 +375,7 @@ module video_tb;
                 row = (s + ts[6] / ch) % ts[4];
                 tx  = px - lr[7] + ts[5]; col = (tx / 8) % ts[3];
                 c   = cellat(ts[1] + row * ts[2] + col * 4);
-                k   = c[11:8] * 4096 + c[7:0] * 16 + ty % ch;
+                k   = c[10:8] * 4096 + c[7:0] * 16 + (c[11] ? ty % ch / 2 : ty % ch);
                 case (k % 4) 0: bits = dut.f0.ram[k / 4]; 1: bits = dut.f1.ram[k / 4]; 2: bits = dut.f2.ram[k / 4]; default: bits = dut.f3.ram[k / 4]; endcase
                 ink = bits[7 - tx % 8];
                 if (c[15] & hid_ref) ink = 0;
@@ -459,8 +459,9 @@ module video_tb;
         access(1, 17'h04, 32'h100 + (scale << 4) + mode);
         // the fonts and the palette can be read, and written in 32 bits only
         access(0, 17'h10000 + 4 * 1033, 0); if (got !== {dut.f3.ram[1033], dut.f2.ram[1033], dut.f1.ram[1033], dut.f0.ram[1033]}) bad("a font read");
-        access(1, 17'h1F000 + 16 * 77 + 4, 32'h1234_5678); access(0, 17'h1F000 + 16 * 77 + 4, 0); if (got !== 32'h1234_5678) bad("a font written");
-        if (dut.f1.ram[15 * 1024 + 77 * 4 + 1] !== 8'h56) bad("where a font is written");
+        access(1, 17'h17000 + 16 * 77 + 4, 32'h1234_5678); access(1, 17'h1F000 + 16 * 77 + 4, 32'h9ABC_DEF0); access(0, 17'h17000 + 16 * 77 + 4, 0); if (got !== 32'h1234_5678) bad("a font written");
+        if (dut.f1.ram[7 * 1024 + 77 * 4 + 1] !== 8'h56) bad("where a font is written");
+        access(0, 17'h1F000 + 16 * 77 + 4, 0); if (got !== 0) bad("behind the fonts");
         access(1, 17'h400 + 4 * 200, 32'hFFAB_CDEF); colour[200] = 32'hFFAB_CDEF; access(0, 17'h400 + 4 * 200, 0); if (got !== 32'hFFAB_CDEF) bad("a colour");
         io_size = 3; access(1, 17'h400 + 4 * 200, 0); access(0, 17'h400 + 4 * 200, 0); if (got !== 0) bad("64 bits"); io_size = 2;
         access(0, 17'h400 + 4 * 200, 0); if (got !== 32'hFFAB_CDEF) bad("a store of 64 bits");

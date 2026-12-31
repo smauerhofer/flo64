@@ -1,4 +1,4 @@
-// bus.v: the processor's lines of code and its data port, to the boot RAM (below 0001_0000)
+// bus.v: the processor's lines of code and its data port, to the boot RAM (below 0001_0000: its 16 KB, four times)
 // or to the DDR3's caches (m_*, l_*), by the address. No clock: the address holds until ready.
 module bus (
     // ---- the processor (cpu.v)

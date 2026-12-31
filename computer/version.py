@@ -9,5 +9,6 @@ here = os.path.dirname(os.path.abspath(__file__)).replace("\\", "/")
 print("`define VERSION 32'h%s" % open(here + "/version.txt").read().strip())
 print('`define PALETTE "%s/display/palette.hex"' % os.path.dirname(here))
 for bank in range(4):
-    print('`define INIT%d "%s%d.hex"' % (bank, os.path.abspath(sys.argv[1]).replace("\\", "/"), bank))
+    if bank < 2:
+        print('`define INIT%d "%s%d.hex"' % (bank, os.path.abspath(sys.argv[1]).replace("\\", "/"), bank))
     print('`define FONT%d "%s/build/font%d.hex"' % (bank, here, bank))

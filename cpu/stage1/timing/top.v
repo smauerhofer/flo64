@@ -32,8 +32,8 @@ module top (
         .ra_sel(ra_sel), .ra_rdata(ra_rdata), .ra_ready(ra_ready), .rb_sel(rb_sel), .rb_rdata(rb_rdata), .rb_ready(rb_ready),
         .l_sel(l_sel), .l_rdata(q[399:144]), .l_ready(q[78]), .m_sel(m_sel), .m_rdata(q[399:144]), .m_ready(q[79]));
     bootram boot (
-        .clk(clk), .reset(q[0]), .a_sel(ra_sel), .a_addr(line_addr[15:5]), .a_rdata(ra_rdata), .a_ready(ra_ready),
-        .b_sel(rb_sel), .b_we(b_we), .b_line(b_line), .b_addr(b_addr[15:3]), .b_be(b_be), .b_wdata(b_wdata),
+        .clk(clk), .reset(q[0]), .a_sel(ra_sel), .a_addr(line_addr[13:5]), .a_rdata(ra_rdata), .a_ready(ra_ready),
+        .b_sel(rb_sel), .b_we(b_we), .b_line(b_line), .b_addr(b_addr[13:3]), .b_be(b_be), .b_wdata(b_wdata),
         .b_rdata(rb_rdata), .b_ready(rb_ready));
 
     reg  [127:0] o;

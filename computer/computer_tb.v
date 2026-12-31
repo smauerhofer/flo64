@@ -48,7 +48,6 @@ module computer_tb;
     wire        kbd_tx, led;
     always #10 clk = !clk;
     computer #(.VERSION(32'h2026_1226), .BAUD(BAUD), .KBD_BAUD(BAUD), .INIT0("build/test0.hex"), .INIT1("build/test1.hex"),
-        .INIT2("build/test2.hex"), .INIT3("build/test3.hex"),
         .FONT0("build/font0.hex"), .FONT1("build/font1.hex"), .FONT2("build/font2.hex"), .FONT3("build/font3.hex"), .PALETTE("../display/palette.hex")) dut (
         .clk(clk), .reset(reset), .buttons(2'b00), .led(led), .uart_rx(line), .uart_tx(tx),
         .uarts_rx(us_tx | 8'b0001_0010), .uarts_tx(us_tx),            // a wire from TX to RX, but not at 2 and 5

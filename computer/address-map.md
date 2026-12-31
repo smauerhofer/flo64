@@ -9,7 +9,8 @@ loads any address in 6 bytes (`../cpu/isa.md`).
 
 | address | size | what | code | cached |
 |---|---|---|---|---|
-| `0000_0000 - 0000_FFFF` | 64 KB | **boot RAM** (block RAM, loaded with the FPGA), read-only after the boot | yes | no |
+| `0000_0000 - 0000_3FFF` | 16 KB | **boot RAM** (block RAM, loaded with the FPGA), read-only after the boot | yes | no |
+| `0000_4000 - 0000_FFFF` | 48 KB | the boot RAM again, three times: not to be used | | |
 | `0001_0000 - 3FFF_FFFF` | 1 GB - 64 KB | **DDR3** | yes | yes |
 | `4000_0000 - 6FFF_FFFF` | | nothing | no | |
 | `7000_0000 - 701F_FFFF` | 2 MB | **I/O**: the devices | no | no |
@@ -18,7 +19,7 @@ loads any address in 6 bytes (`../cpu/isa.md`).
 - **Nothing** means: a load or store there raises exception 3, a jump there exception 5.
   A jump into the I/O raises exception 5 too.
 - **An address is the DDR3's own address:** nothing is added or taken off. The DDR3's first
-  64 KB lie under the boot RAM and are not used, by the video unit and the blitter
+  64 KB lie under the boot RAM and its copies and are not used, by the video unit and the blitter
   neither.
 - **Free addresses in the I/O** read as 0, and writes there do nothing. So the processor
   needs only a few comparisons of the upper bits to find exceptions 3 and 5.
@@ -28,11 +29,13 @@ loads any address in 6 bytes (`../cpu/isa.md`).
 | address | what |
 |---|---|
 | `0000_0000 - 0000_07FF` | the boot loader's vector table: VEC after reset |
-| `0000_0800 - 0000_FFFF` | the boot loader's code, a block of the card at `E000`, its stacks at the end (`boot.md`) |
+| `0000_0800 - 0000_3FFF` | the boot loader's code, a block of the card at `2000`, its stacks at the end (`boot.md`) |
 
-The processor starts at address 0 (entry 0). 64 KB are 32 of the 340 block RAMs.
+The processor starts at address 0 (entry 0). The boot RAM had 64 KB until 2026-12-31. 16 KB are 8 of the 340 block RAMs
+(`../cpu/stage4/bootram.v`). Bits 14 and 15 of the address do not count there, so its 16 KB come four times below `0001_0000`:
+that needs no logic, and the lock holds for all four.
 
-**After the boot all of it is read-only** (`0000_0000 - 0000_FFFF`): the boot loader sets
+**After the boot all of it is read-only** (`0000_0000 - 0000_FFFF`, with the copies): the boot loader sets
 BOOT_LOCK (below) as its last step, and only a reset clears it. From then on every store
 there raises exception 3, so also a write through a pointer that is 0. Loads and jumps
 still work. Until then it can be written, as the loader needs data and stacks before the
@@ -46,7 +49,7 @@ Before it sets BOOT_LOCK the loader moves PSP and RSP to the DDR3, and the stack
 lines of the old stacks must be written back: writing the two pointers does that, and the
 store to BOOT_LOCK waits for it (`../cpu/cpu.md`).
 
-The DDR3 follows at once, so JMPL and JSRL (8 MB) reach from the boot RAM into the kernel
+The DDR3 begins at `0001_0000`, so JMPL and JSRL (8 MB) reach from the boot RAM into the kernel
 and back, and LIT24 (4 bytes) loads any address in the first 8 MB.
 
 ## The DDR3

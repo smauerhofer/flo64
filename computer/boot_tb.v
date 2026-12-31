@@ -15,7 +15,6 @@ module boot_tb;
     always #10 clk = !clk;
     // the loader's second lasts 1.2 ms, and the card starts at 12.5 MHz, not 400 kHz
     computer #(.VERSION(32'h2026_1224), .BAUD(BAUD), .BRD_HZ(60_000), .SD_HZ(1_600_000), .INIT0("build/boot0.hex"), .INIT1("build/boot1.hex"),
-        .INIT2("build/boot2.hex"), .INIT3("build/boot3.hex"),
         .FONT0("build/font0.hex"), .FONT1("build/font1.hex"), .FONT2("build/font2.hex"), .FONT3("build/font3.hex"), .PALETTE("../display/palette.hex")) dut (
         .clk(clk), .reset(reset), .buttons({s2, 1'b0}), .led(), .uart_rx(line), .uart_tx(tx), .uarts_rx(8'hFF),
         .sd_clk(sd_clk), .sd_mosi(sd_mosi), .sd_cs_n(sd_cs_n), .sd_miso(sd_miso), .spi0_miso(1'b1), .spi1_miso(1'b1),

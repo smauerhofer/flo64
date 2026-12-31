@@ -1,6 +1,6 @@
 # asm.py: flo64's assembler: for programs in the boot RAM, for images, and for the FORTH kernel.
-#   python asm.py test.s build/test       ->  build/test0.hex .. test3.hex (the boot RAM's banks:
-#   2048 cells of 64 bits each), build/test.lst
+#   python asm.py test.s build/test       ->  build/test0.hex, test1.hex (the boot RAM's banks, even and
+#   odd cells: 1024 of 64 bits each), build/test.lst
 #   python asm.py hello.s build/hello --image   ->  build/hello.img for the boot loader (image.py): the program
 #   begins at its first .org, which is where it is loaded and started
 #   -D NAME=value  defines a name (without =value: 1), also for .ifdef
@@ -90,7 +90,7 @@ def thread(name):
 
 class Asm:
     def __init__(self, defines=None):
-        self.defines, self.mem, self.pc, self.top = dict(defines or {}), {}, 0, 0xFFFF
+        self.defines, self.mem, self.pc, self.top = dict(defines or {}), {}, 0, 0x3FFF
         self.far, self.heads = set(), []           # the jumps that need their long form; (xt, name, flags, inl, list)
         self.begin()
 
@@ -485,10 +485,10 @@ if __name__ == "__main__":
         asm.top = image.HIGH - 1
     with open(args[1] + ".lst", "w", encoding="utf8") as f:
         asm.run(lines(args[0], defines), f)
-    for bank in range(4 if boot else 0):
+    for bank in range(2 if boot else 0):
         with open("%s%d.hex" % (args[1], bank), "w") as f:
-            for i in range(2048):
-                a = 32 * i + 8 * bank
+            for i in range(1024):
+                a = 16 * i + 8 * bank
                 f.write("%016x\n" % sum(asm.mem.get(a + k, 0) << 8 * k for k in range(8)))
     if not boot:
         first = min(asm.mem)

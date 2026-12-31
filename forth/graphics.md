@@ -61,7 +61,7 @@ What is written without `LAYER` is plain text, also over graphics; so the prompt
 | `G-FRAME` ( x y w h thick colour -- ) | an outline, inside w x h |
 | `G-CIRCLE`, `G-DISC` ( x y r colour -- ) | around x y; filled |
 | `G-SHADE` ( x y w h argb -- ) | a see-through rectangle; 16 and 32 bits. Over transparent pixels it mixes with black |
-| `G-TYPE` ( a n x y colour -- ) | text, only its ink. `G-FONT` ( -- a ): 0 .. 7 characters of 8 x 8, 8 .. 15 of 8 x 16 (8 at the start) |
+| `G-TYPE` ( a n x y colour -- ) | text, only its ink. `G-FONT` ( -- a ): 0 .. 7 characters of 8 x 8, 8 .. 15 of 8 x 16: the same fonts, each row twice (8 at the start) |
 | `FONTS-COPY` ( -- ) | after a font has been changed: `G-TYPE` has a copy |
 | `CLIP` ( x y w h -- ), `NO-CLIP` ( -- ) | what is outside this rectangle stays as it is |
 

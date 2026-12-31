@@ -190,13 +190,13 @@ $(addprefix run-,$(RUNS)): run-%:
 
 test: $(patsubst %,build/%.img,$(RUNS))
 	$(PYTHON) test.py type
-	$(MAKE) -C $(COMP) build/vl_forth/run build/boot3.hex build/font0.hex
+	$(MAKE) -C $(COMP) build/vl_forth/run build/boot1.hex build/font0.hex
 	$(MAKE) -j$(SIDE) run-all
 	$(PYTHON) test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt build/asmtest.txt build/edittest.txt build/pairtest.txt build/floattest.txt build/functest.txt build/gfxtest.txt build/gfxpic.hex build/soundtest.txt build/heard.txt build/playtest.txt build/played.txt build/mousetest.txt build/devtest.txt build/nettest.txt build/frames.txt build/inettest.txt build/iframes.txt
 	$(PYTHON) netsendcheck.py
 
 inettest: build/inettest.img
-	$(MAKE) -C $(COMP) build/vl_forth/run build/boot3.hex build/font0.hex
+	$(MAKE) -C $(COMP) build/vl_forth/run build/boot1.hex build/font0.hex
 	$(MAKE) run-inettest
 	$(PYTHON) test.py inet
 	$(PYTHON) netsendcheck.py
@@ -256,7 +256,7 @@ file:
 # the apps in simulation: pictures in build/app_NAME_n.png
 APPS ?=
 apps: build/forth.img build/entris.fnt
-	$(MAKE) -C $(COMP) build/vl_forth/run build/boot3.hex build/font0.hex
+	$(MAKE) -C $(COMP) build/vl_forth/run build/boot1.hex build/font0.hex
 	$(PYTHON) apptest.py $(APPS)
 build/entris.fnt:
 	$(MAKE) slides

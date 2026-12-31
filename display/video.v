@@ -50,7 +50,7 @@ module video #(
         ok       <= (io_size == 2'd2) & (io_addr[1:0] == 2'd0);
     end
     wire        w     = one & we & ok;
-    wire        r_reg = (addr[16:8] == 9'd0), r_pal = (addr[16:10] == 7'd1), r_font = addr[16], r_spr = (addr[16:11] == 6'd1);
+    wire        r_reg = (addr[16:8] == 9'd0), r_pal = (addr[16:10] == 7'd1), r_font = (addr[16:15] == 2'b10), r_spr = (addr[16:11] == 6'd1);
     wire        r_cop = (addr[16:8] == 9'd1), r_list = (addr[16:13] == 4'd1);
     wire [5:0]  n     = addr[7:2];
 
@@ -168,7 +168,7 @@ module video #(
 
     // ================================================================ fonts and palette, and what an access reads
     wire [31:0] font_q, p_font_q, pal_q, p_pal_q;
-    wire [13:0] p_font_addr;
+    wire [12:0] p_font_addr;
     wire [7:0]  p_pal_addr, g_pal_addr;
     wire [31:0] g_pal_q;
     wire        pix;
@@ -184,10 +184,10 @@ module video #(
     copper copper (.clk(clk), .reset(reset), .w_reg(w & r_cop), .w_list(w & r_list), .addr(addr[12:2]), .wdata(wdata), .list_q(cop_list_q), .reg_q(cop_reg_q),
         .stop(blank_begins), .start(loaded), .line_over(past[2] ^ past[1]), .on(cop_on), .irq(cop_irq),
         .pal_w(cop_pal), .pal_a(cop_a), .d(cop_d), .pal_busy(pal_busy), .empty(cop_empty), .pix(pix), .p_w(c_w), .p_reg(c_reg), .p_data(c_data));
-    vram #(.BITS(14), .WIDTH(8), .INIT(FONT0)) f0 (clk, w & r_font, addr[15:2], wdata[7:0],   font_q[7:0],   pix, p_font_addr, p_font_q[7:0]);
-    vram #(.BITS(14), .WIDTH(8), .INIT(FONT1)) f1 (clk, w & r_font, addr[15:2], wdata[15:8],  font_q[15:8],  pix, p_font_addr, p_font_q[15:8]);
-    vram #(.BITS(14), .WIDTH(8), .INIT(FONT2)) f2 (clk, w & r_font, addr[15:2], wdata[23:16], font_q[23:16], pix, p_font_addr, p_font_q[23:16]);
-    vram #(.BITS(14), .WIDTH(8), .INIT(FONT3)) f3 (clk, w & r_font, addr[15:2], wdata[31:24], font_q[31:24], pix, p_font_addr, p_font_q[31:24]);
+    vram #(.BITS(13), .WIDTH(8), .INIT(FONT0)) f0 (clk, w & r_font, addr[14:2], wdata[7:0],   font_q[7:0],   pix, p_font_addr, p_font_q[7:0]);
+    vram #(.BITS(13), .WIDTH(8), .INIT(FONT1)) f1 (clk, w & r_font, addr[14:2], wdata[15:8],  font_q[15:8],  pix, p_font_addr, p_font_q[15:8]);
+    vram #(.BITS(13), .WIDTH(8), .INIT(FONT2)) f2 (clk, w & r_font, addr[14:2], wdata[23:16], font_q[23:16], pix, p_font_addr, p_font_q[23:16]);
+    vram #(.BITS(13), .WIDTH(8), .INIT(FONT3)) f3 (clk, w & r_font, addr[14:2], wdata[31:24], font_q[31:24], pix, p_font_addr, p_font_q[31:24]);
     vram #(.BITS(8), .WIDTH(32), .INIT(PALETTE)) pal (clk, pal_we, pal_at, pal_d, pal_q, pix, p_pal_addr, p_pal_q);
     vram #(.BITS(8), .WIDTH(32), .INIT(PALETTE)) gpal (clk, pal_we, pal_at, pal_d, , pix, g_pal_addr, g_pal_q);   // a copy for the graphics
     // ---- the sprites' table, as the processor has it: a block RAM for each word of an entry; and four copies of the palette

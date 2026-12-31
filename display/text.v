@@ -43,7 +43,7 @@ module text (
     // ---- the block RAMs, answers a tick later
     output wire [6:0]   b_addr,
     input  wire [255:0] b_q,
-    output reg  [13:0]  font_addr,          // words of four rows
+    output reg  [12:0]  font_addr,          // words of four rows
     input  wire [31:0]  font_q,
     output reg  [7:0]   pal_addr,
     // ---- a pixel, in step with the palette's answer
@@ -256,7 +256,8 @@ module text (
     reg         gfx6, front6, ink6;
     reg  [31:0] cell3, cell4, cell5;
     reg  [7:0]  bits5;
-    reg  [3:0]  fine1, fine2, fine3, fine4; // the line within the cell goes with its pixels
+    reg  [3:0]  fine1, fine2, fine3;      // the line within the cell goes with its pixels
+    reg  [1:0]  fine4;                      // which byte of the font's word
     assign      b_addr    = {half, pos1[8:3]};
     reg  [2:0]  sub_f;
     reg         in_f;
@@ -283,12 +284,13 @@ module text (
             end
         end
         {sub2, bank2, in2} <= {sub1, pos1[2:0], in1};
-        {fine1, fine2, fine3, fine_f, fine4} <= {fine, fine1, fine2, fine3, fine_f};
+        {fine1, fine2, fine3, fine_f} <= {fine, fine1, fine2, fine3};
+        fine4 <= cell_f[11] ? fine_f[2:1] : fine_f[1:0];        // fonts 8 .. 15: fonts 0 .. 7, each row twice
         cell3 <= b_q[32*bank2 +: 32]; {sub3, in3} <= {sub2, in2};
-        font_addr <= {cell3[11:0], fine3[3:2]};
+        font_addr <= {cell3[10:0], cell3[11] ? {1'b0, fine3[3]} : fine3[3:2]};
         cell_f <= cell3;              {sub_f, in_f} <= {sub3, in3};
         cell4 <= cell_f;              {sub4, in4} <= {sub_f, in_f};
-        bits5 <= font_q[8*fine4[1:0] +: 8]; cell5 <= cell4; {sub5, in5} <= {sub4, in4};
+        bits5 <= font_q[8*fine4 +: 8]; cell5 <= cell4; {sub5, in5} <= {sub4, in4};
         pal_addr <= ink ? cell5[31:24] : cell5[23:16]; in6 <= in5;
         {gfx6, front6, ink6} <= {cell5[13:12], shape};
         {o_in, o_gfx, o_front, o_ink} <= {in6, gfx6, front6, ink6};

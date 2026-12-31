@@ -20,6 +20,6 @@ COMPUTER-WORDLIST CURRENT !
 : -BLINK ( -- )  COLOURS @ $FFFF7FFF AND COLOURS ! ;
 : BLINK-RATE ( n -- )  255 AND $60 VIDEO! ;   // shown for n pictures, then hidden for n; 0: always shown
 : VSYNC ( -- )  FRAMES @ BEGIN PAUSE DUP FRAMES @ <> UNTIL DROP ;   // until the next picture begins; the others run
-: FONT-ADDR ( f -- a )  15 AND 12 LSHIFT $70110000 + ;   // font f in the font RAM: 16 bytes a character; 32 bits an access
+: FONT-ADDR ( f -- a )  7 AND 12 LSHIFT $70110000 + ;   // font f in the font RAM: 16 bytes a character; 32 bits an access. 8 .. 15 are 0 .. 7, each row twice
 
 FORTH-WORDLIST CURRENT !

@@ -570,7 +570,7 @@ The characters, scrolling and the cursor are in `forth.s`, the rest in `screen.f
 | `COLOURS` ( -- a ), `INK` ( n -- ), `PAPER` ( n -- ) | the cell without its character, for what is written from now on; two colours of the palette. New: `INK`, `PAPER` |
 | `BLINK`, `-BLINK`, `BLINK-RATE` ( n -- ) | |
 | `T!` ( c row col ink paper -- ) | a character anywhere, the cursor stays |
-| `FONT` ( n f -- ) | the card's font n into font f; for f below 8 also into f + 8 with each row twice, for 160 columns |
+| `FONT` ( n f -- ) | the card's font n into font f, 0 .. 7. Font f + 8 is the same with each row twice, for 160 columns: the video unit does that |
 | `FRAMES` ( -- a ), `VSYNC` ( -- ) | the pictures since COLD; the task waits for the next one |
 | `KEY-DELAY`, `KEY-RATE` ( -- a ) | 500 and 33 ms: when a held key repeats, and how often; `0 KEY-DELAY !`: never |
 

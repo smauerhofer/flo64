@@ -8,12 +8,12 @@
 BOARD   = $7000_0000
 UART0   = $7001_0000
 MEMORY  = $7000_3000            ; the memory's registers
-RAM     = $8000                 ; the memory test: RAM .. RAM_END - 1
-RAM_END = $F000
-PSTACK  = $F7F8                 ; the stacks' first cells
-RSTACK  = $FFF8
-IPSTACK = $F3F8                 ; the interrupts' stacks
-IRSTACK = $FBF8
+RAM     = $2800                 ; the memory test: RAM .. RAM_END - 1
+RAM_END = $3000
+PSTACK  = $37F8                 ; the stacks' first cells
+RSTACK  = $3FF8
+IPSTACK = $33F8                 ; the interrupts' stacks
+IRSTACK = $3BF8
 IRQC    = $7000_1000            ; the interrupt controller
 TIMER   = $7000_2000            ; the timers
 PERF    = $7000_4000            ; the performance counters
@@ -2251,7 +2251,7 @@ n_divide: .ascii "whole divisions ........... ", 0
 n_float:  .ascii "floating point ............ ", 0
 n_stack:  .ascii "100 cells on the stack .... ", 0
 n_calls:  .ascii "60 calls deep ............. ", 0
-n_ram:    .ascii "28 KB of the boot RAM ..... ", 0
+n_ram:    .ascii "2 KB of the boot RAM ...... ", 0
 n_bytes:  .ascii "bytes, halves, words ...... ", 0
 n_code:   .ascii "code that is written ...... ", 0
 n_exc:    .ascii "exceptions 1 and 2 ........ ", 0

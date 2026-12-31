@@ -58,7 +58,6 @@ module forth_tb;
     wire tx, sd_clk, sd_mosi, sd_cs_n, sd_miso;
     always #10 clk = !clk;
     computer #(.VERSION(32'h2026_1224), .BAUD(BAUD), .KBD_BAUD(BAUD), .BRD_HZ(5_000_000), .SD_HZ(1_600_000), .INIT0("build/boot0.hex"), .INIT1("build/boot1.hex"),
-        .INIT2("build/boot2.hex"), .INIT3("build/boot3.hex"),
         .FONT0("build/font0.hex"), .FONT1("build/font1.hex"), .FONT2("build/font2.hex"), .FONT3("build/font3.hex"), .PALETTE("../display/palette.hex")) dut (
         .clk(clk), .reset(reset), .buttons({s2, 1'b0}), .led(), .uart_rx(line), .uart_tx(tx), .uarts_rx({5'h1F, ut[2], ut[3], ut[1]}), .uarts_tx(ut),
         .sd_clk(sd_clk), .sd_mosi(sd_mosi), .sd_cs_n(sd_cs_n), .sd_miso(sd_miso), .spi0_miso(s0_miso), .spi1_miso(s1_mosi),

@@ -23,9 +23,9 @@ PRIME   = $9E37_79B9_7F4A_7C15
 FIRST   = 8                     ; the card's block where the image begins
 FLBASE  = $60_0000              ; the flash's byte where the image begins; the bitstream ends near $4B_5400
 FLEND   = $100_0000             ; the end of a flash of 16 MB, and of READ's 24-bit addresses
-BUF     = $E000                 ; a block of the card or the flash
-PSTACK  = $F7F8                 ; the loader's stacks: their first cells
-RSTACK  = $FFF8
+BUF     = $2000                 ; a block of the card or the flash
+PSTACK  = $37F8                 ; the loader's stacks: their first cells
+RSTACK  = $3FF8
 LOW     = $0001_0000            ; an image lies from here
 STACKS  = $3BFF_0000            ; to here; then the stacks it is started with, 32 KB each, up to the write-through region
 

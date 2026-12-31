@@ -53,7 +53,7 @@ It runs at once, and again after every reset. On the serial port (115,200 baud, 
     floating point ............ ok
     100 cells on the stack .... ok
     60 calls deep ............. ok
-    28 KB of the boot RAM ..... ok
+    2 KB of the boot RAM ...... ok
     bytes, halves, words ...... ok
     code that is written ...... ok
     exceptions 1 and 2 ........ ok
@@ -172,13 +172,26 @@ The board's clock is 50 MHz. `make board` gives a bitstream only if Gowin's timi
 it reaches them at the slow corner, and the DDR3's clocks theirs; `build/flo64.fs` does, with **51.0 MHz**, 107 MHz for
 the DDR3 controller, which needs 100, 78 MHz for the pixel clock, which goes up to 74.2, and 64 MHz for Ethernet's clock, which needs 50.
 
-**The size:** 63,300 LUTs and 1,618 of LUT RAM (53 % of the chip's logic), 30,800 registers, 50.5 of 298 DSP blocks, and 304 of 340 block RAMs, as place and route counts
-them (the wide ones twice): 32 for the boot RAM, 38 for the caches, 16 for the DDR3 controller, 16 for the sound's banks, 20 for Ethernet's buffers, and 134 more than before came with the video unit. The DDR3 controller alone has about 3,000 LUTs and 5,700 registers, the
+**The size:** 63,300 LUTs and 1,618 of LUT RAM (53 % of the chip's logic), 30,800 registers, 50.5 of 298 DSP blocks, and 304 of 340 block RAMs. The DDR3 controller alone has about 3,000 LUTs and 5,700 registers, the
 FPU with the divider and the second copy of r0 .. r31 about 9,100 LUTs and 1,800 registers, the blitter 10,800 and 6,500, the timers 940 and 400,
 the interrupt controller about 200 of each.
 
-**The MP3 decoder is not in these numbers** (2026-12-31), nor in the speeds below: no bitstream has been made since. Synthesis alone gives 4,600 LUTs, 1,950 registers and 22 block RAMs
-for it; so about 326 of the 340 block RAMs will be used, and a new area must be looked for (`make tries`) once the board is there.
+**The block RAMs,** as place and route counts them. A RAM of 512 cells or less that is 32 bits wide takes two there and one in the synthesis, so the
+synthesis says less (212 for the 304).
+
+| | the last bitstream (2026-12-27) | now (2026-12-31) |
+|---|---|---|
+| video unit (`../display/video.md`, "Block RAM") | 134 | 118: 8 fonts instead of 16 |
+| caches: 64 for the data, 6 for the tags | 70 | 70 |
+| DDR3 controller | 32 | 32 |
+| boot RAM | 32 | 8: 16 KB instead of 64 |
+| MP3 decoder | - | 22 |
+| Ethernet | 20 | 20 |
+| sound | 16 | 16 |
+| **together, of 340** | **304** | **286**, 54 are free |
+
+**No bitstream has been made since:** the right column is worked out from the synthesis of the parts that changed. The MP3 decoder's 4,600 LUTs and 1,950 registers are not
+in the size above, nor in the speeds below. A new area must be looked for (`make tries`) once the board is there.
 
 **There is very little to spare.** How fast it gets depends on where Gowin's placer puts the parts, and
 about two thirds of the time of the slow ways is wire. Six areas side by side (2026-12-24):

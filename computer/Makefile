@@ -50,8 +50,8 @@ BITFILE  := build/$(NAME).fs
 .PHONY: all test test-asm test-icarus screen test-nocard test-boot run-forth hello board tries load burn burn-image send
 all: board
 
-# the program: the boot RAM's four banks
-build/%3.hex: %.s asm.py image.py
+# the program: the boot RAM's two banks
+build/%1.hex: %.s asm.py image.py
 	mkdir -p build
 	$(PYTHON) asm.py $*.s build/$*
 
@@ -68,7 +68,7 @@ $(FONTS): ../display/fonts.py ../display/fonts.hex
 	mkdir -p build
 	$(PYTHON) $^ build
 
-build/test0.hex build/test3.hex: test.mp3
+build/test0.hex build/test1.hex: test.mp3
 
 # a program for the boot loader
 build/%.img: %.s asm.py image.py
@@ -81,10 +81,10 @@ test-asm:
 	mkdir -p build
 	$(PYTHON) asm_test.py
 
-test: build/vl_computer/run build/test3.hex $(FONTS)
+test: build/vl_computer/run build/test1.hex $(FONTS)
 	$(VRUN) build/vl_computer/run > build/computer.txt; cat build/computer.txt; grep -q ' 0 wrong' build/computer.txt
 
-test-icarus: build/computer_tb.vvp build/test3.hex $(FONTS)
+test-icarus: build/computer_tb.vvp build/test1.hex $(FONTS)
 	timeout 1740 vvp -n $< > build/icarus.txt; cat build/icarus.txt; grep -q ' 0 wrong' build/icarus.txt
 
 build/vl_computer/run: computer_tb.v $(CPU)/control.vh $(CPU)/selectors.vh $(SRC) $(MODEL)
@@ -96,12 +96,12 @@ build/vl_boot/run: boot_tb.v $(CPU)/control.vh $(CPU)/selectors.vh $(SRC) $(MODE
 	sh ../display/verilate.sh build boot $(filter %.v,$^)
 
 # what the test program puts on the screen, as build/screen.png
-screen: build/vl_computer/run build/test3.hex $(FONTS)
+screen: build/vl_computer/run build/test1.hex $(FONTS)
 	$(VRUN) build/vl_computer/run +dump > build/screen.txt
 	$(PYTHON) ../display/picture.py build/screen.hex build/screen.png 3
 
 # the same without a card in the slot
-test-nocard: build/vl_computer/run build/test3.hex $(FONTS)
+test-nocard: build/vl_computer/run build/test1.hex $(FONTS)
 	$(VRUN) build/vl_computer/run +nocard > build/nocard.txt; cat build/nocard.txt; grep -q 'no card' build/nocard.txt && grep -q ' 0 wrong' build/nocard.txt
 
 build/computer_tb.vvp: computer_tb.v $(CPU)/control.vh $(CPU)/selectors.vh $(SRC) $(MODEL)
@@ -119,20 +119,20 @@ build/vl_forthlive/run: ../forth/forth_tb.v ../forth/live.cpp $(CPU)/control.vh 
 	mkdir -p build
 	sh ../display/verilate.sh build forthlive $(filter %.v,$^) ../../../forth/live.cpp
 
-run-forth: build/vl_forth/run $(FONTS) build/boot3.hex
+run-forth: build/vl_forth/run $(FONTS) build/boot1.hex
 	$(VRUN) build/vl_forth/run +card=../forth/build/$(RUN).img +type=../forth/build/$(RUN).bin $(PLUS) > ../forth/build/$(RUN).txt || true
 
-test-boot: build/vl_boot/run $(FONTS) build/boot3.hex build/hello.img boot_test.py
+test-boot: build/vl_boot/run $(FONTS) build/boot1.hex build/hello.img boot_test.py
 	$(PYTHON) boot_test.py
 
 board: $(BITFILE)
 
 # version.py writes version.vh for top.v: VERSION, and where the program's files are
-$(BITFILE): top.v top.cst ../ddr3/pll.v ../ddr3/ddr3.cst ../ddr3/top.sdc $(wildcard ../ddr3/ip/*.v) build.tcl place.py version.py version.txt build/$(PROG)3.hex $(CPU)/control.vh $(CPU)/selectors.vh $(SRC) $(PINS) $(FONTS) ../audio/build/mp3_num.hex ../display/palette.hex
+$(BITFILE): top.v top.cst ../ddr3/pll.v ../ddr3/ddr3.cst ../ddr3/top.sdc $(wildcard ../ddr3/ip/*.v) build.tcl place.py version.py version.txt build/$(PROG)1.hex $(CPU)/control.vh $(CPU)/selectors.vh $(SRC) $(PINS) $(FONTS) ../audio/build/mp3_num.hex ../display/palette.hex
 	$(PYTHON) version.py build/$(PROG) > build/$(NAME).vh
 	$(PYTHON) place.py board $(GW_SH) $(NAME) top.v $(SRC) $(PINS) ../ddr3/pll.v
 
-tries: build/$(PROG)3.hex $(FONTS) ../audio/build/mp3_num.hex
+tries: build/$(PROG)1.hex $(FONTS) ../audio/build/mp3_num.hex
 	$(PYTHON) version.py build/$(PROG) > build/$(NAME).vh
 	$(PYTHON) place.py tries $(GW_SH) $(NAME) top.v $(SRC) $(PINS) ../ddr3/pll.v
 

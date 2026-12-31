@@ -9,7 +9,7 @@ module computer #(
     parameter        KBD_BAUD = 115_200,
     parameter        PERF = 1,                      // 0: without the performance counters
     parameter        BRD_HZ = CLK_HZ, parameter SD_HZ = CLK_HZ,     // others only in boot_tb.v, for a short simulation
-    parameter INIT0 = "", parameter INIT1 = "", parameter INIT2 = "", parameter INIT3 = "",
+    parameter INIT0 = "", parameter INIT1 = "",
     parameter FONT0 = "", parameter FONT1 = "", parameter FONT2 = "", parameter FONT3 = "", parameter PALETTE = ""
 ) (
     input  wire       clk,
@@ -88,9 +88,9 @@ module computer #(
         .b_sel(b_sel), .b_addr(b_addr), .b_rdata(b_rdata), .b_ready(b_ready),
         .ra_sel(ra_sel), .ra_rdata(ra_rdata), .ra_ready(ra_ready), .rb_sel(rb_sel), .rb_rdata(rb_rdata), .rb_ready(rb_ready),
         .l_sel(l_sel), .l_rdata(l_rdata), .l_ready(l_ready), .m_sel(m_sel), .m_rdata(m_rdata), .m_ready(m_ready));
-    bootram #(.INIT0(INIT0), .INIT1(INIT1), .INIT2(INIT2), .INIT3(INIT3)) boot (
-        .clk(clk), .reset(reset), .a_sel(ra_sel), .a_addr(line_addr[15:5]), .a_rdata(ra_rdata), .a_ready(ra_ready),
-        .b_sel(rb_sel), .b_we(b_we), .b_line(b_line), .b_addr(b_addr[15:3]), .b_be(b_be), .b_wdata(b_wdata),
+    bootram #(.INIT0(INIT0), .INIT1(INIT1)) boot (
+        .clk(clk), .reset(reset), .a_sel(ra_sel), .a_addr(line_addr[13:5]), .a_rdata(ra_rdata), .a_ready(ra_ready),
+        .b_sel(rb_sel), .b_we(b_we), .b_line(b_line), .b_addr(b_addr[13:3]), .b_be(b_be), .b_wdata(b_wdata),
         .b_rdata(rb_rdata), .b_ready(rb_ready));
 
     // ---- the caches and the DDR3

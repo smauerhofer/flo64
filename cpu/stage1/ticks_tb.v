@@ -34,8 +34,8 @@ module ticks_tb;
         .ra_sel(ra_sel), .ra_rdata(ra_rdata), .ra_ready(ra_ready), .rb_sel(rb_sel), .rb_rdata(rb_rdata), .rb_ready(rb_ready),
         .l_sel(l_sel), .l_rdata(line_data), .l_ready(line_ready), .m_sel(m_sel), .m_rdata(b_rdata), .m_ready(b_ready));
     bootram boot (
-        .clk(clk), .reset(reset), .a_sel(ra_sel), .a_addr(line_addr[15:5]), .a_rdata(ra_rdata), .a_ready(ra_ready),
-        .b_sel(rb_sel), .b_we(b_we), .b_line(b_line), .b_addr(b_addr[15:3]), .b_be(b_be), .b_wdata(b_wdata),
+        .clk(clk), .reset(reset), .a_sel(ra_sel), .a_addr(line_addr[13:5]), .a_rdata(ra_rdata), .a_ready(ra_ready),
+        .b_sel(rb_sel), .b_we(b_we), .b_line(b_line), .b_addr(b_addr[13:3]), .b_be(b_be), .b_wdata(b_wdata),
         .b_rdata(rb_rdata), .b_ready(rb_ready));
     wire         asks_l = REAL ? l_sel : line_sel, asks_b = REAL ? m_sel : b_sel;
     cpu dut (
@@ -98,7 +98,7 @@ module ticks_tb;
         begin
             reset = 1; repeat (3) @(posedge clk); #2;
             for (i = 0; i < 4096; i = i + 1) m[i] = 0;
-            for (i = 0; i < 1024; i = i + 1) m[18'h06C40 + i] = 0;
+            for (i = 0; i < 1024; i = i + 1) m[18'h03440 + i] = 0;
             for (i = 0; i < 32; i = i + 1) m[18'h2FFF0 + i] = 0;
             m[18'h30008] = 8'h50;
             p = 0;
@@ -110,12 +110,12 @@ module ticks_tb;
         end
     endtask
     task go(input integer n); begin
-            if (REAL) for (i = 0; i < 2048; i = i + 1) begin
-                if (i == 128) i = 32'h6C00 / 32;
-                if (i == 32'h7100 / 32) i = 2047;
+            if (REAL) for (i = 0; i < 512; i = i + 1) begin
+                if (i == 128) i = 32'h3400 / 32;
+                if (i == 32'h3900 / 32) i = 511;
                 for (j = 0; j < 8; j = j + 1) begin
-                    boot.k0.ram[i][8*j +: 8] = m[32*i + j];       boot.k1.ram[i][8*j +: 8] = m[32*i + 8 + j];
-                    boot.k2.ram[i][8*j +: 8] = m[32*i + 16 + j];  boot.k3.ram[i][8*j +: 8] = m[32*i + 24 + j];
+                    boot.k0.ram[2*i][8*j +: 8] = m[32*i + j];           boot.k1.ram[2*i][8*j +: 8] = m[32*i + 8 + j];
+                    boot.k0.ram[2*i + 1][8*j +: 8] = m[32*i + 16 + j];  boot.k1.ram[2*i + 1][8*j +: 8] = m[32*i + 24 + j];
                 end
             end
             reset = 0; repeat (n) @(posedge clk); #2; end endtask
@@ -205,7 +205,7 @@ module ticks_tb;
             end
         end
         // ---- STRH r1, [r2] changes 60: LIT8 11 into LIT8 55
-        deep(18'h20000); BUSY = 3; deep(18'h20008); BUSY = 0; REAL = 1; deep(18'h07000); deep(18'h07010); REAL = 0;
+        deep(18'h20000); BUSY = 3; deep(18'h20008); BUSY = 0; REAL = 1; deep(18'h03800); deep(18'h03810); REAL = 0;
         for (REAL = 0; !stopped; REAL = 1)
         for (LAT = 0; LAT < (REAL ? 1 : 6); LAT = (LAT == 2) ? 5 : LAT + 1)
             for (BUSY = 0; BUSY < (REAL ? 1 : 4); BUSY = (BUSY == 1) ? 3 : BUSY + 1) begin

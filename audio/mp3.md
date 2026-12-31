@@ -97,7 +97,7 @@ So no fast algorithm is needed, whose rounding would be harder to test.
 |---|---|---|---|
 | LUTs | 1,159 | 3,178 | 4,608 |
 | registers | 570 | 1,097 | 1,946 |
-| block RAMs | 12 | 8 | 22 of the 36 that are free |
+| block RAMs | 12 | 8 | 22 |
 | multipliers 27 x 36 | 1 (and one 12 x 12) | 1 | 2 (and one 12 x 12) |
 | clock, estimated (50 MHz are needed) | 83 MHz | 81 MHz | 71 MHz |
 
