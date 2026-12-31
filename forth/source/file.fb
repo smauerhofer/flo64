@@ -467,6 +467,40 @@ USER P-MEM
         DUP P-PART  DUP NEGATE P-LEFT +!  P-OFF +! DROP
     REPEAT
     BEGIN SND-DONE? P-STOP? OR 0= WHILE PAUSE REPEAT ;
+@block title="FILE: pictures" type=part
+// (SHOW-PIX) ( e -- ) a picture of flo32's format, 256 colours. A
+// screen with 8 bits a pixel, if there is none, is made (8 G-MODE)
+: (SHOW-PIX) ( e -- )
+    DUP E-FIRST W@ F-BLK !  DUP E-W W@ SWAP E-H W@      ( w h )
+    0 CANVAS !
+    G-DRAWN @ DUP IF S-FMT @ 0= THEN 0= IF 8 G-MODE THEN
+    256 0 DO
+        F-CELL I 4 * 4 (READ)  F-CELL W@
+        DUP $FF00 AND OVER 16 RSHIFT 255 AND OR
+        SWAP 255 AND 16 LSHIFT OR I PAL!
+    LOOP
+    BLIT-WAIT  TARGET S-H @ MIN 0 ?DO
+        0 I TARGET P-ADDR  OVER I * 1024 +
+        2 PICK TARGET S-W @ MIN (READ)
+    LOOP DROP ;
+// J-BLK ( -- a ) the JPEG file's first block
+VARIABLE J-BLK
+// J-FILE ( off -- a ) its bytes from off on, 2 KB of them in a buffer
+: J-FILE ( off -- a )  4096 /MOD J-BLK @ + BLOCK + ;
+// OPEN-JPEG ( e -- ) the decoder reads the file of entry e
+: OPEN-JPEG ( e -- )
+    DUP E-FIRST W@ SWAP E-LEN W@
+    ['] J-FILE SWAP JPEG-OPEN  J-BLK ! ;
+// (JPEG) ( -- ) the file's first picture on the screen. One with 32
+// bits a pixel is made, if there is none with 16 or 32 (none in the
+// file: -273, a damaged one: -282, with what is good on the screen)
+: (JPEG) ( -- )
+    JPEG-NEXT 0= IF -273 THROW THEN
+    0 CANVAS !  G-DRAWN @ DUP IF S-FMT @ THEN 0= IF 32 G-MODE THEN
+    JPEG-SHOW IF -282 THROW THEN ;
+// (SHOW-JPEG) ( e -- )
+: (SHOW-JPEG) ( e -- )
+    OPEN-JPEG  ['] (JPEG) CATCH  JPEG-CLOSE  THROW ;
 @block title="FILE: the words 1" type=part
 FORTH-WORDLIST SET-CURRENT   // the words for the user into FORTH
 // PWD ( -- ) the current directory's path
@@ -586,26 +620,18 @@ VARIABLE S-FORMAT
     ELSE DROP THEN
     ENTRY 64 0 FILL UPDATE  SAVE-BUFFERS ;
 @block title="FILE: the words 4" type=part
-// SHOW ( "path" -- ) a picture of the flo32's own format (image, PIX:
-// 256 colours, 32 bits each, red in the lowest byte; then width x
-// height pixels, a byte each; SET-SIZE) at the top left of the screen,
-// cut there; where the screen shows graphics (GRAPHIC). A screen with
-// 8 bits a pixel, if there is none, is made (8 G-MODE).
-// START-PALETTE gives the old colours back
+// SHOW ( "path" -- ) a picture, where the screen shows graphics
+// (GRAPHIC). JPEG: in the middle, as large as it is, or a half, a
+// quarter or an eighth, so that it fits. If the screen has neither 16
+// nor 32 bits a pixel, a new one is made (32 G-MODE). PIX is flo32's
+// own format: 256 colours, 32 bits each, red in the lowest byte; then
+// width x height pixels, a byte each (SET-SIZE). Top left,
+// cut there (8 G-MODE); START-PALETTE gives the old colours back.
+// Another format: -273
 : SHOW ( "path" -- )
-    PARSE-NAME (OPEN) 17 1 ?FORMAT
-    DUP E-FIRST W@ F-BLK !  DUP E-W W@ SWAP E-H W@      ( w h )
-    0 CANVAS !
-    G-DRAWN @ DUP IF S-FMT @ 0= THEN 0= IF 8 G-MODE THEN
-    256 0 DO
-        F-CELL I 4 * 4 (READ)  F-CELL W@
-        DUP $FF00 AND OVER 16 RSHIFT 255 AND OR
-        SWAP 255 AND 16 LSHIFT OR I PAL!
-    LOOP
-    BLIT-WAIT  TARGET S-H @ MIN 0 ?DO
-        0 I TARGET P-ADDR  OVER I * 1024 +
-        2 PICK TARGET S-W @ MIN (READ)
-    LOOP DROP ;
+    PARSE-NAME (OPEN)  DUP E-FORMAT C@ 4 = IF
+        17 4 ?FORMAT (SHOW-JPEG)
+    ELSE 17 1 ?FORMAT (SHOW-PIX) THEN ;
 // PLAY ( "path" -- ) a sound: a WAV file, or flo32's own format (PCM:
 // 16-bit samples, the low byte first; SET-SIZE: the samples a second,
 // 2 for stereo). A key stops it, and it stays for the input. In a task

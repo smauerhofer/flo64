@@ -306,7 +306,7 @@ INTR 0 or an error at a push starts at entry 0: COLD again.
 | video frame | 4 | `FRAMES` |
 | keyboard | 8 | the reports into a queue; wakes the task KEYBOARD; follows the mouse (`mouse.md`) |
 | UART0 | 14 | received bytes into the input queue; the output queue into the FIFO, 16 at a time |
-| UART1 to 8, timers 1 to 3, the interrupt inputs, Ethernet | 15 to 22; 3, 23, 24; 32 to 49; 6 | one for all: counts, keeps the bytes, wakes the task that waits (`devices.md`) |
+| UART1 to 8, timers 1 to 3, the interrupt inputs, Ethernet, the picture decoder | 15 to 22; 3, 23, 24; 32 to 49; 6; 27 | one for all: counts, keeps the bytes, wakes the task that waits (`devices.md`) |
 
 Others are off until a word turns them on (`UART-OPEN`, the sound, `NET-ON`). Handlers are short and
 do not SETE.
@@ -383,6 +383,7 @@ flo32's (`reference.md` there), plus those named above.
 | `sound.fs` | tones, samples, sounds without gaps: `sound.md` |
 | `mouse.fs` | the mouse and its pointer: `mouse.md` |
 | `devices.fs` | UART1 to 8, SPI, I2C, the timers, the interrupt inputs, the clock: `devices.md` |
+| `picture.fs` | JPEG pictures through the decoder: `picture.md` |
 | `net.fs` | Ethernet, ARP, IP, ping, UDP, DHCP: `net.md` |
 | `inet.fs` | names, the time, files from the PC, TCP: `net.md` |
 | `netsend.py`, `netsendcheck.py` | a file to the board over the network (`make netblocks`, `make netinstall`); its test |
@@ -404,6 +405,7 @@ flo32's (`reference.md` there), plus those named above.
 | `mousetest.fs`, `mousetyped.txt` | the tests of the mouse, and of the editor with it; what is typed and moved behind them |
 | `devtest.fs` | the tests of the devices; what is connected to them is in `forth_tb.v` |
 | `nettest.fs`, `inettest.fs` | the tests of the network, with frames that `test.py` makes and reads |
+| `pictest.fs`, `pictyped.txt` | the tests of the JPEG pictures (`make jpegtest`); `test.py` makes the files, with Pillow, and compares the picture with the decoder's model |
 | `floattest.fs` | the tests of the floats and of `PERF`; behind them `build/floatcheck.fs`, and in another image `build/funccheck.fs`, both made by `test.py`: numbers and the exact results |
 | `test.fs`, `typed.txt` | the tests: in the image, only for the simulation; and what is typed at the prompt, with the answers |
 | `tester.fs` | `T{ .. -> .. }T`, and `CHECKED` for the checks that `test.py` makes |
@@ -426,15 +428,15 @@ words after it into another list, `.threads SYSTEM` lays down the 32 cells of a 
 **The test** runs the whole computer with Verilator, as `make test` in `../computer`. The tests are FORTH text in the image,
 not typed over the serial port: a character there takes 4,400 ticks. The kernel answers on UART0 with the number of errors, and the test bench
 reads it. flo32 needed 0.3 s at 42 MHz to compile its own FORTH sources, 13 million ticks; the computer's test program had
-0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are 21
-images, nine at a time (`SIDE=9`): 25 to 55 million ticks each (the bench stops at 60), about 28 minutes together. Each is ended after 15 minutes, `test`, `inettest`, `pairtest` and `playtest` after 22.
+0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are 22
+images, nine at a time (`SIDE=9`): 25 to 55 million ticks each (the bench stops at 60), about 28 minutes together. Each is ended after 15 minutes, `test`, `inettest`, `pairtest`, `playtest` and `pictest` after 22.
 
 **No bitstream**, until the board is there.
 
 ## The core, as it is built
 
-`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs`, `blocks.fs`, `editor.fs`, `float.fs`, `perf.fs`, `graphics.fs`, `sound.fs`, `mouse.fs`, `devices.fs`, `net.fs` and `inet.fs`, 187 KB, and `source/file.fb`: 1631 words. `make test` boots the kernel from a card on the simulated computer: 2667 tests (`T{ 3 4 + -> 7 }T`) and
-126 typed lines, 0 wrong (2026-12-29). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
+`forth.s`, `core.fs`, `tasks.fs`, `wordlists.fs`, `asm.fs`, `screen.fs`, `keyboard.fs`, `blocks.fs`, `editor.fs`, `float.fs`, `perf.fs`, `graphics.fs`, `sound.fs`, `mouse.fs`, `devices.fs`, `picture.fs`, `net.fs` and `inet.fs`, 187 KB, and `source/file.fb`: 1672 words. `make test` boots the kernel from a card on the simulated computer: 2695 tests (`T{ 3 4 + -> 7 }T`) and
+130 typed lines, 0 wrong (2026-12-31; since the picture decoder is in the computer, only the tests of the pictures, the directories, the devices, the network and the floats' functions have run again). It checks too that each word is in one of the tests, but for the four that only compiled code calls.
 Where it differs from flo32, or from the plan above:
 
 - `NUMBER?` ( a n -- 0 | x 1 | lo hi 2 ) gives how many cells the number has; flo32: -1 for one.
@@ -624,7 +626,7 @@ In FORTH: `DIR LS PWD CD CD.. MKDIR RMDIR RM DELETE ADD-FILE ADD-SOURCE OPEN SET
 - `LS` takes the next word as a path: `LS CD` lists a directory named CD. So a command behind `LS` alone needs a line of its own.
 - `RECEIVED`, and so a received file's length, is a multiple of 8 (flo32: 4).
 - An entry is copied before it is shown, because other tasks run while something is printed, and may take the block's buffer.
-- `SHOW` shows a picture (`graphics.md`); `PLAY` plays WAV files and flo32's sounds (`sound.md`).
+- `SHOW` shows a picture (JPEG: `picture.md`; flo32's format: `graphics.md`); `PLAY` plays WAV files and flo32's sounds (`sound.md`).
 - In `blocks.fs`, for the time of an entry: `DAYS>DATE`, `DATE>DAYS`, `.0R`, `.STAMP`.
 - **`CRC32` is in machine code** now. In FORTH it took 115,000 ticks for a block, more than reading the block from the card.
 
@@ -671,7 +673,7 @@ Each is tested in simulation before the next one.
 7. **Done** (2026-12-28): the word lists and the directories ("The word lists and the directories, as they are built"), the
    assembler in FORTH (`assembler.md`), and the block editor with `LIST+` (`editor.md`).
 8. **Done** (2026-12-28): floats, `PERF` ("The floats, as they are built").
-9. The devices' words, then the apps, guarded. **Done** (2026-12-28): the graphics (`graphics.md`), the sound (`sound.md`), the mouse (`mouse.md`), the serial devices with the timers, the interrupt inputs and the clock (`devices.md`), the network (`net.md`), the apps from the flo32 (`apps.md`), among them Scheme (`scheme.md`) and the GUI LCARS (`lcars.md`).
+9. The devices' words, then the apps, guarded. **Done** (2026-12-28): the graphics (`graphics.md`), the sound (`sound.md`), the mouse (`mouse.md`), the serial devices with the timers, the interrupt inputs and the clock (`devices.md`), the network (`net.md`), later the JPEG pictures (`picture.md`, 2026-12-31), the apps from the flo32 (`apps.md`), among them Scheme (`scheme.md`) and the GUI LCARS (`lcars.md`).
 
 ## The floats, as they are built
 

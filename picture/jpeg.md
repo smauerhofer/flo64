@@ -206,5 +206,5 @@ the memory must then hold the model's pixels, and everything around them must be
 1. Done: this design and the model. 2. Done: the transform and the pixels in Verilog, with their simulation. 3. Done: the stream's part (header, tables, Huffman).
 4. Done: the device: registers, input, the way to the DDR3, interrupt.
    Each with its simulation against the model.
-5. Done: into the computer, at the blitter's port of the DDR3; `../computer/test.s` decodes a picture there. 6. FORTH: a word that shows a picture from the card.
+5. Done: into the computer, at the blitter's port of the DDR3; `../computer/test.s` decodes a picture there. 6. Done: FORTH: `SHOW photo.jpg` shows a picture from the card (`../forth/picture.md`).
 7. MPEG-1/2 video.

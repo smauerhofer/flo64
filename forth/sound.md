@@ -72,7 +72,7 @@ Set `SAMPLE-RATE!` before `SND-START`. There is one ring; a new `SND-START` ends
   `0 RECEIVE-FILE song.wav`;
 - **PCM**, flo32's own format: only samples of 16 bits. Its rate and 2 for stereo must be known: `44100 2 SET-SIZE song.pcm`; without, 48,000 and mono.
 
-Other sounds, MP3 too, give error -273. While one plays, another `PLAY` is refused.
+Other sounds, MP3 too, give error -273 (`not a file for this word`). While one plays, another `PLAY` is refused.
 
 **In a task** it plays beside the program, and keys do not stop it; `SND-STOP` does:
 

@@ -121,8 +121,16 @@
         LIT     # + 15
         GOTO    irq_event
         .endr
-        .rept   7
+        .rept   2
         .org    BASE + 8 * (# + 89)
+        GOTO    irq_none
+        .endr
+        .org    BASE + 8 * (27 + 64)
+        DUP
+        LIT     27
+        GOTO    irq_event
+        .rept   4
+        .org    BASE + 8 * (# + 92)
         GOTO    irq_none
         .endr
         .rept   18
@@ -338,7 +346,7 @@ irq_uart0:
         POPR    r0
         RTI
 
-; ---------------------------------------------------------------- UART1 to 8, timers 1 to 3, the interrupt inputs (devices.fs), Ethernet (net.fs): interrupt T.
+; ---------------------------------------------------------------- UART1 to 8, timers 1 to 3, the interrupt inputs (devices.fs), Ethernet (net.fs), the picture decoder (picture.fs): interrupt T.
 ; Its record in EVENTS: how often it came, or how many bytes; the task that waits; what is seen; the bytes that were lost
 irq_event:
         PUSHR   r0                      ; (through T)
@@ -361,6 +369,8 @@ irq_event:
         CMPI2   r1, 32
         B       HS, @xint
         CMPI2   r1, 6                   ; Ethernet: off until NETWORK has taken all frames
+        B       EQ, @xint
+        CMPI2   r1, 27                  ; the picture decoder: off until J-SLEEP waits again
         B       EQ, @xint
         CMPI2   r1, 15
         B       LO, @timer1
@@ -4821,11 +4831,14 @@ errtab: ERROR   -3, msg_3
         ERROR   -270, msg_270
         ERROR   -271, msg_271
         ERROR   -272, msg_272
+        ERROR   -273, msg_273
         ERROR   -275, msg_275
         ERROR   -276, msg_276
         ERROR   -277, msg_277
         ERROR   -278, msg_278
         ERROR   -280, msg_280
+        ERROR   -281, msg_281
+        ERROR   -282, msg_282
         .cell   0
 msg_3:   .ascii "stack overflow", 0
 msg_4:   .ascii "stack underflow", 0
@@ -4870,11 +4883,14 @@ msg_269: .ascii "a directory (RMDIR removes it)", 0
 msg_270: .ascii "directory not empty", 0
 msg_271: .ascii "no room for it in the range", 0
 msg_272: .ascii "not a program", 0
+msg_273: .ascii "not a file for this word", 0
 msg_275: .ascii "LOADs nested too deep", 0
 msg_278: .ascii "a Scheme block", 0
 msg_276: .ascii "Lisp stack overflow", 0
 msg_277: .ascii "Lisp stack underflow", 0
 msg_280: .ascii "jump to nowhere", 0
+msg_281: .ascii "a kind of JPEG that is not decoded (progressive?)", 0
+msg_282: .ascii "a damaged picture", 0
 
         .align  8
 wl_init:                                ; the word lists, in the order of WL_FORTH ..
@@ -4903,6 +4919,7 @@ screen_end:
 blocks_text:
         .incbin "blocks.fs"
         .incbin "devices.fs"
+        .incbin "picture.fs"
         .incbin "net.fs"
         .incbin "inet.fs"
         .incbin "editor.fs"
@@ -4980,10 +4997,15 @@ test_text:
 .ifdef ROOMTEST
         .incbin "roomtest.fs"
 .else
+.ifdef PICTEST
+        .incbin "build/picsums.fs"
+        .incbin "pictest.fs"
+.else
 .ifdef DIRTEST
         .incbin "dirtest.fs"
 .else
         .incbin "test.fs"
+.endif
 .endif
 .endif
 .endif

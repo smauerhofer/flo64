@@ -118,7 +118,7 @@ A tick of its square wave, wired to input 1: `0 1 XINT-MODE 1 XINT-ON`, then `1 
 
 ## How it is made
 
-- **One handler**, `irq_event` in `forth.s`, for the interrupts 3, 15 to 24 and 32 to 49. Each has a record of 32 bytes in `EVENTS`: how often it came (a port: how many
+- **One handler**, `irq_event` in `forth.s`, for the interrupts 3, 15 to 24 and 32 to 49, and for Ethernet (6) and the picture decoder (27). Each has a record of 32 bytes in `EVENTS`: how often it came (a port: how many
   bytes), which task waits, what the program has seen, the bytes that were lost. The words compare the first with the third, so nothing has to be cleared
   between the handler and a task. The handler wakes the task; `HALT` and `KILL` take a task out of the records.
 - **One task at a time** may wait for the same port, timer or input.

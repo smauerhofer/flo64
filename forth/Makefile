@@ -1,8 +1,8 @@
 # The FORTH kernel of the flo64 computer (forth.md).
 #
 #   make           build/forth.img, for the boot loader
-#   make test      the whole computer boots the kernel with its tests (test.fs, tasktest.fs, cardtest.fs, loadtest.fs, screentest.fs, filetest.fs, roomtest.fs, dirtest.fs, asmtest.fs, edittest.fs, pairtest.fs, floattest.fs, gfxtest.fs, soundtest.fs, playtest.fs, mousetest.fs, devtest.fs, nettest.fs, inettest.fs) from a card and types at its prompt (typed.txt,
-#                  cardtyped.txt, screentyped.txt, roomtyped.txt, gfxtyped.txt, mousetyped.txt), in simulation: Verilator and WSL, 1 minute to build it once, then about 28 minutes
+#   make test      the whole computer boots the kernel with its tests (test.fs, tasktest.fs, cardtest.fs, loadtest.fs, screentest.fs, filetest.fs, roomtest.fs, dirtest.fs, asmtest.fs, edittest.fs, pairtest.fs, floattest.fs, gfxtest.fs, soundtest.fs, playtest.fs, mousetest.fs, devtest.fs, nettest.fs, inettest.fs, pictest.fs) from a card and types at its prompt (typed.txt,
+#                  cardtyped.txt, screentyped.txt, roomtyped.txt, gfxtyped.txt, mousetyped.txt, pictyped.txt), in simulation: Verilator and WSL, 1 minute to build it once, then about 28 minutes
 #                  Beside it 200 random programs, compiled and interpreted: SEED=2 for others; and every instruction of asm.fs against ../computer/asm.py; and the floats against exact results
 #   make bench     the ticks and instructions of small programs (bench.fs)
 #   make send      build/forth.img to the boot loader over the serial port, then a terminal: PORT=COM4
@@ -12,6 +12,7 @@
 #   make netblocks FB=demo.fb FIRST=1024 BOARD=192.168.1.50   the same over the network (net.md); type 1024 NET-RECEIVE first
 #   make netinstall BOARD=192.168.1.50     build/forth.img over the network; type NET-INSTALL first
 #   make inettest  only the tests of names, time, files and TCP (inettest.fs), in simulation
+#   make jpegtest  only the tests of the JPEG pictures (pictest.fs), in simulation: 7 minutes
 #   make file FILE=song.mp3                any file for the directories; type 0 RECEIVE-FILE song.mp3
 #   make card      a new card in one go (card.py, apps.md): the bitstream into the FPGA, then the kernel, the fonts, the directories and all apps
 #                  over the serial port onto the card, IN PLACE OF ALL THAT IS ON IT. Nothing to type on the board. KEEP=1: the card's other blocks stay;
@@ -31,9 +32,9 @@ FIRST  ?= 1024
 # make file: the file
 FILE   ?= song.mp3
 COMP   := ../computer
-SOURCE := forth.s memmap.inc core.fs tasks.fs wordlists.fs asm.fs float.fs perf.fs editor.fs screen.fs graphics.fs sound.fs keyboard.fs mouse.fs blocks.fs devices.fs net.fs inet.fs
+SOURCE := forth.s memmap.inc core.fs tasks.fs wordlists.fs asm.fs float.fs perf.fs editor.fs screen.fs graphics.fs sound.fs keyboard.fs mouse.fs blocks.fs devices.fs picture.fs net.fs inet.fs
 
-.PHONY: all test bench send install blocks system file slides apps card cardcheck cardcheck-sim netblocks netinstall inettest
+.PHONY: all test bench send install blocks system file slides apps card cardcheck cardcheck-sim netblocks netinstall inettest jpegtest
 all: build/forth.img
 
 build/forth.img: $(SOURCE) $(COMP)/asm.py $(COMP)/image.py
@@ -168,19 +169,28 @@ build/inettest.img: $(TESTS) inettest.fs build/inetframes.fs
 	: > build/inettest.bin
 	$(PYTHON) $(COMP)/asm.py forth.s build/inettest --image -D TEST -D INETTEST
 
-# the simulated computer is built and run in ../computer, where its files are: 21 runs, SIDE of them at a time (the computer has 8 cores;
+# JPEG pictures; the files on the card and what they must give come from test.py (Pillow) and the decoder's model. The bench keeps a picture
+build/pictures.blk build/picsums.fs: test.py build/file.blk ../picture/jpegmodel.c
+	$(MAKE) -C ../picture build/jpegmodel
+	$(PYTHON) test.py pictures
+
+build/pictest.img: $(TESTS) pictest.fs build/picsums.fs build/pictures.blk
+	$(PYTHON) $(COMP)/asm.py forth.s build/pictest --image -D TEST -D PICTEST
+
+# the simulated computer is built and run in ../computer, where its files are: 22 runs, SIDE of them at a time (the computer has 8 cores;
 # with all at once each is too slow for the limit of 15 minutes), the long ones first
 SIDE ?= 9
-RUNS := playtest inettest test pairtest mousetest devtest nettest floattest gfxtest roomtest dirtest edittest cardtest filetest soundtest loadtest screentest fuzz asmtest tasktest functest
+RUNS := pictest playtest inettest test pairtest mousetest devtest nettest floattest gfxtest roomtest dirtest edittest cardtest filetest soundtest loadtest screentest fuzz asmtest tasktest functest
 OF   := ../forth/build
 run-cardtest: PLUS = +blocks=$(OF)/demo.blk +bad=7000
 run-loadtest: PLUS = +blocks=$(OF)/demo.blk
 run-screentest: PLUS = +picture=$(OF)/picture.hex
 run-gfxtest: PLUS = +picture=$(OF)/gfxpic.hex
 run-filetest run-roomtest run-dirtest: PLUS = +blocks=$(OF)/file.blk
+run-pictest: PLUS = +blocks=$(OF)/pictures.blk +picture=$(OF)/picshown.hex +long=1600
 run-soundtest: PLUS = +sound=$(OF)/heard.txt
 run-nettest: PLUS = +net +frames=$(OF)/frames.txt
-run-inettest run-test run-pairtest run-playtest: export LIMIT = 1300
+run-pictest run-inettest run-test run-pairtest run-playtest: export LIMIT = 1300
 run-inettest: PLUS = +net +frames=$(OF)/iframes.txt
 run-playtest: PLUS = +blocks=$(OF)/sound.blk +sound=$(OF)/played.txt
 .PHONY: run-all $(addprefix run-,$(RUNS))
@@ -192,7 +202,7 @@ test: $(patsubst %,build/%.img,$(RUNS))
 	$(PYTHON) test.py type
 	$(MAKE) -C $(COMP) build/vl_forth/run build/boot1.hex build/font0.hex
 	$(MAKE) -j$(SIDE) run-all
-	$(PYTHON) test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt build/asmtest.txt build/edittest.txt build/pairtest.txt build/floattest.txt build/functest.txt build/gfxtest.txt build/gfxpic.hex build/soundtest.txt build/heard.txt build/playtest.txt build/played.txt build/mousetest.txt build/devtest.txt build/nettest.txt build/frames.txt build/inettest.txt build/iframes.txt
+	$(PYTHON) test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt build/asmtest.txt build/edittest.txt build/pairtest.txt build/floattest.txt build/functest.txt build/gfxtest.txt build/gfxpic.hex build/soundtest.txt build/heard.txt build/playtest.txt build/played.txt build/mousetest.txt build/devtest.txt build/nettest.txt build/frames.txt build/inettest.txt build/iframes.txt build/pictest.txt build/picshown.hex
 	$(PYTHON) netsendcheck.py
 
 inettest: build/inettest.img
@@ -200,6 +210,12 @@ inettest: build/inettest.img
 	$(MAKE) run-inettest
 	$(PYTHON) test.py inet
 	$(PYTHON) netsendcheck.py
+
+jpegtest: build/pictest.img
+	$(PYTHON) test.py type
+	$(MAKE) -C $(COMP) build/vl_forth/run build/boot1.hex build/font0.hex
+	$(MAKE) run-pictest
+	$(PYTHON) test.py jpeg
 
 bench: build/bench.img
 	$(MAKE) -C $(COMP) run-forth RUN=bench

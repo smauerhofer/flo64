@@ -4,6 +4,8 @@
 #   python test.py fuzz 200 7          build/fuzz.fs: 200 random programs (7: which ones), compiled and interpreted word by word
 #   python test.py float               build/floatcheck.fs, build/funccheck.fs: numbers and exact results, for float.fs
 #   python test.py sound               build/sound.blk: the sounds on the card, for playtest.fs
+#   python test.py pictures            build/pictures.blk, build/picsums.fs: the JPEG files on the card and their pixels, for pictest.fs (Pillow, ../picture/build/jpegmodel)
+#   python test.py jpeg                judges only the run of pictest.fs
 #   python test.py asm                 build/asmcheck.fs: every instruction, for asm.fs, and its bytes from ../computer/asm.py
 #   python test.py check build/test.txt build/tasktest.txt build/fuzz.txt build/cardtest.txt build/loadtest.txt build/screentest.txt build/picture.hex build/filetest.txt build/roomtest.txt build/dirtest.txt build/asmtest.txt build/edittest.txt build/pairtest.txt build/floattest.txt build/functest.txt build/gfxtest.txt build/gfxpic.hex   its tests, the answers at the prompt, and whether every word is in test.fs or typed.txt
 import math, os, random, re, struct, sys, zlib
@@ -483,6 +485,89 @@ def soundfiles():
     open("build/sound.blk", "wb").write(out)
 
 
+PICS = 1500                                         # the pictures' first block on the card
+
+
+def picfiles():
+    """build/pictures.blk: file.fb's blocks, and from block 1500 on the JPEG files of pictest.fs; build/picsums.fs: where they are, and the sums of
+    the pixels that ../picture/jpegmodel.c gives; build/picshown.raw: the picture that the screen must show at the end"""
+    import io, subprocess
+    from PIL import Image
+
+    def drawn(w, h):                                # colours that run, stripes and a disc
+        m = Image.new("RGB", (w, h))
+        m.putdata([(255 - x * 255 // w, 40, 200) if (x - w // 2) ** 2 + (y - h // 2) ** 2 < (h // 3) ** 2 else
+                   (x * 255 // w, y * 255 // h, 255 if x // 9 % 5 == 0 else 60) for y in range(h) for x in range(w)])
+        return m
+
+    def jpeg(m, **k):
+        f = io.BytesIO()
+        m.save(f, "JPEG", **k)
+        return f.getvalue()
+
+    def model(data, shrink=0, fmt=2):               # the pixels, the lines about each picture: [kind, width, height, .., error, blocks left out]
+        open("build/pic.jpg", "wb").write(data)
+        subprocess.run(["../picture/build/jpegmodel", "build/pic.jpg", "build/pic.raw", "shrink=%d" % shrink, "fmt=%d" % fmt, "info=build/pic.info"], check=True, stdout=subprocess.DEVNULL)
+        return open("build/pic.raw", "rb").read(), [[int(x, 16) for x in l.split()] for l in open("build/pic.info")]
+
+    def total(raw, fmt=2):                          # SUMMED in pictest.fs
+        s = 0
+        for p in struct.unpack("<%d%s" % (len(raw) // (2 * fmt), "HI"[fmt - 1]), raw):
+            s = (s ^ p) * 0x9E3779B97F4A7C15 & (1 << 64) - 1
+        return s
+
+    def stretched(raw, w, h, w2, h2):
+        p = struct.unpack("<%dI" % (w * h), raw)
+        return struct.pack("<%dI" % (w2 * h2), *(p[(2 * y + 1) * h // (2 * h2) * w + (2 * x + 1) * w // (2 * w2)] for y in range(h2) for x in range(w2)))
+
+    a, b = jpeg(drawn(61, 43), quality=90, subsampling=0), jpeg(drawn(150, 101), quality=80, subsampling=2)
+    c = jpeg(drawn(120, 80), quality=85, subsampling=2, restart_marker_blocks=5)
+    large, last = jpeg(drawn(1500, 90), quality=70, subsampling=1), jpeg(drawn(1400, 700), quality=80, subsampling=2)
+    grey = jpeg(drawn(97, 33).convert("L"), quality=75)
+    progressive = jpeg(drawn(61, 43), progressive=True)
+    r = random.Random(1)
+    while True:                                     # some of its blocks are lost, and not the first ones
+        hurt = bytearray(c)
+        for _ in range(3):
+            hurt[r.randrange(len(c) // 2, len(c) - 20)] = r.randrange(255)
+        raw, info = model(bytes(hurt))
+        if len(info) == 1 and info[0][4:] and info[0][-2] == 3 and info[0][-1] > 1:
+            break
+    cut = b[:len(b) // 2]
+    files = dict(A=a, B=b, HURT=bytes(hurt), CUT=cut, LARGE=large, LAST=last, GREY=grey, PROG=progressive, NONE=bytes(range(200)) * 30, HEAD=a[:100],
+                 FILM=a + b"between" + b + grey + a, MIX=progressive + a)
+    out, at, text = bytearray(open("build/file.blk", "rb").read()), PICS, ""
+    assert len(out) <= (1100 - 1024) * 4096
+    for name, f in files.items():
+        out += bytes((at - 1024) * 4096 - len(out)) + f
+        text += "%d CONSTANT %s-AT   %d CONSTANT %s-LEN\n" % (at, name, len(f), name)
+        at += (len(f) + 4095) // 4096
+    text += "%d CONSTANT PICS-END\n" % at
+    open("build/pictures.blk", "wb").write(out + bytes(-len(out) % 4096))
+    for name, f, shrink, fmt in (("A0", a, 0, 2), ("A1", a, 1, 1), ("B0", b, 0, 2), ("B2", b, 2, 2), ("B3", b, 3, 1), ("GREY0", grey, 0, 2), ("LARGE1", large, 1, 2), ("HURT0", bytes(hurt), 0, 2), ("CUT0", cut, 0, 2)):
+        raw, info = model(f, shrink, fmt)
+        assert len(info) == 1
+        text += "$%X CONSTANT %s-SUM   %d CONSTANT %s-BAD\n" % (total(raw, fmt), name, max(info[0][-1], info[0][-2] != 0), name)
+    text += "$%X CONSTANT SMALL-SUM\n" % total(stretched(model(b, 3)[0], 19, 13, 10, 6))      # 150 x 101 into 10 x 30 pixels
+    open("build/picsums.fs", "w", newline="\n").write(text)
+    open("build/picshown.raw", "wb").write(model(last, 1)[0])
+    print("pictures: " + " ".join("%s:%d" % (n, len(f)) for n, f in files.items()))
+
+
+def piccheck(name):
+    """The screen at the end of pictest.fs: a picture of 1400 x 700 pixels at half its size, in the middle, black around it; the text's rows are left out"""
+    dots = open(name).read().split() if os.path.exists(name) else []
+    if len(dots) != 1280 * 720:
+        print("WRONG: the JPEG's picture has %d dots" % len(dots))
+        return 1
+    p = struct.unpack("<%dI" % (700 * 350), open("build/picshown.raw", "rb").read())
+    bad = [(x, y) for y in range(640) for x in range(1280)
+           if int(dots[y * 1280 + x], 16) != (p[(y - 185) * 700 + x - 290] & 0xFFFFFF if 290 <= x < 990 and 185 <= y < 535 else 0)]
+    if bad:
+        print("WRONG: the JPEG's picture, %d dots, the first at %d %d: %s" % (len(bad), *bad[0], dots[bad[0][1] * 1280 + bad[0][0]]))
+    return bool(bad)
+
+
 US, PEER, ROUTER = bytes.fromhex("021122334455"), bytes.fromhex("0a5b6c7d8e9f"), bytes.fromhex("0affeeddccbb")
 ALL = b"\xff" * 6
 
@@ -749,7 +834,7 @@ def like(pattern, text):
 
 
 if sys.argv[1] == "type":
-    for name, out in (("typed.txt", "test"), ("cardtyped.txt", "cardtest"), ("screentyped.txt", "screentest"), ("roomtyped.txt", "roomtest"), ("edittyped.txt", "pairtest"), ("gfxtyped.txt", "gfxtest"), ("mousetyped.txt", "mousetest")):
+    for name, out in (("typed.txt", "test"), ("cardtyped.txt", "cardtest"), ("screentyped.txt", "screentest"), ("roomtyped.txt", "roomtest"), ("edittyped.txt", "pairtest"), ("gfxtyped.txt", "gfxtest"), ("mousetyped.txt", "mousetest"), ("pictyped.txt", "pictest")):
         open("build/%s.bin" % out, "wb").write(b"".join(d for _, d, _ in script(name)))
     sys.exit()
 
@@ -770,6 +855,15 @@ if sys.argv[1] == "inet":                          # only this run
 if sys.argv[1] == "sound":
     soundfiles()
     sys.exit()
+if sys.argv[1] == "pictures":
+    picfiles()
+    sys.exit()
+if sys.argv[1] == "jpeg":                          # only this run
+    text = open("build/pictest.txt", encoding="latin1").read()
+    print(text)
+    wrong = piccheck("build/picshown.hex") + (re.search(r"\d+ tests, 0 wrong", text) is None)
+    print("pictest: %d wrong" % wrong)
+    sys.exit(wrong != 0)
 
 if sys.argv[1] == "fuzz":
     fuzz(int(sys.argv[2]), int(sys.argv[3]))
@@ -801,7 +895,7 @@ if not t or t[2] != "0" or "<end;" not in tasks:
     wrong += 1
     print("WRONG: the tasks\n" + re.sub(r"\.{9,}", "...", tasks)[:3000])
 blocks = 0
-for name in (sys.argv[6], *sys.argv[9:18], sys.argv[19], sys.argv[21], sys.argv[23], sys.argv[24], sys.argv[25], sys.argv[27], sys.argv[5]):       # (the start is in the last one)
+for name in (sys.argv[6], *sys.argv[9:18], sys.argv[19], sys.argv[21], sys.argv[23], sys.argv[24], sys.argv[25], sys.argv[27], sys.argv[29], sys.argv[5]):       # (the start is in the last one)
     cards = open(name, encoding="latin1").read()
     c = re.search(r"(\d+) tests, (\d+) wrong", cards)
     blocks += int(c[1]) if c else 0
@@ -825,7 +919,7 @@ if shown != want:
     wrong += 1
     print("WRONG: the picture\n  expected\n%s\n  shown\n%s" % ("\n".join(want), "\n".join(shown)))
 lines = 0
-for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.txt", screen), ("roomtyped.txt", open(sys.argv[10], encoding="latin1").read()), ("edittyped.txt", open(sys.argv[14], encoding="latin1").read()), ("gfxtyped.txt", open(sys.argv[17], encoding="latin1").read()), ("mousetyped.txt", open(sys.argv[23], encoding="latin1").read())):
+for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.txt", screen), ("roomtyped.txt", open(sys.argv[10], encoding="latin1").read()), ("edittyped.txt", open(sys.argv[14], encoding="latin1").read()), ("gfxtyped.txt", open(sys.argv[17], encoding="latin1").read()), ("mousetyped.txt", open(sys.argv[23], encoding="latin1").read()), ("pictyped.txt", open(sys.argv[29], encoding="latin1").read())):
     answers = re.split(r"(?:^|(?<=\n))> ", said)[1:]
     for i, (typed, _, want) in enumerate(script(name)):
         got = answers[i].partition("\n")[2] if i < len(answers) else "(nothing)"
@@ -837,6 +931,7 @@ for name, said in (("typed.txt", text), ("cardtyped.txt", cards), ("screentyped.
 wrong += gfxcheck(sys.argv[18])
 wrong += soundcheck(sys.argv[20], False) + soundcheck(sys.argv[22], True)
 wrong += netcheck(sys.argv[26]) + inetcheck(sys.argv[28])
+wrong += piccheck(sys.argv[30])
 # every word must be used somewhere
 source = open("forth.s", encoding="utf8").read()
 words = re.findall(r'^\s+(?:HEAD|USERV|GLOBV|COMPARE|LOADW|STOREW|COMMA)\s+w_\w+, "((?:\\.|[^"\\])+)"', source, re.M)
@@ -844,13 +939,13 @@ words = [w.replace('\\"', '"').replace("\\\\", "\\") for w in words]
 for name in ("core.fs", "tasks.fs", "wordlists.fs", "asm.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "source/file.fb"):
     s = open(name, encoding="utf8").read()
     words += re.findall(r"^: (\S+)", s, re.M) + re.findall(r"^[^:/\s]\S* (?:CONSTANT|\(USER\)) (\S+)", s, re.M) + re.findall(r"^VARIABLE (\S+)", s, re.M)
-for name in ("float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs", "devices.fs", "net.fs", "inet.fs"):               # (several to a line)
+for name in ("float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs", "devices.fs", "picture.fs", "net.fs", "inet.fs"):               # (several to a line)
     words += re.findall(r"(?<!\S)(?::|CODE|CONSTANT|VARIABLE|CREATE|USER|WHOLE:) (\S+)", re.sub(r"//.*", "", open(name, encoding="utf8").read()))
 words += [w for w in re.findall(r"(?<= )[A-Z0-9]+,(?= |$)", re.sub(r"(?s)(?<!\S): .*?\s;(?!\S)", "", re.sub(r"//.*", "", open("asm.fs", encoding="utf8").read())))]     # those of SERIES and SPLIT:
-used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "floattest.fs", "build/floatcheck.fs", "build/funccheck.fs", "gfxtest.fs", "gfxtyped.txt", "roomtyped.txt", "soundtest.fs", "playtest.fs", "mousetest.fs", "mousetyped.txt", "devtest.fs", "nettest.fs", "inettest.fs")).upper().split())
+used = set(" ".join(open(n, encoding="utf8").read() for n in ("tester.fs", "test.fs", "tasktest.fs", "typed.txt", "cardtest.fs", "loadtest.fs", "cardtyped.txt", "loaddemo.fb", "screentest.fs", "screentyped.txt", "filetest.fs", "roomtest.fs", "dirtest.fs", "asmtest.fs", "edittester.fs", "edittest.fs", "pairtest.fs", "edittyped.txt", "build/asmcheck.fs", "floattest.fs", "build/floatcheck.fs", "build/funccheck.fs", "gfxtest.fs", "gfxtyped.txt", "roomtyped.txt", "soundtest.fs", "playtest.fs", "mousetest.fs", "mousetyped.txt", "devtest.fs", "nettest.fs", "inettest.fs", "pictest.fs", "pictyped.txt")).upper().split())
 # the helpers in wordlists.fs, screen.fs, keyboard.fs, blocks.fs, float.fs and perf.fs are tested through the words that use them, and not always by name
 source = helpers = ""
-for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs", "devices.fs", "net.fs", "inet.fs"):
+for name in ("wordlists.fs", "screen.fs", "keyboard.fs", "blocks.fs", "editor.fs", "float.fs", "perf.fs", "graphics.fs", "sound.fs", "mouse.fs", "devices.fs", "picture.fs", "net.fs", "inet.fs"):
     s = re.sub(r"// .*", "", open(name, encoding="utf8").read())
     source += s
     helpers += "".join(re.findall(r"^SYSTEM-WORDLIST (?:CURRENT !|SET-CURRENT)$(.*?)^\S+-WORDLIST (?:CURRENT !|SET-CURRENT)$", s, re.M | re.S))

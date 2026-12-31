@@ -1,0 +1,10 @@
+# pictyped.txt: typed behind pictest.fs, as gfxtyped.txt. {pic}: the picture's clock starts, and the bench keeps the next picture
+FRAMES @ VSYNC VSYNC FRAMES @ SWAP - .
++{pic}
+| 2  ok
+SHOW prog.jpg
+| *a kind of JPEG that is not decoded (progressive?)*
+SHOW hurt.jpg
+| *a damaged picture*
+SHOW none.jpg
+| *not a file for this word*

@@ -136,6 +136,8 @@ A list of changes that the video unit makes by itself in every picture, each at 
 
 ## Pictures from the card
 
+**JPEG**: `SHOW photo.jpg`, `picture.md`.
+
 `SHOW picture.pix` (the vocabulary FILE) shows a picture of flo32's format: 256 colours of 32 bits, red in the lowest byte, then a byte a pixel. Its size must
 be known: `640 480 SET-SIZE picture.pix`. It takes the palette, so the text's colours change; `START-PALETTE` gives them back.
 
