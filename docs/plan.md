@@ -362,7 +362,8 @@ The details (operations, the queue, registers): `../display/blitter.md`.
    | 14 .. 22 | UART0 .. UART8, one each |
    | 23, 24 | timers 2, 3: slow ones, for example for switching tasks |
    | 25 | the board's buttons |
-   | 26 .. 31 | reserved |
+   | 26 | the MP3 decoder (being built, `../audio/mp3.md`) |
+   | 27 .. 31 | reserved |
    | 32 .. 49 | XINT0 .. XINT17 (32 .. 38 the PMODs, 39 .. 49 the expansion header) |
    | 50 .. 61 | reserved |
    | 62, 63 | software interrupts |
@@ -568,3 +569,6 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-29 | Scheme gets the named `let`, `let*`, `letrec` and `letrec*` as special forms, in a block of their own (5020); the blocks behind it moved by two, to 5044 (`forth/scheme.md`). |
 | 2026-12-29 | FORTH's network gets names (DNS), the time (NTP), blocks and the kernel from the PC (TFTP, only while the board waits for them) and a simple TCP: 8 connections, sending waits until all has arrived (`forth/net.md`, `inet.fs`). |
 | 2026-12-30 | Scheme gets `do`, `case`, `when` and `unless` as special forms, in a block of their own (5022); the blocks behind it moved by two, to 5046. `do` makes new variables for each round. A special form that lacks a part gives `bad form` and the form, instead of a FORTH error number; superfluous parts are still ignored (`forth/scheme.md`). |
+| 2026-12-30 | An MP3 decoder as a device with interrupts (`audio/mp3.md`, being built): MPEG-1 and MPEG-2 Layer III completely in hardware, page `7004_0000`, interrupt 26 with four reasons. Its filters can be used alone, each step by itself. The program brings the bytes; the samples go to the sound or are read. |
+| 2026-12-30 | The MP3 decoder's model in whole numbers (`audio/mp3model.c`) is what the hardware must match bit for bit. The filters are built (`audio/mp3filter.v`): the plain formulas with one multiplier, 42,879 ticks for 576 samples. |
+| 2026-12-31 | The MP3 decoder's stream part is built (`audio/mp3stream.v`): from the file's bytes to the filters' values, the same as the model's bit for bit. Free format only with frames up to 1,536 bytes, so that the reservoir fits into 2 KB. |

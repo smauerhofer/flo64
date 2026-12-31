@@ -77,6 +77,7 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `cpu/perf.md` | the performance counters: `perf.v`; its test `perf_tb.v` runs in `make test` of `cpu/stage1` |
 | `keyboard/keyboard.md` | the keyboard and the mouse through a CH9350 module: `keyboard.v`; `make -j5 test` |
 | `audio/audio.md` | the sound, for the speaker and HDMI: `sound.v`, `speaker.v`; `make -j9 test` |
+| `audio/mp3.md` | the MP3 decoder, being built: its model `mp3model.c`, the stream's part `mp3stream.v` and the filters `mp3filter.v`; `make -j8 mp3` |
 | `net/net.md` | Ethernet with a LAN8720 module: `eth.v`, `rmii_rx.v`, `rmii_tx.v`; wiring; `make -j8 test` |
 | `timer/timer.md` | the timers and the 64-bit count of the clock: `timer.v`; `make -j4 test` |
 | `uart/uart.md` | the nine serial ports: registers, FIFOs, interrupt, pins; `uart.v`, `uarts.v`, `make -j2 test` |
