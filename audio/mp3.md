@@ -1,6 +1,6 @@
 # flo64: the MP3 decoder
 
-**Built and simulated (2026-12-31), not yet in the computer:** the way to the sound, the place in `computer.v` and the FORTH player are still to come.
+**Built, in the computer, and simulated (2026-12-31); not yet on the board.** The FORTH player is still to come.
 A device that decodes MP3 streams by itself: a program writes the file's bytes into it and hears the music. Its filters can also be used alone,
 by a program that has worked out the frequency values itself.
 
@@ -72,7 +72,7 @@ With FILTER = 1 the stream's part stands still. The program writes 576 values of
 
 ## The way to the sound
 
-`sound.v` gets a third source beside the queue and the banks: with PLAY = 1 it takes the device's samples at the pace of its RATE. All three
+`sound.v` has a third source beside the queue and the banks: with PLAY = 1 it takes the device's samples at the pace of its RATE. All three
 have the same RATE, so the program sets it to the stream's (FORMAT); other sounds must be made for that rate then. The tone does not depend on it.
 
 ## The work
@@ -136,6 +136,9 @@ The model and the hardware work the same way, bit for bit:
 - The whole device, as a program sees it: 4 random files go in when the interrupt asks for them, with stores of all sizes, and come out through SAMPLE or
   to the sound; 48 random blocks go through the filter mode. Also: a full input, CLEAR in the middle of a file, damaged frames, a GO that waits for room.
 - 23 mistakes put into `mp3.v` on purpose are all found.
+- In the computer the test program (`../computer/test.s`) plays `test.mp3`, 170 bytes, 4 frames of noise at 24,000 stereo from `mp3random.py`: interrupt 26
+  when there is room, all 2,304 samples read through SAMPLE with the model's sum, FORMAT and FRAMES. Then once more with PLAY for 1 ms, where the
+  test bench compares what goes to HDMI with what the decoder gave.
 
 The streams are not in the repository: 18 MB from https://github.com/lieff/minimp3 (commit 928adbc), the folder `vectors` into `build/minimp3`.
 
@@ -146,4 +149,4 @@ and an encoder's information frame (Xing, LAME) is played as silence, and the en
 
 1. Done: the model. 2. Done: `mp3filter.v`. 3. Done: `mp3stream.v`, from the bytes to the values. 4. Done: `mp3.v`, registers, buffers, the interrupt.
    Each with its simulation.
-5. Into the computer and to the sound. 6. FORTH: a player for files on the card.
+5. Done: in the computer, and to the sound. 6. FORTH: a player for files on the card.

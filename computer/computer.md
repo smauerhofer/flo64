@@ -1,7 +1,7 @@
 # flo64: the computer
 
 What is built of it so far (2026-12-27): the processor, the boot RAM, the DDR3 with the I-cache and the D-cache,
-the interrupt controller, the timers, the microSD card, the two SPI buses, the SPI flash, the two I2C buses, the interrupt inputs, the keyboard with the mouse, UART0 to UART8, the video unit, the blitter, the sound, Ethernet, the performance counters and a test program. Not yet on the board.
+the interrupt controller, the timers, the microSD card, the two SPI buses, the SPI flash, the two I2C buses, the interrupt inputs, the keyboard with the mouse, UART0 to UART8, the video unit, the blitter, the sound, the MP3 decoder, Ethernet, the performance counters and a test program. Not yet on the board.
 
 | file | |
 |---|---|
@@ -21,11 +21,12 @@ the interrupt controller, the timers, the microSD card, the two SPI buses, the S
 | `../display/blitter.v` | the blitter (`../display/blitter.md`) |
 | `../net/eth.v` | Ethernet, with a LAN8720 module (`../net/net.md`) |
 | `../audio/sound.v`, `../audio/speaker.v` | the sound, on the speaker and on HDMI (`../audio/audio.md`) |
+| `../audio/mp3.v`, `../audio/mp3stream.v`, `../audio/mp3filter.v` | the MP3 decoder (`../audio/mp3.md`) |
 | `top.v`, `top.cst` | the Tang Console 138K around it: the reset, the pins |
 | `boot.s`, `image.py`, `send.py`, `hello.s` | the boot loader and what it loads (`boot.md`) |
 | `asm.py` | the assembler: for programs in the boot RAM, for the boot loader to load, and for the FORTH kernel |
 | `asm_test.py` | its test (`make test-asm`) |
-| `test.s` | the test program |
+| `test.s`, `test.mp3` | the test program, and the 4 frames it plays |
 | `computer_tb.v` | the test bench |
 | `Makefile` | `make test`, `make test-boot`, `make run-forth` (for `../forth`), `make test-nocard` (no card in the slot), `make screen` (the test program's screen as `build/screen.png`), `make board`, `make tries`, `make load`, `make hello`, `make send`, `make burn`, `make burn-image` |
 | `place.py`, `area.txt`, `build.tcl` | the bitstream, in an area of the chip that makes it fast (below) |
@@ -70,6 +71,7 @@ It runs at once, and again after every reset. On the serial port (115,200 baud, 
     the SPI flash: 00EF4018 ok
     the keyboard: 0000FF00 ok
     Ethernet: no module
+    an MP3 of 170 bytes ....... ok
     the sound, then a tone .... ok
     the DDR3 is ready ......... ok
     the DDR3's address lines .. ok
@@ -174,6 +176,9 @@ the DDR3 controller, which needs 100, 78 MHz for the pixel clock, which goes up 
 them (the wide ones twice): 32 for the boot RAM, 38 for the caches, 16 for the DDR3 controller, 16 for the sound's banks, 20 for Ethernet's buffers, and 134 more than before came with the video unit. The DDR3 controller alone has about 3,000 LUTs and 5,700 registers, the
 FPU with the divider and the second copy of r0 .. r31 about 9,100 LUTs and 1,800 registers, the blitter 10,800 and 6,500, the timers 940 and 400,
 the interrupt controller about 200 of each.
+
+**The MP3 decoder is not in these numbers** (2026-12-31), nor in the speeds below: no bitstream has been made since. Synthesis alone gives 4,600 LUTs, 1,950 registers and 22 block RAMs
+for it; so about 326 of the 340 block RAMs will be used, and a new area must be looked for (`make tries`) once the board is there.
 
 **There is very little to spare.** How fast it gets depends on where Gowin's placer puts the parts, and
 about two thirds of the time of the slow ways is wire. Six areas side by side (2026-12-24):

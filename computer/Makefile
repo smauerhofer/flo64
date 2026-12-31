@@ -27,6 +27,7 @@ NAME     := $(if $(filter boot,$(PROG)),flo64,flo64_$(PROG))
 CPU      := ../cpu
 SRC      := computer.v board.v memregs.v $(addprefix ../cache/,cache.v dcache.v icache.v ram.v) ../ddr3/ddr3.v \
             ../uart/uart.v ../uart/uarts.v ../uart/uart_rx.v ../uart/uart_tx.v ../uart/fifo.v ../timer/timer.v ../spi/spi.v ../keyboard/keyboard.v ../i2c/i2c.v ../extint/extint.v ../audio/sound.v ../audio/speaker.v \
+            $(addprefix ../audio/,mp3.v mp3stream.v mp3filter.v) \
             $(addprefix ../net/,eth.v rmii_rx.v rmii_tx.v crc32.v) \
             $(addprefix ../display/,video.v text.v gfx.v sprites.v copper.v mix.v videofetch.v vram.v raster.v blitter.v blitwalk.v blitdraw.v blitport.v) \
             $(CPU)/cpu.v $(CPU)/perf.v $(CPU)/irqc.v $(CPU)/bus.v $(CPU)/stage1/fetch.v \
@@ -54,9 +55,20 @@ build/%3.hex: %.s asm.py image.py
 	mkdir -p build
 	$(PYTHON) asm.py $*.s build/$*
 
+# the MP3 decoder's tables, build/mp3_*.hex: here for the simulation; Gowin EDA looks for them beside the source, in ../audio/build
+build/mp3_num.hex: ../audio/mp3tables.py
+	mkdir -p build
+	$(PYTHON) $<
+
+../audio/build/mp3_num.hex: ../audio/mp3tables.py
+	cd ../audio && $(PYTHON) mp3tables.py
+
+$(FONTS): | build/mp3_num.hex
 $(FONTS): ../display/fonts.py ../display/fonts.hex
 	mkdir -p build
 	$(PYTHON) $^ build
+
+build/test0.hex build/test3.hex: test.mp3
 
 # a program for the boot loader
 build/%.img: %.s asm.py image.py
@@ -116,11 +128,11 @@ test-boot: build/vl_boot/run $(FONTS) build/boot3.hex build/hello.img boot_test.
 board: $(BITFILE)
 
 # version.py writes version.vh for top.v: VERSION, and where the program's files are
-$(BITFILE): top.v top.cst ../ddr3/pll.v ../ddr3/ddr3.cst ../ddr3/top.sdc $(wildcard ../ddr3/ip/*.v) build.tcl place.py version.py version.txt build/$(PROG)3.hex $(CPU)/control.vh $(CPU)/selectors.vh $(SRC) $(PINS) $(FONTS) ../display/palette.hex
+$(BITFILE): top.v top.cst ../ddr3/pll.v ../ddr3/ddr3.cst ../ddr3/top.sdc $(wildcard ../ddr3/ip/*.v) build.tcl place.py version.py version.txt build/$(PROG)3.hex $(CPU)/control.vh $(CPU)/selectors.vh $(SRC) $(PINS) $(FONTS) ../audio/build/mp3_num.hex ../display/palette.hex
 	$(PYTHON) version.py build/$(PROG) > build/$(NAME).vh
 	$(PYTHON) place.py board $(GW_SH) $(NAME) top.v $(SRC) $(PINS) ../ddr3/pll.v
 
-tries: build/$(PROG)3.hex $(FONTS)
+tries: build/$(PROG)3.hex $(FONTS) ../audio/build/mp3_num.hex
 	$(PYTHON) version.py build/$(PROG) > build/$(NAME).vh
 	$(PYTHON) place.py tries $(GW_SH) $(NAME) top.v $(SRC) $(PINS) ../ddr3/pll.v
 

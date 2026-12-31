@@ -1,7 +1,7 @@
 // computer.v: the flo64 computer, so far: the processor, the boot RAM, the DDR3 with its caches, the
 // board's and the memory's registers, the interrupt controller, the timers, the microSD card, SPI buses 0 and 1,
 // the SPI flash, I2C buses 0 and 1, the interrupt inputs, the keyboard with the mouse, UART0 and UART1 to 8, and
-// the video unit, the blitter, the sound, Ethernet and the performance counters. Pages with nothing behind them read as 0.
+// the video unit, the blitter, the sound, the MP3 decoder, Ethernet and the performance counters. Pages with nothing behind them read as 0.
 module computer #(
     parameter [31:0] VERSION = 32'h0,
     parameter        CLK_HZ  = 50_000_000,
@@ -139,6 +139,9 @@ module computer #(
     wire        so_ready, so_full, so_irq, snd, snd_tick, snd_on, snd_new;
     wire [31:0] so_rdata, snd_sample;
     wire [15:0] snd_mono;
+    wire        is_mp  = (page[8:2] == 7'b0010000);            // the MP3 decoder, 7004_0000 .. 7004_3FFF
+    wire        mp_ready, mp_full, mp_irq, mp_there, mp_take;
+    wire [31:0] mp_rdata, mp_sample;
     wire        is_et  = (page == 9'h00E), is_erx = (page == 9'h020) & !io_addr[11], is_etx = (page == 9'h021) & !io_addr[11];     // Ethernet; its two windows
     wire        et_ready, et_full, et_irq;
     wire [63:0] et_rdata;
@@ -184,7 +187,11 @@ module computer #(
     sound sound (
         .clk(clk), .reset(reset), .io_sel(io_sel & is_so), .io_bank(io_sel & is_bank), .io_we(io_we), .io_size(io_size), .io_addr(io_addr[14:0]),
         .io_wdata(io_wdata), .io_rdata(so_rdata), .io_ready(so_ready), .io_full(so_full), .irq(so_irq),
-        .tick(snd_tick), .pa_en(spk_on), .hdmi_on(snd_on), .sample(snd_sample), .sample_new(snd_new), .mono(snd_mono));
+        .tick(snd_tick), .mp3_ready(mp_there), .mp3(mp_sample), .mp3_take(mp_take), .pa_en(spk_on), .hdmi_on(snd_on), .sample(snd_sample), .sample_new(snd_new), .mono(snd_mono));
+    mp3 mp3 (
+        .clk(clk), .reset(reset), .io_sel(io_sel & is_mp), .io_we(io_we), .io_size(io_size), .io_addr(io_addr[13:0]),
+        .io_wdata(io_wdata), .io_rdata(mp_rdata), .io_ready(mp_ready), .io_full(mp_full), .irq(mp_irq),
+        .snd_ready(mp_there), .snd(mp_sample), .snd_take(mp_take));
     sound_clock snd_clock (.clk(clk), .reset(1'b0), .snd(snd));
     speaker speaker (.snd(snd), .mono(snd_mono), .tick(snd_tick), .bck(spk_bck), .ws(spk_ws), .din(spk_din));
     eth eth (
@@ -238,18 +245,18 @@ module computer #(
     extint #(.CLK_HZ(CLK_HZ)) xi (
         .clk(clk), .reset(reset), .io_sel(io_sel & is_xi), .io_we(io_we), .io_size(io_size), .io_addr(io_addr[11:0]),
         .io_wdata(io_wdata[17:0]), .io_rdata(xi_rdata), .io_ready(xi_ready), .pins(xint), .lines(xi_lines));
-    assign io_full = et_full | so_full | us_full | i0_full | i1_full | u0_full | sd_full | s0_full | s1_full | fl_full | bl_full;
+    assign io_full = mp_full | et_full | so_full | us_full | i0_full | i1_full | u0_full | sd_full | s0_full | s1_full | fl_full | bl_full;
     // the interrupts' numbers: ../docs/plan.md, step 5
-    wire [63:0] lines = {14'd0, xi_lines, 7'd0, tm_irq[3:2], us_irq, u0_irq, i1_irq, i0_irq, s1_irq, s0_irq, sd_irq, kb_irq, bl_irq, et_irq, so_irq, frame_irq, tm_irq[1:0], line_irq, mem_irq};
+    wire [63:0] lines = {14'd0, xi_lines, 5'd0, mp_irq, 1'b0, tm_irq[3:2], us_irq, u0_irq, i1_irq, i0_irq, s1_irq, s0_irq, sd_irq, kb_irq, bl_irq, et_irq, so_irq, frame_irq, tm_irq[1:0], line_irq, mem_irq};
     irqc ic (
         .clk(clk), .reset(reset), .lines(lines), .level(st[12:6]), .irq(irq), .irq_num(irq_num), .irq_live(irq_live),
         .io_busy(io_sel), .io_sel(io_sel & is_irq), .io_we(io_we), .io_size(io_size), .io_addr(io_addr[11:0]), .io_wdata(io_wdata),
         .io_rdata(ic_rdata), .io_ready(ic_ready));
-    always @(posedge clk) other_ready <= !reset & io_sel & !is_brd & !is_u0 & !is_mem & !is_irq & !is_tm & !is_sd & !is_s0 & !is_s1 & !is_fl & !is_kb & !is_i0 & !is_i1 & !is_xi & !is_us & !is_vid & !is_bl & !is_so & !is_bank & !is_et & !is_erx & !is_etx & !is_pf & !other_ready;
-    assign io_ready = pf_ready | et_ready | so_ready | brd_ready | u0_ready | mr_ready | ic_ready | tm_ready | sd_ready | s0_ready | s1_ready | fl_ready | kb_ready | i0_ready | i1_ready | xi_ready | us_ready | vid_ready | bl_ready | other_ready;
+    always @(posedge clk) other_ready <= !reset & io_sel & !is_brd & !is_u0 & !is_mem & !is_irq & !is_tm & !is_sd & !is_s0 & !is_s1 & !is_fl & !is_kb & !is_i0 & !is_i1 & !is_xi & !is_us & !is_vid & !is_bl & !is_so & !is_bank & !is_et & !is_erx & !is_etx & !is_pf & !is_mp & !other_ready;
+    assign io_ready = mp_ready | pf_ready | et_ready | so_ready | brd_ready | u0_ready | mr_ready | ic_ready | tm_ready | sd_ready | s0_ready | s1_ready | fl_ready | kb_ready | i0_ready | i1_ready | xi_ready | us_ready | vid_ready | bl_ready | other_ready;
     // whose data it is: from flip-flops. (io_addr stands still from before io_sel until the end, and an answer comes a tick after io_sel at the earliest.)
-    reg  [18:0] from;
-    always @(posedge clk) from <= {is_pf, is_et | is_erx, is_so | is_bank, is_bl, is_vid, is_us, is_xi, is_i1, is_i0, is_mem, is_u0, is_brd, is_kb, is_fl, is_s1, is_s0, is_sd, is_tm, is_irq};
+    reg  [19:0] from;
+    always @(posedge clk) from <= {is_mp, is_pf, is_et | is_erx, is_so | is_bank, is_bl, is_vid, is_us, is_xi, is_i1, is_i0, is_mem, is_u0, is_brd, is_kb, is_fl, is_s1, is_s0, is_sd, is_tm, is_irq};
     assign io_rdata =
           ({64{from[0]}} & ic_rdata)
         | ({64{from[1]}} & tm_rdata)
@@ -269,5 +276,6 @@ module computer #(
               | ({32{from[13]}} & us_rdata)
               | ({32{from[14]}} & vid_rdata)
               | ({32{from[15]}} & bl_rdata)
-              | ({32{from[16]}} & so_rdata)};
+              | ({32{from[16]}} & so_rdata)
+              | ({32{from[19]}} & mp_rdata)};
 endmodule

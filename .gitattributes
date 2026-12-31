@@ -2,6 +2,7 @@
 *.bat text eol=crlf
 *.png binary
 *.bmp binary
+*.mp3 binary
 # .fs: a bitstream of Gowin, but in forth/ a FORTH source
 *.fs binary
 forth/**/*.fs text diff merge eol=lf

@@ -34,6 +34,7 @@ PIXELS  = $3C10_0000            ; the test's graphics
 VIDEO   = $7010_0000            ; the video unit
 BLIT    = $7000_F000            ; the blitter
 SOUND   = $7000_5000            ; the sound
+MP3     = $7004_0000            ; the MP3 decoder
 BANKS   = $7003_0000            ; its two banks
 ETH     = $7000_E000            ; Ethernet
 ETHRX   = $7002_0000            ; its receive window
@@ -406,6 +407,10 @@ cardend:
         GOTO    ethend
 nomod:  CALL    puts
 ethend:
+        LIT     n_mp3
+        CALL    puts
+        CALL    mp3s
+        CALL    result
         LIT     n_sound
         CALL    puts
         CALL    sounds
@@ -1418,6 +1423,88 @@ elon:  MOVR    T, r11                  ; r6 = the cells behind the first one, le
         MOVR    r13, T
         RET
 
+; the MP3 decoder: 4 frames of noise (test.mp3, by ../audio/mp3random.py: random.Random(3933)). First its 2,304 samples are read; their sum must be
+; that of ../audio/mp3model.c. Then it is played for 1 ms: the bench looks at the samples; on the board the speaker is still off. r8 = MP3
+mp3s:   LIT     MP3
+        MOVR    r8, T
+        MOVI2   r4, $11
+        STRW3   r4, r8, 0               ; CTRL: ON, interrupt for IN
+        CALL    asks4                   ; interrupt 26
+        LIT     1 << 26
+        CMPR    T, r4
+        B       NE, mp3x
+        MOVI2   r4, $29                 ; ON, END, interrupt for OUT
+        CALL    mp3in
+        MOVI2   r5, 0                   ; how many samples
+        MOVI2   r7, 0                   ; their sum
+        LIT     1_000_000               ; not for ever
+        MOVR    r6, T
+mp31:   LDRW3   r4, r8, $1C             ; COUNT
+        CMPI2   r4, 0
+        B       EQ, mp32
+        LDRW3   T, r8, $20              ; SAMPLE
+        ADDR    T, r7
+        ROLI    7
+        MOVR    r7, T
+        INCR    r5
+        GOTO    mp31
+mp32:   LDRW3   T, r8, 4                ; STATUS: EMPTY?
+        LSRI    7
+        B       CS, mp33
+        NEXT2   r6, mp31
+        GOTO    mp3x
+mp33:   LIT     2304
+        CMPR    T, r5
+        B       NE, mp3x
+        LIT     $4EF6_03F8_9FC3_F889
+        CMPR    T, r7
+        B       NE, mp3x
+        LDRW3   r4, r8, $10             ; FRAMES
+        CMPI2   r4, 4
+        B       NE, mp3x
+        LDRW3   r4, r8, 12              ; FORMAT: 24,000, stereo, MPEG-2, 8 kbit/s
+        LIT     8 << 19 | 3 << 17 | 24_000
+        CMPR    T, r4
+        B       NE, mp3x
+        LIT     $101
+        STRW3   T, r8, 0                ; CTRL: CLEAR
+        LIT     1 << 26
+        STR3    T, r22, 0               ; the interrupt's flag
+        MOVI2   r4, $0D                 ; ON, PLAY, END
+        CALL    mp3in
+        LIT     1_000_000
+        MOVR    r6, T
+mp34:   LDRW3   r4, r8, $1C             ; COUNT: the first ones are there
+        CMPI2   r4, 0
+        B       NE, mp35
+        NEXT2   r6, mp34
+        GOTO    mp3x
+mp35:   LIT     25_000                  ; 1 ms
+        MOVR    r6, T
+mp36:   NEXT2   r6, mp36
+        MOVI2   r4, 0
+        STRW3   r4, r8, 0
+        GOTO    good
+mp3x:   MOVI2   r4, 0
+        STRW3   r4, r8, 0
+        GOTO    bad
+
+mp3in:  LIT     tune                    ; the file goes in, then r4 into CTRL
+        MOVR    r5, T
+        LIT     MP3 + $1000
+        MOVR    r9, T
+        MOVI2   r6, 21                  ; 22 cells
+mp3in1: LDR     T, r5
+        STR     T, r9
+        ADDI2   r5, 8
+        NEXT2   r6, mp3in1
+        STRW3   r4, r8, 0
+        RET
+        .align  8
+tune:
+        .incbin "test.mp3"
+        .align  8
+
 ; the sound: more samples than the queue holds, so that exception 7 comes; 48 samples from bank 0, and its interrupt. All that with the
 ; volume at 0. Then a tone that goes on for 3 seconds, on the speaker and on the HDMI cable. r8 = SOUND
 sounds: LIT     SOUND
@@ -2189,6 +2276,7 @@ n_lines:  .ascii "the DDR3's address lines .. ", 0
 n_cells:  .ascii "48 KB of the DDR3 ......... ", 0
 n_wt:     .ascii "the write-through region .. ", 0
 n_video:  .ascii "the video unit: a screen .. ", 0
+n_mp3:    .ascii "an MP3 of 170 bytes ....... ", 0
 n_sound:  .ascii "the sound, then a tone .... ", 0
 n_perf:   .ascii "the performance counters ... ", 0
 n_blit:   .ascii "the blitter ............... ", 0

@@ -2,7 +2,7 @@
 #
 #   make           build/forth.img, for the boot loader
 #   make test      the whole computer boots the kernel with its tests (test.fs, tasktest.fs, cardtest.fs, loadtest.fs, screentest.fs, filetest.fs, roomtest.fs, dirtest.fs, asmtest.fs, edittest.fs, pairtest.fs, floattest.fs, gfxtest.fs, soundtest.fs, playtest.fs, mousetest.fs, devtest.fs, nettest.fs, inettest.fs) from a card and types at its prompt (typed.txt,
-#                  cardtyped.txt, screentyped.txt, roomtyped.txt, gfxtyped.txt, mousetyped.txt), in simulation: Verilator and WSL, 1 minute to build it once, then about 26 minutes
+#                  cardtyped.txt, screentyped.txt, roomtyped.txt, gfxtyped.txt, mousetyped.txt), in simulation: Verilator and WSL, 1 minute to build it once, then about 28 minutes
 #                  Beside it 200 random programs, compiled and interpreted: SEED=2 for others; and every instruction of asm.fs against ../computer/asm.py; and the floats against exact results
 #   make bench     the ticks and instructions of small programs (bench.fs)
 #   make send      build/forth.img to the boot loader over the serial port, then a terminal: PORT=COM4
@@ -180,7 +180,7 @@ run-gfxtest: PLUS = +picture=$(OF)/gfxpic.hex
 run-filetest run-roomtest run-dirtest: PLUS = +blocks=$(OF)/file.blk
 run-soundtest: PLUS = +sound=$(OF)/heard.txt
 run-nettest: PLUS = +net +frames=$(OF)/frames.txt
-run-inettest: export LIMIT = 1300
+run-inettest run-test: export LIMIT = 1300
 run-inettest: PLUS = +net +frames=$(OF)/iframes.txt
 run-playtest: PLUS = +blocks=$(OF)/sound.blk +sound=$(OF)/played.txt
 .PHONY: run-all $(addprefix run-,$(RUNS))

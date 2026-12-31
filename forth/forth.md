@@ -427,7 +427,7 @@ words after it into another list, `.threads SYSTEM` lays down the 32 cells of a 
 not typed over the serial port: a character there takes 4,400 ticks. The kernel answers on UART0 with the number of errors, and the test bench
 reads it. flo32 needed 0.3 s at 42 MHz to compile its own FORTH sources, 13 million ticks; the computer's test program had
 0.74 million in 10 seconds. That makes an estimate of 3 minutes for a full start. The kernel's tests are 21
-images, nine at a time (`SIDE=9`): 25 to 52 million ticks each (the bench stops at 60), about 26 minutes together.
+images, nine at a time (`SIDE=9`): 25 to 55 million ticks each (the bench stops at 60), about 28 minutes together. Each is ended after 15 minutes, `test` and `inettest` after 22.
 
 **No bitstream**, until the board is there.
 

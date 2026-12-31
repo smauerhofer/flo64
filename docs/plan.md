@@ -362,7 +362,7 @@ The details (operations, the queue, registers): `../display/blitter.md`.
    | 14 .. 22 | UART0 .. UART8, one each |
    | 23, 24 | timers 2, 3: slow ones, for example for switching tasks |
    | 25 | the board's buttons |
-   | 26 | the MP3 decoder (being built, `../audio/mp3.md`) |
+   | 26 | the MP3 decoder (`../audio/mp3.md`) |
    | 27 .. 31 | reserved |
    | 32 .. 49 | XINT0 .. XINT17 (32 .. 38 the PMODs, 39 .. 49 the expansion header) |
    | 50 .. 61 | reserved |
@@ -573,3 +573,4 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-30 | The MP3 decoder's model in whole numbers (`audio/mp3model.c`) is what the hardware must match bit for bit. The filters are built (`audio/mp3filter.v`): the plain formulas with one multiplier, 42,879 ticks for 576 samples. |
 | 2026-12-31 | The MP3 decoder's stream part is built (`audio/mp3stream.v`): from the file's bytes to the filters' values, the same as the model's bit for bit. Free format only with frames up to 1,536 bytes, so that the reservoir fits into 2 KB. |
 | 2026-12-31 | The MP3 device is built (`audio/mp3.v`), not yet in the computer: registers, 1,024 samples, interrupt 26. ON = 0, CLEAR and a change of FILTER empty everything. A store into the stream takes all its bytes or none (exception 7); so does a GO or a value while the filters work. |
+| 2026-12-31 | The MP3 decoder is in the computer: page `7004_0000`, interrupt 26, and the third source of `audio/sound.v`. All sources share RATE. The sum of queue, bank and decoder is held at 17 bits before the line between two samples, so the multiplier stays 18 x 18. The test program plays 4 frames and compares the samples' sum with the model's. Synthesis only so far: some 326 of 340 block RAMs, a new area is to be looked for when the board is there |

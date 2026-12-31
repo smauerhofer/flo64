@@ -36,6 +36,11 @@ module computer_tb;
         end
         spk_was = spk_ws;
     end
+    // the MP3 decoder's samples: with RATE and VOL as after a reset each comes out one sample after it was taken
+    reg  [31:0] mp_was = 0, mp_now = 0;
+    integer     mp_heard = 0, mp_wrong = 0;
+    always @(posedge clk) if (dut.mp_take & dut.mp_there) begin mp_was = mp_now; mp_now = dut.mp_sample; end
+    always @(dut.snd_new) if (dut.mp_there) begin if (dut.snd_sample !== mp_was) mp_wrong = mp_wrong + 1; else if (mp_was != 0) mp_heard = mp_heard + 1; end
     always @(dut.snd_new) if (dut.snd_on & (dut.snd_sample == 32'h0FA0_0FA0 | dut.snd_sample == 32'hF060_F060)) on_hdmi = on_hdmi + 1;
     wire [8:1]  us_tx;
     integer     m, spi0_bits = 0, spi1_bits = 0;
@@ -212,6 +217,7 @@ module computer_tb;
         if (pc_seen < 40) begin wrong = wrong + 1; $display("the counters: %0d loads   WRONG", pc_seen); end
         wrong = wrong + flash.strange + (flash.bytes_read != 0);
         if (spk_on !== 1 | high < 100 | low < 100 | odd > 40 | on_hdmi < 100) begin wrong = wrong + 1; $display("the tone: %0d, %0d, %0d, %0d   WRONG", high, low, odd, on_hdmi); end
+        if (mp_heard < 30 | mp_wrong != 0) begin wrong = wrong + 1; $display("the MP3: %0d samples heard, %0d others   WRONG", mp_heard, mp_wrong); end
         if (led !== 1) begin wrong = wrong + 1; $display("the LED is off   WRONG"); end
         i = n;
         for (c = 11; c >= 0; c = c - 1) put(text[8*c +: 8]);

@@ -13,8 +13,16 @@ module sound_tb;
     wire [31:0] io_rdata, sample;
     wire        io_ready, io_full, irq, tick, pa_en, hdmi_on, sample_new, bck, ws, din;
     wire [15:0] mono;
+    // the third source: another sample as soon as one is taken, or none
+    reg         m_ready = 0;
+    reg  [31:0] m_d = 0, m_r;
+    wire        m_take;
+    integer     m_mode = 0, m_takes = 0, m_wanted = 0, thirds = 0;
+    always @(posedge clk) if (m_take) begin
+        m_takes = m_takes + 1; #1 m_r = $urandom; m_ready = (m_mode != 0) & (m_r[2:0] != 0); m_d = (m_mode == 2) ? {2{16'h7FFF ^ {16{m_r[3]}}}} : $urandom;
+    end
     sound dut (.clk(clk), .reset(reset), .io_sel(io_sel), .io_bank(io_bank), .io_we(io_we), .io_size(io_size), .io_addr(io_addr), .io_wdata(io_wdata),
-        .io_rdata(io_rdata), .io_ready(io_ready), .io_full(io_full), .irq(irq), .tick(tick), .pa_en(pa_en), .hdmi_on(hdmi_on), .sample(sample), .sample_new(sample_new), .mono(mono));
+        .io_rdata(io_rdata), .io_ready(io_ready), .io_full(io_full), .irq(irq), .tick(tick), .mp3_ready(m_ready), .mp3(m_d), .mp3_take(m_take), .pa_en(pa_en), .hdmi_on(hdmi_on), .sample(sample), .sample_new(sample_new), .mono(mono));
     speaker out (.snd(snd), .mono(mono), .tick(tick), .bck(bck), .ws(ws), .din(din));
     integer     wrong = 0, seed = 1, frames = 6000, whole = 0, f, i, k, op;
     task bad(input [8*30-1:0] what); begin wrong = wrong + 1; if (wrong < 20) $display("frame %0d: %0s   WRONG", f, what); end endtask
@@ -22,11 +30,12 @@ module sound_tb;
     integer     qv [0:63];                  // the queue, first at 0
     integer     qn = 0, from_q = 0, under = 0, bunder = 0, bank = 0, pos = 0, frac = 0, rate = 65536, half = 0, height = 0, len = 0, phase = 0, high = 1, blen = 0;
     integer     full = 0, done = 0, ctrl = 0, end_, size, src, was_l = 0, was_r = 0, now_l = 0, now_r = 0, l, r, t, unders = 0, bunders = 0, banks = 0, loud = 0, fulls = 0, irqs = 0;
-    reg  [31:0] vol = 32'h8000_8000, qh, bh;
+    reg  [31:0] vol = 32'h8000_8000, qh, bh, mh;
     reg  [15:0] mem [0:16383];              // both banks in halves of a word
     reg  [15:0] m_now = 0, m_was = 0;
     function integer s16(input [15:0] x); s16 = (x > 32767) ? x - 65536 : x; endfunction
     function integer hold(input integer x); hold = (x > 32767) ? 32767 : (x < -32768) ? -32768 : x; endfunction
+    function integer hold17(input integer x); hold17 = (x > 65535) ? 65535 : (x < -65536) ? -65536 : x; endfunction
     function integer down(input integer x, input integer n); down = x >>> n; endfunction                  // towards minus infinity
     function integer scale(input integer x, input integer v); reg signed [63:0] p; begin p = x; p = p * v; p = p >>> 15; scale = p; end endfunction
     function integer line(input integer a, input integer b, input integer fr); reg signed [63:0] p; begin p = b - a; p = p * fr; p = p >>> 16; line = a + p; end endfunction
@@ -34,7 +43,7 @@ module sound_tb;
         begin
             frac = frac + rate;
             if (frac >= 65536) begin
-                frac = frac - 65536; was_l = now_l; was_r = now_r; qh = 0; bh = 0;
+                frac = frac - 65536; was_l = now_l; was_r = now_r; qh = 0; bh = 0; mh = m_ready ? m_d : 0; m_wanted = m_wanted + 1; thirds = thirds + m_ready;
                 if (qn > 0) begin qh = qv[0]; for (k = 1; k < qn; k = k + 1) qv[k-1] = qv[k]; qn = qn - 1; from_q = 1; end
                 else begin if (from_q) begin under = 1; unders = unders + 1; end from_q = 0; end
                 if (ctrl[2] & full[bank]) begin
@@ -46,7 +55,7 @@ module sound_tb;
                         if (!full[bank]) begin bunder = 1; bunders = bunders + 1; end
                     end
                 end
-                now_l = s16(qh[15:0]) + s16(bh[15:0]); now_r = s16(qh[31:16]) + s16(bh[31:16]);
+                now_l = hold17(s16(qh[15:0]) + s16(bh[15:0]) + s16(mh[15:0])); now_r = hold17(s16(qh[31:16]) + s16(bh[31:16]) + s16(mh[31:16]));
             end
             t = (len != 0 & half != 0) ? (high ? height : -height) : 0;
             l = line(was_l, now_l, frac) + t; r = line(was_r, now_r, frac) + t;
@@ -131,10 +140,11 @@ module sound_tb;
     // ================================================================
     reg  [31:0] rnd;
     reg         news;
+    integer     m_before;
     initial begin
         if ($value$plusargs("seed=%d", seed)) ; if ($value$plusargs("frames=%d", frames)) ; whole = $test$plusargs("full");
         for (i = 0; i < 16384; i = i + 1) mem[i] = 0;
-        for (i = 0; i < seed; i = i + 1) rnd = $random;
+        for (i = 0; i < seed; i = i + 1) rnd = $random + $urandom;
         repeat (4) @(posedge clk); #1 reset = 0;
         f = -1; for (i = 0; i < 4096; i = i + 1) cell_({i[11:0], 3'd0}, 3, whole ? {$random, $random} : 64'd0);
         for (i = 0; i < 16; i = i + 1) look(i);
@@ -143,10 +153,12 @@ module sound_tb;
         while (qn != 0 | now_l != 0) @(posedge clk);
         if (whole) begin store(3, 65536); store(2, 6'b111100); store(8, 3); store(7, seed[0] ? 0 : 5000); end
         for (f = 0; f < frames; f = f + 1) begin
-            @(tick); news = sample_new; model;
+            if (f % 200 == 0) m_mode = f / 200 % 4;            // 0 silent, 2 as loud as can be
+            @(tick); news = sample_new; m_before = m_takes; op = m_wanted; model; op = m_wanted - op;
             i = 0; while (sample_new === news & i < 40) begin @(posedge clk); #1 i = i + 1; end
             if (i < 10 | i > 20) bad("the time that a sample takes");
             if (sample !== {r[15:0], l[15:0]}) begin bad("the sample"); if (wrong < 20) $display("%h, not %h", sample, {r[15:0], l[15:0]}); end
+            if (m_takes - m_before != op) bad("the MP3 decoder's sample");
             m_now = down(l + r, 1); if (mono !== m_now) bad("the speaker's sample");
             repeat (4) @(posedge clk); #1;
             if (irq !== ((ctrl[1] & qn <= 32) | (ctrl[3] & done != 0))) bad("the interrupt"); irqs = irqs + irq;
@@ -184,7 +196,7 @@ module sound_tb;
             if (got[15:8] !== 8'd64 - op[0]) bad("a store as a sample goes");
             access(0, 1, 2, 15'd0, 64'd0);
         end
-        if (!whole & frames > 3000 & (unders < 5 | bunders < 5 | fulls < 5 | loud < 100 | banks < 20)) bad("too little happened");
+        if (!whole & frames > 3000 & (unders < 5 | bunders < 5 | fulls < 5 | loud < 100 | banks < 20 | thirds < 1000)) bad("too little happened");
         if (whole & banks < 6) bad("too few banks");
         $display("sound: %0d frames, %0d banks played, %0d and %0d times too late, %0d times full, %0d samples too loud, %0d interrupts; %0d wrong",
             frames, banks, unders, bunders, fulls, loud, irqs, wrong);

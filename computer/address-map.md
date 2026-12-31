@@ -101,7 +101,7 @@ FPGA; a store to a device without room raises exception 7, the blitter 14
 | `7002_0000 - 7002_07FF` | Ethernet's receive window | `../net/net.md` |
 | `7002_1000 - 7002_17FF` | Ethernet's send window | `../net/net.md` |
 | `7003_0000 - 7003_7FFF` | the sound's two banks | `../audio/audio.md` |
-| `7004_0000 - 7004_3FFF` | the MP3 decoder: registers, stream, values (planned) | `../audio/mp3.md` |
+| `7004_0000 - 7004_3FFF` | the MP3 decoder: registers, stream, values | `../audio/mp3.md` |
 | `7010_0000 - 7011_FFFF` | the video unit | `../display/video.md` |
 
 ### The memory (`7000_3000`)

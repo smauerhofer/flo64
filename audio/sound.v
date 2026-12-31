@@ -2,7 +2,7 @@
 //
 //   48,000 times a second speaker.v asks for a sample (tick changes). Then, step by step, with one multiplier for all:
 //     1        the position between two samples goes on by RATE / 65,536; is it past the next sample?
-//     2        if so, a new one: the queue's and the bank's, added
+//     2        if so, a new one: the queue's, the bank's and the MP3 decoder's, added
 //     3 .. 6   the straight line between the last two, left and right
 //     7, 8     the tone comes to it; held at 16 bits
 //     9 .. 12  times the volume, held at 16 bits
@@ -23,6 +23,9 @@ module sound (
     output reg          io_full,            // DATA had no room: exception 7
     output reg          irq,
     input  wire         tick,               // changes 48,000 times a second, on another clock
+    input  wire         mp3_ready,          // the third source: the MP3 decoder (mp3.v)
+    input  wire [31:0]  mp3,
+    output wire         mp3_take,
     output wire         pa_en,              // the speaker's amplifier
     output wire         hdmi_on,
     output reg  [31:0]  sample,             // right 31..16, left 15..0: stands until the next one
@@ -106,16 +109,22 @@ module sound (
     wire        ends  = next & plays & last;
 
     // ================================================================ the multiplier and what it is for
+    reg  [31:0] d;                          // the MP3 decoder's
+    always @(posedge clk) d <= mp3_ready ? mp3 : 32'd0;
+    assign      mp3_take = next;
     reg  signed [17:0] ma, mb;
     reg  signed [35:0] mp;
-    reg  signed [16:0] was_l, was_r, now_l, now_r;      // the last two samples, sums of two
+    reg  signed [16:0] was_l, was_r, now_l, now_r;      // the last two samples, sums of three, held at 17 bits
     reg  signed [16:0] line_l, line_r;
     reg  signed [15:0] sum_l, sum_r, out_l;
     reg  [15:0] phase;
     reg         high_;                      // the tone's half
     reg         sounds;
     wire signed [17:0] wave = !sounds ? 18'sd0 : high_ ? {3'b000, height} : -$signed({3'b000, height});
-    function signed [16:0] add(input [15:0] x, input [15:0] y); add = {x[15], x} + {y[15], y}; endfunction
+    function [16:0] add(input signed [15:0] x, input signed [15:0] y, input signed [15:0] z);
+        reg signed [17:0] a;
+        begin a = x + y + z; add = (a[17] == a[16]) ? a[16:0] : {a[17], {16{!a[17]}}}; end
+    endfunction
     function [15:0] hold(input signed [17:0] x);        // 16 bits hold it if the top 3 are the same
         hold = (x[17:15] == 3'b000 | x[17:15] == 3'b111) ? x[15:0] : {x[17], {15{!x[17]}}};
     endfunction
@@ -126,8 +135,8 @@ module sound (
         if (s[1])  {past, between} <= {1'b0, between} + rate;
         if (next)  begin
             {was_l, was_r} <= {now_l, now_r};
-            now_l <= add(q[15:0],  b[15:0]);
-            now_r <= add(q[31:16], b[31:16]);
+            now_l <= add(q[15:0],  b[15:0],  d[15:0]);
+            now_r <= add(q[31:16], b[31:16], d[31:16]);
         end
         mp <= ma * mb;
         if (s[3])  begin ma <= diff_l; mb <= {2'b00, between}; end

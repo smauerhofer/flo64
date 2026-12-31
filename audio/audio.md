@@ -6,7 +6,8 @@ banks, any sample rate, and a clock of its own.
 
     the queue (DATA) ---+
     the banks ----------+-- sum, held at 16 bits -- volume --+-- HDMI, left and right
-    the tone -----------+                                    +-- speaker, (L + R) / 2
+    the MP3 decoder ----+                                    +-- speaker, (L + R) / 2
+    the tone -----------+
 
 ## The outputs
 
@@ -115,7 +116,11 @@ tone always counts in 1/48,000 s: half a period of 55 is 436 Hz.
 
 - **A sample takes 13 steps** of the 1,042 ticks there are, one after the other with one multiplier
   (one DSP block for both sides, the line and the volume).
-- **Everything is held at 16 bits** at two places: after the sum of queue, bank and tone, and after the volume.
+- **Everything is held at 16 bits** at two places: after the sum of queue, bank, MP3 decoder and tone, and after the volume.
+  Before the line between two samples is worked out, the first three are added and held at 17 bits (-65,536 to 65,535): full height in all three
+  gives the same as before then, and the multiplier stays as small as it was.
+- **The MP3 decoder** (`mp3.md`) is asked for a sample each time RATE wants the next one, with PLAY = 1 in its own CTRL. It has no bit in CTRL here,
+  and nothing is said when it has none: its STATUS says that.
 - **A store or a load takes three ticks.** Registers take LDRW and STRW only; other widths do nothing and read 0.
 - **BUNDER** also comes when the last bank ends and nothing more is to be played; the program that knows that clears it.
 - **UNDER** comes at the first sample that is missing, once, not again until the queue has played something.
@@ -138,8 +143,9 @@ bits is another one: 1/65,536 of the range, not to be heard. Whichever kind the 
   at the very ticks in which a sample is taken. The speaker's wires are read in both formats.
 - `pll_tb.v`: the clock with Gowin's model of the PLL: 12.288 MHz, and that the PLL is in its range inside. The first version was not (1,450 MHz):
   the model took it, and Gowin's place and route only warned. `../computer/place.py` now refuses a bitstream with that warning.
-- 14 mistakes put in on purpose are all found.
-- In the computer the test program plays 48 samples from a bank and a tone (`../computer/computer.md`).
+- The MP3 decoder's samples are random ones, also as loud as can be, and sometimes there is none.
+- 14 mistakes put in on purpose are all found, and 5 of 5 in the part for the MP3 decoder.
+- In the computer the test program plays 48 samples from a bank, a tone and an MP3 of 4 frames (`../computer/computer.md`).
 
 **What it cannot say:** whether the amplifier takes one of the two formats, whether PA_EN is 1 for on, and how loud it is. If the test program's tone is
 on the HDMI cable but not on the speaker, look here first.
