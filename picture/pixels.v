@@ -10,7 +10,7 @@ module pixels #(parameter PLACE = 1) (
     input  wire             three, rgb,         // three parts; they are red, green, blue
     input  wire [1:0]       shrink,
     output wire             room,
-    output wire             idle,               // no pixel waits
+    output wire             idle,               // no sample and no pixel is here
     input  wire             s_valid,
     input  wire [5:0]       s_at,
     input  wire signed [8:0] s,
@@ -62,7 +62,7 @@ module pixels #(parameter PLACE = 1) (
     reg  [PLACE-1:0] places [0:1];
     wire        gone = p_valid & p_take & p_last;
     assign      room = !full[in];
-    assign      idle = full == 0;
+    assign      idle = full == 0 & !w_we & !s_valid;
     always @(posedge clk) begin
         if (w_we & w_part == 0) luma[{in, w_y, w_x}] <= w_d;
         if (w_we & w_part == 1) blue[{in, w_y[2:0], w_x[2:0]}] <= w_d;

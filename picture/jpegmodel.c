@@ -1,5 +1,6 @@
 // jpegmodel.c: the JPEG decoder in whole numbers (jpeg.md). The hardware must give the same pixels, bit for bit.
 //   jpegmodel in.jpg out.raw [shrink=0..3] [fmt=1|2]    a line for each picture; its pixels, one picture after the other
+//       [fill] [skip=N] [info=FILE]                     for jpeg_tb.v: what is not drawn has bytes A5; every Nth picture is left out; the headers and errors
 //   jpegmodel in.jpg out.raw fancy                      only to compare with libjpeg: the colours made smooth as it does
 //   jpegmodel mcus out.txt SEED COUNT                   random blocks, their samples and pixels, for pixels_tb.v
 //   jpegmodel trace in.jpg out.txt SKIP                 what the stream's part gives, for jpegstream_tb.v; every SKIPth picture is left out (0: none)
@@ -212,6 +213,7 @@ static u8  *plane[3];                           // only for fancy
 static int  pw[3];
 static u8  *out;
 static int  bad, drawn, error;
+static int  fill;
 static FILE *trace;                             // then no pixels are made
 
 static void colour(int y, int cb, int cr, u8 *p) {              // blue, green, red
@@ -249,6 +251,7 @@ static void picture(int shrink, int fmt, int fancy) {
     int ow = (width + (1 << shrink) - 1) >> shrink, oh = (height + (1 << shrink) - 1) >> shrink, bytes = fmt == 1 ? 2 : 4;
     int mx = 0, my = 0, left = restart_, expect = 0, i, c, x, y, bx, by;
     out = trace ? NULL : calloc((size_t)ow * oh + 1, bytes); bad = drawn = error = 0;
+    if (fill && out) memset(out, 0xA5, (size_t)ow * oh * bytes);
     if (fancy) for (c = 0; c < parts; c++) { pw[c] = across * (c ? 8 : mw); plane[c] = calloc((size_t)pw[c] * down, c ? 8 : mh); }
     bits_begin(); for (c = 0; c < 3; c++) part[c].pred = 0;
     while (my < down) {
@@ -436,7 +439,7 @@ static int traces(int every) {
 }
 
 int main(int argc, char **argv) {
-    int shrink = 0, fmt = 2, fancy = 0, every = 0, i, e; FILE *f;
+    int shrink = 0, fmt = 2, fancy = 0, every = 0, i, e, n = 0; FILE *f, *info = NULL;
     static const char *names[] = { "ok", "kind", "broken", "data" };
     if (argc == 2 && !strcmp(argv[1], "ieee")) return ieee();
     if (argc == 5 && !strcmp(argv[1], "mcus")) return !(f = fopen(argv[2], "w")) || mcus(f, atoi(argv[3]), atoi(argv[4]));
@@ -444,19 +447,27 @@ int main(int argc, char **argv) {
     if (argc < 3) return 2;
     for (i = 3; i < argc; i++)
         if (!strncmp(argv[i], "shrink=", 7)) shrink = atoi(argv[i] + 7) & 3; else if (!strncmp(argv[i], "fmt=", 4)) fmt = atoi(argv[i] + 4); else if (!strcmp(argv[i], "fancy")) fancy = 1;
+        else if (!strcmp(argv[i], "fill")) fill = 1; else if (!strncmp(argv[i], "skip=", 5)) every = atoi(argv[i] + 5);
+        else if (!strncmp(argv[i], "info=", 5)) { if (!(info = fopen(argv[i] + 5, "w"))) return 2; }
     if (!(f = fopen(argv[1], "rb"))) return 2;
     fseek(f, 0, SEEK_END); size = ftell(f); rewind(f); file = malloc(size + 1); if (fread(file, 1, size, f) != (size_t)size) return 2; fclose(f);
     if (trace) return traces(every);
     if (!(f = fopen(argv[2], "wb"))) return 2;
     while ((e = header()) >= 0) {
+        if (info && e) fprintf(info, "2 %x 0 0 0 0\n", e);          // a bad header; 1: a picture; 3: one that is left out
         if (e) { printf("%s\n", names[e]); continue; }
+        i = every && ++n % every == 0;
+        if (info) fprintf(info, "%x %x %x %x ", i ? 3 : 1, width, height, restart_ << 16 | rgb << 3 | (parts == 3) << 2 | vs << 1 | hs);
+        if (info && i) fprintf(info, "0 0\n");
+        if (i) continue;
         picture(shrink, fmt, fancy);
         if (fancy) smooth();
+        if (info) fprintf(info, "%x %x\n", error, bad);
         printf("%s %d x %d, %s%s, restart %d, %d MCUs drawn, %d left out\n", names[error], width, height, parts == 1 ? "grey" : rgb ? "rgb" : "colour",
             parts == 1 ? "" : hs ? vs ? " 4:2:0" : " 4:2:2" : vs ? " 4:4:0" : " 4:4:4", restart_, drawn, bad);
         fwrite(out, fmt == 1 ? 2 : 4, (size_t)((width + (1 << shrink) - 1) >> shrink) * ((height + (1 << shrink) - 1) >> shrink), f);
         free(out); if (fancy) for (i = 0; i < parts; i++) free(plane[i]);
     }
-    fclose(f);
-    return 0;
+    if (info && fclose(info)) return 2;
+    return fclose(f) != 0;
 }

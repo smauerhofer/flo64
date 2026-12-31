@@ -7,6 +7,7 @@ module transform #(parameter TAG = 1) (
     input  wire              clk,
     input  wire              reset,             // everything is forgotten
     output wire              ready,
+    output wire              idle,              // no block is here
     input  wire              put,
     input  wire [5:0]        at,
     input  wire signed [11:0] value,
@@ -60,6 +61,7 @@ module transform #(parameter TAG = 1) (
 
     // ================================================================ 8 values at once, their products, the sum
     reg            v1, v2, v3, v4, r1, r2, r3, r4;          // something is there; it belongs to the rows
+    assign         idle = full == 0 & !rows & !(v1 | v2 | v3 | v4 | s_valid);
     reg  [5:0]     a1, a2, a3, a4;                          // the result's place: line, k
     reg  signed [37:0] sum;
     wire signed [37:0] whole = sum + (r4 ? 38'sd1048576 : 38'sd4096);

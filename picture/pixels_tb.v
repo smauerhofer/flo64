@@ -13,7 +13,7 @@ module pixels_tb;
     wire [5:0] s_at; wire signed [8:0] s; wire [P+5:0] s_tag;
     wire [23:0] p; wire [3:0] p_x, p_y; wire [P-1:0] p_place;
     reg p_take = 0;
-    transform #(P + 6) t (.clk(clk), .reset(reset), .ready(ready), .put(put), .at(at), .value(value), .end_(end_), .tag(tag), .room(room),
+    transform #(P + 6) t (.clk(clk), .reset(reset), .ready(ready), .idle(), .put(put), .at(at), .value(value), .end_(end_), .tag(tag), .room(room),
         .s_valid(s_valid), .s_at(s_at), .s(s), .s_tag(s_tag));
     pixels #(P) d (.clk(clk), .reset(reset), .h2(h2), .v2(v2), .three(three), .rgb(rgb), .shrink(shrink), .room(room), .idle(idle),
         .s_valid(s_valid), .s_at(s_at), .s(s), .s_part(s_tag[1:0]), .s_bx(s_tag[2]), .s_by(s_tag[3]), .s_last(s_tag[4]), .s_bad(s_tag[5]), .s_place(s_tag[P+5:6]),

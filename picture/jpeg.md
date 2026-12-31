@@ -1,7 +1,6 @@
 # flo64: the picture decoder (JPEG)
 
-**Being built (2026-12-31).** The model is written, and the three parts between the file's bytes and the pixels work in the simulation, each by itself.
-The device around them is still to come: registers, address and interrupt below are the plan.
+**Built and simulated (2026-12-31); not yet in the computer.** The address and the interrupt's number below are the plan.
 A device that decodes JPEG pictures by itself: a program writes the file's bytes into it, and the finished pixels stand in the DDR3, ready for the screen
 or the blitter. Its parts are to serve MPEG-1/2 video later.
 
@@ -41,7 +40,8 @@ or the blitter. Its parts are to serve MPEG-1/2 video later.
 | ERR | a picture is of a kind that is not decoded, or damaged: ERROR |
 
 IN and HEAD are levels: they go when the reason goes. DONE and ERR stay until a 1 is written to their bit in STATUS.
-Nothing is lost if a handler comes late: the decoder waits.
+Nothing is lost if a handler comes late: the decoder waits. Only a refused header does not wait: several of them, or one behind a damaged picture,
+may come as one ERR. So the handler takes ERR away first and reads ERROR then.
 
 ## Registers
 
@@ -54,13 +54,16 @@ Base address `7005_0000`, 32 bits each (LDRW, STRW).
 | `0x08` | ROOM | the bytes the input can take, up to 4,096; 0 while off |
 | `0x0C` | SIZE | bits 15..0 the width, 31..16 the height, before SHRINK |
 | `0x10` | KIND | bits 1..0 the luma has 1 or 2 times the columns (bit 0) and rows (bit 1); 2 three colours; 3 they are RGB; 31..16 the restart interval |
-| `0x14` | ERROR | bits 2..0, of the last picture: 0 none, 1 a kind that is not decoded, 2 a bad header, 3 damaged data |
+| `0x14` | ERROR | bits 1..0, the last picture that was drawn: 0 none, 3 damaged data; 5..4, the last header that was refused: 1 a kind that is not decoded, 2 a bad one, 0 none since CLEAR |
 | `0x18` | BAD | the MCUs (8 x 8 to 16 x 16 pixels) left out in the last picture |
 | `0x1C` | COUNT | pictures drawn since CLEAR |
-| `0x20` | BASE | the first pixel's address in the DDR3, a multiple of the pixel's size |
-| `0x24` | STRIDE | bytes from one line to the next, a multiple of the pixel's size |
+| `0x20` | BASE | bits 29..0 the first pixel's address in the DDR3, a multiple of the pixel's size |
+| `0x24` | STRIDE | bits 23..0 the bytes from one line to the next, a multiple of the pixel's size |
 | `0x28` | FORM | bits 1..0 the pixels, as in the blitter: 1 RGB565, 2 ARGB8888 (alpha 255); 5..4 SHRINK: 0 .. 3 for 1/1, 1/2, 1/4, 1/8 |
-| `0x2C` | GO | write: bit 0 GO, bit 1 SKIP. Without HEAD: exception 7 |
+| `0x2C` | GO | write: bit 0 GO, bit 1 SKIP. Without HEAD: exception 7. GO takes BASE, STRIDE and FORM along; the next picture's may be written at once |
+
+BUSY is also 1 as long as the last pixels are not with the DDR3's controller, after CLEAR, too: up to 16 lines of 32 bytes may still be written then.
+The memory is free when BUSY is 0.
 
 | address | |
 |---|---|
@@ -88,19 +91,20 @@ At 50 MHz. Parts of the way work at the same time, each on another MCU, so the s
 | smaller, colour (built) | a pixel a tick | 43 at 4:2:0 (256 for an MCU of 6 blocks) |
 
 - So the transform is the slowest, and a block takes some 130 ticks: a photo of 12 million pixels in 4:2:0 has 281,000 of them, **0.7 to 1 s**. A full screen of 1920 x 1080 takes 0.13 s;
-  640 x 480 as Motion JPEG some 50 pictures a second. To be measured.
+  640 x 480 as Motion JPEG some 50 pictures a second. In the simulation, with a DDR3 that is never busy, a photo of 640 x 440 in 4:2:0 takes
+  860,000 ticks: 17 ms, 128 ticks a block.
 - MPEG-2 with 720 x 576 at 25 pictures a second has 243,000 blocks a second at most: 206 ticks each. The same transform is fast enough.
 - The way to the DDR3: at most 200 MB/s (a pixel of 4 bytes a tick), usually far less. It comes after the video unit and the processor.
 
-Expected for all: 4 to 8 block RAMs of the 54 that are free, 5 % of the logic. The three parts:
+The size:
 
-| Gowin's synthesis, not placed | `jpegstream.v` | `transform.v` | `pixels.v` |
-|---|---|---|---|
-| logic cells, with the small memories | 2,612 | 1,005 | 662 |
-| registers | 518 | 303 | 147 |
-| block RAMs | 2 | 0 | 1 |
-| multipliers | 2 of 27 x 18 | 8 of 27 x 18 | 4 of 12 x 12, 2 of 27 x 18 |
-| clock, estimated (50 MHz are needed) | 70 MHz | 158 MHz | 107 MHz |
+| Gowin's synthesis, not placed | `jpegstream.v` | `transform.v` | `pixels.v` | all, with `jpeg.v` |
+|---|---|---|---|---|
+| logic cells, with the small memories | 2,612 | 1,005 | 662 | 5,765 (4 % of the chip) |
+| registers | 518 | 303 | 147 | 2,398 |
+| block RAMs | 2 | 0 | 1 | 5 |
+| multipliers | 2 of 27 x 18 | 8 of 27 x 18 | 4 of 12 x 12, 2 of 27 x 18 | 15 of 27 x 18, 4 of 12 x 12 |
+| clock, estimated (50 MHz are needed) | 70 MHz | 158 MHz | 107 MHz | 66 MHz |
 
 ## How it is built
 
@@ -125,6 +129,11 @@ Expected for all: 4 to 8 block RAMs of the 54 that are free, 5 % of the logic. T
 - **A damaged MCU** ends with a block that is marked: its samples are overwritten by the next MCU's, and no pixel of it comes out.
 - The MCU's place in the picture goes along, for the part that writes into the DDR3.
 
+**The writer** (`jpegwrite.v`): from the pixel's place come its address and whether it is inside the picture. Pixels of the same line of 32 bytes
+go into one order; it is given when a pixel of another line comes, or the MCU ends.
+
+**The way to the DDR3** is the blitter's, `../display/blitport.v`, with orders that only write: 16 of them wait for the controller's clock.
+
 ## The numbers
 
 The model and the hardware must work the same way, bit for bit:
@@ -145,6 +154,9 @@ The model and the hardware must work the same way, bit for bit:
 | file | |
 |---|---|
 | `jpegmodel.c` | the whole decoder in whole numbers |
+| `jpeg.v` | the device: registers, input, interrupt |
+| `jpegwrite.v` | the pixels' way into the DDR3 |
+| `jpeg_tb.v` | `make -j9 device`: the whole device against the model |
 | `jpegstream.v` | headers, tables, Huffman codes, damaged data |
 | `jpegstream_tb.v` | `make -j8 stream`: it against the model |
 | `transform.v` | the 8 x 8 transform |
@@ -179,10 +191,19 @@ The model and the hardware must work the same way, bit for bit:
 - 25 mistakes put in on purpose: 23 are found. The other two give no wrong pixel: a `ready` that comes too late now and then,
   and the blue factor off by 1 of 116,130, which is rounded away for every colour.
 
+**The whole device,** as a program sees it (simulation, Icarus Verilog): the bytes go in when the interrupt asks for them, with stores of all sizes;
+the memory must then hold the model's pixels, and everything around them must be as before.
+- 33 files with some 800 pictures: both formats, the four sizes, any place in the lines, damaged pictures, refused headers, skipped pictures;
+  the DDR3 is fast or slow. `make` runs 12 files. Each is first ended in the middle, with CLEAR or ON = 0, and begins again;
+  in some the DDR3 stands still just then, and BUSY must stay 1.
+- Also: a full input, bytes and GO at the wrong time, registers written while a picture is drawn.
+- Two photos as a whole: 200 x 150, and 640 x 440 at half the size.
+- 38 mistakes were put into copies of the parts, one at a time: 30 are found, the other 8 change nothing that can be seen.
+
 ## The steps
 
 1. Done: this design and the model. 2. Done: the transform and the pixels in Verilog, with their simulation. 3. Done: the stream's part (header, tables, Huffman).
-4. The device: registers, input, the way to the DDR3 (`../ddr3/ddr3.md` has three ports; the decoder needs a fourth, or shares the blitter's), interrupt.
+4. Done: the device: registers, input, the way to the DDR3, interrupt.
    Each with its simulation against the model.
-5. Into the computer. 6. FORTH: a word that shows a picture from the card.
+5. Into the computer. `../ddr3/ddr3.md` has three ports; the decoder needs a fourth, or shares the blitter's. 6. FORTH: a word that shows a picture from the card.
 7. MPEG-1/2 video.
