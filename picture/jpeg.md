@@ -1,6 +1,7 @@
 # flo64: the picture decoder (JPEG)
 
-**Designed, and its model is written and tested (2026-12-31). No hardware yet.** Registers, address and interrupt below are the plan.
+**Being built (2026-12-31).** The model is written, and the transform and the pixels work in the simulation. The stream's part and the device itself
+are still to come: registers, address and interrupt below are the plan.
 A device that decodes JPEG pictures by itself: a program writes the file's bytes into it, and the finished pixels stand in the DDR3, ready for the screen
 or the blitter. Its parts are to serve MPEG-1/2 video later.
 
@@ -76,22 +77,44 @@ or is taken out of the cache first (`../cache`).
 - Without restart intervals the rest of the picture is left out.
 - Damage often gives other good codes. Then wrong colours are drawn up to the next restart marker, and nothing is noticed: JPEG has no check sum.
 
-## The work (planned)
+## The work
 
 At 50 MHz. Parts of the way work at the same time, each on another MCU, so the slowest one counts.
 
 | step | how | ticks for a block of 64 |
 |---|---|---|
-| Huffman, times the table | 1 or 2 ticks for a value that is not 0 | 5 to 130, in photos some 20 |
-| transform | the plain formula: 8 products a tick, first the columns, then the rows | 128 |
-| smaller, colour | a pixel a tick | 43 at 4:2:0 (256 for an MCU of 6 blocks) |
+| Huffman, times the table (planned) | 1 or 2 ticks for a value that is not 0 | 5 to 130, in photos some 20 |
+| transform (built) | the plain formula: 8 products a tick, first the columns, then the rows | 128 |
+| smaller, colour (built) | a pixel a tick | 43 at 4:2:0 (256 for an MCU of 6 blocks) |
 
 - So a block takes some 130 ticks: a photo of 12 million pixels in 4:2:0 has 281,000 of them, **0.7 to 1 s**. A full screen of 1920 x 1080 takes 0.13 s;
   640 x 480 as Motion JPEG some 50 pictures a second. To be measured.
 - MPEG-2 with 720 x 576 at 25 pictures a second has 243,000 blocks a second at most: 206 ticks each. The same transform is fast enough.
 - The way to the DDR3: at most 200 MB/s (a pixel of 4 bytes a tick), usually far less. It comes after the video unit and the processor.
 
-Expected: 4 to 8 block RAMs of the 54 that are free, some 10 multipliers, 5 % of the logic.
+Expected for all: 4 to 8 block RAMs of the 54 that are free, 5 % of the logic. The two parts that are built:
+
+| Gowin's synthesis, not placed | `transform.v` | `pixels.v` |
+|---|---|---|
+| logic cells, with the small memories | 1,005 | 662 |
+| registers | 303 | 147 |
+| block RAMs | 0 | 1 |
+| multipliers | 8 of 27 x 18 | 4 of 12 x 12, 2 of 27 x 18 |
+| clock, estimated (50 MHz are needed) | 158 MHz | 107 MHz |
+
+## How it is built
+
+**The transform** (`transform.v`) knows nothing of JPEG: MPEG-1/2 can use it as it is.
+- It takes a block's values in any order; those that are not written are 0. So the stream's part writes only what the file holds.
+- It has two places for blocks: while one is worked on, the next one comes in.
+- The rows' first results are needed when the columns' last ones have just been written, so a block takes 128 ticks, not one more.
+- The samples come out one a tick, from left to right and from the top down, -256 .. 255, with a tag that went in with the block.
+  They do not wait: the rows begin only when there is room for all 64.
+
+**The pixels** (`pixels.v`): 128 is added; the mean of 1 to 64 samples goes into the MCU's memory; from there come the pixels, line by line.
+- The memory holds two MCUs: while one is drawn, the next one comes in. The pixels wait if the DDR3 is slow, and then the transform does, too.
+- **A damaged MCU** ends with a block that is marked: its samples are overwritten by the next MCU's, and no pixel of it comes out.
+- The MCU's place in the picture goes along, for the part that writes into the DDR3.
 
 ## The numbers
 
@@ -113,11 +136,14 @@ The model and the hardware must work the same way, bit for bit:
 | file | |
 |---|---|
 | `jpegmodel.c` | the whole decoder in whole numbers |
-| `jpegtest.py` | `make -j8 test`: the model against libjpeg (Python with Pillow) |
+| `transform.v` | the 8 x 8 transform |
+| `pixels.v` | smaller, the MCU's memory, the colours |
+| `pixels_tb.v` | `make -j9 pixels`: both against the model |
+| `jpegtest.py` | `make -j9 test`: the model against libjpeg (Python with Pillow) |
 | `jpegrandom.py` | random pictures that use everything the format has |
 | `jpegsafe.py`, `jpegsafe.sh` | `make safe`: damaged files through the model with the compiler's checks, in WSL |
 
-**Tested,** the model only:
+**The model is tested:**
 - 1,200 pictures made by libjpeg (all its samplings, grey, RGB, qualities 5 to 100, restart intervals) and 1,200 of random values and tables, in all four samplings: at most 3 of 255 steps
   away from what libjpeg decodes. It rounds differently. For this comparison the model makes the chroma smooth as libjpeg does (`fancy`).
 - Eight photos up to 2560 x 1686: at most 3 steps.
@@ -128,9 +154,15 @@ The model and the hardware must work the same way, bit for bit:
   only makes the comparison's smooth colours; and the two limits of -2048 .. 2047, as libjpeg does not hold such values the same way.
   So those limits are not compared with anything; they matter only for pictures no camera makes.
 
+**The transform and the pixels** give the model's samples and pixels, bit for bit (simulation, Icarus Verilog):
+- 5,300 random MCUs with 17,000 blocks in nine runs: all samplings, grey, RGB, the four sizes, damaged MCUs, the largest values and sums, sums at exactly a half;
+  values in any order; pauses on both sides; a reset in the middle, after which nothing is left. Without pauses 131 ticks a block, with the waiting at each change of the picture's kind.
+- 25 mistakes put in on purpose: 23 are found. The other two give no wrong pixel: a `ready` that comes too late now and then,
+  and the blue factor off by 1 of 116,130, which is rounded away for every colour.
+
 ## The steps
 
-1. Done: this design and the model. 2. The transform and the colours in Verilog. 3. The stream's part: header, tables, Huffman.
+1. Done: this design and the model. 2. Done: the transform and the pixels in Verilog, with their simulation. 3. The stream's part: header, tables, Huffman.
 4. The device: registers, input, the way to the DDR3 (`../ddr3/ddr3.md` has three ports; the decoder needs a fourth, or shares the blitter's), interrupt.
    Each with its simulation against the model.
 5. Into the computer. 6. FORTH: a word that shows a picture from the card.

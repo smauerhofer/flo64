@@ -78,7 +78,7 @@ these speeds; the computer will take its clocks from a PLL fed by V22.
 | `keyboard/keyboard.md` | the keyboard and the mouse through a CH9350 module: `keyboard.v`; `make -j5 test` |
 | `audio/audio.md` | the sound, for the speaker and HDMI: `sound.v`, `speaker.v`; `make -j9 test` |
 | `audio/mp3.md` | the MP3 decoder: `mp3.v` with `mp3stream.v` and `mp3filter.v`, and its model `mp3model.c`; `make -j8 mp3` |
-| `picture/jpeg.md` | the picture decoder (JPEG): the design, and its model `jpegmodel.c`; no hardware yet; `make -j8 test` |
+| `picture/jpeg.md` | the picture decoder (JPEG), being built: the design, its model `jpegmodel.c`, `transform.v` and `pixels.v`; `make -j9 test` |
 | `net/net.md` | Ethernet with a LAN8720 module: `eth.v`, `rmii_rx.v`, `rmii_tx.v`; wiring; `make -j8 test` |
 | `timer/timer.md` | the timers and the 64-bit count of the clock: `timer.v`; `make -j4 test` |
 | `uart/uart.md` | the nine serial ports: registers, FIFOs, interrupt, pins; `uart.v`, `uarts.v`, `make -j2 test` |

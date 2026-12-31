@@ -1,6 +1,7 @@
 // jpegmodel.c: the JPEG decoder in whole numbers (jpeg.md). The hardware must give the same pixels, bit for bit.
 //   jpegmodel in.jpg out.raw [shrink=0..3] [fmt=1|2]    a line for each picture; its pixels, one picture after the other
 //   jpegmodel in.jpg out.raw fancy                      only to compare with libjpeg: the colours made smooth as it does
+//   jpegmodel mcus out.txt SEED COUNT                   random blocks, their samples and pixels, for pixels_tb.v
 //   jpegmodel ieee                                      the transform against IEEE 1180's limits (jpeg.md, "The numbers")
 #include <stdio.h>
 #include <stdlib.h>
@@ -181,6 +182,7 @@ static int factor(int u, int x) {               // of value u for sample x
     if (k > 16) k = 32 - k;
     return k > 8 ? -C[16 - k] : k == 8 ? 0 : C[k];
 }
+static int halves;                              // sums of the rows that lie exactly at a half: one in 2 million
 static void transform(const int *v, int *out) { // -256 .. 255
     int t[64], x, y, u;
     for (u = 0; u < 8; u++) for (y = 0; y < 8; y++) {           // the columns: 4 binary places stay
@@ -191,6 +193,7 @@ static void transform(const int *v, int *out) { // -256 .. 255
     for (y = 0; y < 8; y++) for (x = 0; x < 8; x++) {           // the rows
         long long a = 0;
         for (u = 0; u < 8; u++) a += (long long)t[8 * y + u] * factor(u, x);
+        halves += (a & 0x1FFFFF) == 1 << 20;
         out[8 * y + x] = hold((int)((a + (1 << 20)) >> 21), -256, 255);
     }
 }
@@ -213,6 +216,24 @@ static void colour(int y, int cb, int cr, u8 *p) {              // blue, green, 
     p[0] = hold(b, 0, 255); p[1] = hold(g, 0, 255); p[2] = hold(r, 0, 255);
 }
 
+// the samples of block bx, by of part c, made smaller, to their places in the MCU
+static void reduce(int c, int bx, int by, int shrink, const int *s, u8 small[3][16][16]) {
+    int rx = shrink - (c ? hs : 0), ry = shrink - (c ? vs : 0), x, y, i, j;     // samples that go into one: 2 ^ rx, 2 ^ ry
+    if (rx < 0) rx = 0;
+    if (ry < 0) ry = 0;
+    for (y = 0; y < 8 >> ry; y++) for (x = 0; x < 8 >> rx; x++) {
+        int a = 1 << (rx + ry) >> 1;
+        for (j = 0; j < 1 << ry; j++) for (i = 0; i < 1 << rx; i++) a += s[8 * ((y << ry) + j) + (x << rx) + i];
+        small[c][(by * 8 >> ry) + y][(bx * 8 >> rx) + x] = a >> (rx + ry);
+    }
+}
+// pixel x, y of an MCU
+static void pixel(int x, int y, int shrink, u8 small[3][16][16], u8 *p) {
+    int ch = hs > shrink ? hs - shrink : 0, cv = vs > shrink ? vs - shrink : 0;
+    if (parts == 1) colour(small[0][y][x], 0, 0, p);
+    else colour(small[0][y][x], small[1][y >> cv][x >> ch], small[2][y >> cv][x >> ch], p);
+}
+
 static void picture(int shrink, int fmt, int fancy) {
     int mw = 8 << hs, mh = 8 << vs, across = (width + mw - 1) / mw, down = (height + mh - 1) / mh;
     int ow = (width + (1 << shrink) - 1) >> shrink, oh = (height + (1 << shrink) - 1) >> shrink, bytes = fmt == 1 ? 2 : 4;
@@ -224,29 +245,21 @@ static void picture(int shrink, int fmt, int fancy) {
         u8 small[3][16][16]; int good = 1, skip = 0;
         for (c = 0; c < parts && good; c++) {
             int h = c ? 0 : hs, v = c ? 0 : vs;                 // how many blocks
-            int rx = shrink - (hs - h), ry = shrink - (vs - v); // samples of this part that go into one: 2 ^ rx, 2 ^ ry
-            if (rx < 0) rx = 0;
-            if (ry < 0) ry = 0;
             for (by = 0; by <= v && good; by++) for (bx = 0; bx <= h && good; bx++) {
                 int val[64], s[64];
                 if (!block(c, val)) { good = 0; break; }
                 transform(val, s);
                 for (i = 0; i < 64; i++) s[i] = hold(s[i] + 128, 0, 255);
                 if (fancy) for (i = 0; i < 64; i++) plane[c][((size_t)my * 8 * (v + 1) + 8 * by + i / 8) * pw[c] + mx * 8 * (h + 1) + 8 * bx + i % 8] = s[i];
-                for (y = 0; y < 8 >> ry; y++) for (x = 0; x < 8 >> rx; x++) {
-                    int a = 1 << (rx + ry) >> 1, j;
-                    for (j = 0; j < 1 << ry; j++) for (i = 0; i < 1 << rx; i++) a += s[8 * ((y << ry) + j) + (x << rx) + i];
-                    small[c][(by * 8 >> ry) + y][(bx * 8 >> rx) + x] = a >> (rx + ry);
-                }
+                reduce(c, bx, by, shrink, s, small);
             }
         }
         if (good) {                                             // its pixels
-            int ch = hs > shrink ? hs - shrink : 0, cv = vs > shrink ? vs - shrink : 0;
             drawn++;
             for (y = 0; y < mh >> shrink; y++) for (x = 0; x < mw >> shrink; x++) {
                 int X = mx * (mw >> shrink) + x, Y = my * (mh >> shrink) + y; u8 p[4], *o;
                 if (X >= ow || Y >= oh) continue;
-                colour(small[0][y][x], small[1][y >> cv][x >> ch], small[2][y >> cv][x >> ch], p); p[3] = 255;
+                pixel(x, y, shrink, small, p); p[3] = 255;
                 o = out + ((size_t)Y * ow + X) * bytes;
                 if (fmt == 2) memcpy(o, p, 4);
                 else { o[0] = p[0] >> 3 | (p[1] >> 2 & 7) << 5; o[1] = p[1] >> 5 | (p[2] & 0xF8); }
@@ -350,10 +363,52 @@ static int ieee(void) {
     return wrong != 0;
 }
 
+// ================================================================ random MCUs for the simulation (pixels_tb.v), all in hexadecimal
+// an MCU: hs vs three-colours rgb shrink bad place blocks; of each block 64 values and 64 samples; the number of pixels, and these
+static int dice(int n) { static unsigned long long r = 0; if (n < 0) { r = -n * 0x9E3779B97F4A7C15ull; return 0; } r ^= r << 13; r ^= r >> 7; r ^= r << 17; return (r >> 20) % n; }
+static void some_values(int *v) {
+    int i, kind = dice(10), n = dice(3) ? dice(12) : 64, big = 2 << dice(10);
+    memset(v, 0, 64 * sizeof *v);
+    if (kind == 0) return;
+    if (kind == 1) { for (i = 0; i < 64; i++) v[i] = dice(2) ? 2047 : -2048; return; }
+    if (kind == 2) { int x = dice(8), y = dice(8), f = dice(2); for (i = 0; i < 64; i++) v[i] = ((factor(i / 8, y) < 0) ^ (factor(i % 8, x) < 0) ^ f) ? 2047 : -2048; return; }   // the largest sums
+    v[0] = dice(2400) - 1200;
+    if (kind == 3) return;
+    while (n--) v[dice(dice(2) ? 64 : 10)] = dice(2 * big + 1) - big;
+    for (i = 0; i < 64; i++) v[i] = hold(v[i], -2048, 2047);
+}
+static int mcus(FILE *f, int seed_, int count) {
+    int n, i, c, b, shrink = 0, x, y;
+    dice(-seed_);
+    for (n = 0; n < count; n++) {
+        u8 small[3][16][16], p[4]; int blocks, cut, v[64], s[64];
+        if (n % 6 == 0) { parts = dice(4) ? 3 : 1; hs = parts == 3 && dice(2); vs = parts == 3 && dice(2); rgb = parts == 3 && !dice(4); shrink = dice(4); }
+        blocks = parts == 1 ? 1 : (1 << hs << vs) + 2; cut = dice(5) ? 0 : 1 + dice(blocks);
+        fprintf(f, "%x %x %x %x %x %x %x %x\n", hs, vs, parts == 3, rgb, shrink, cut != 0, dice(1 << 30), cut ? cut : blocks);
+        for (b = 0; b < (cut ? cut : blocks); b++) {
+            int luma = parts == 1 ? 1 : 1 << hs << vs;
+            c = b < luma ? 0 : b - luma + 1;
+            halves = 0;
+            do { some_values(v); transform(v, s); } while (n % 100 == 50 && b == 0 && !halves);
+            for (i = 0; i < 64; i++) fprintf(f, "%x ", v[i] & 0xFFF);
+            for (i = 0; i < 64; i++) fprintf(f, "%x ", s[i] & 0x1FF);
+            fprintf(f, "\n");
+            for (i = 0; i < 64; i++) s[i] = hold(s[i] + 128, 0, 255);
+            reduce(c, c ? 0 : b & hs, c ? 0 : b >> hs, shrink, s, small);
+        }
+        x = 8 << hs >> shrink; y = 8 << vs >> shrink;
+        fprintf(f, "%x\n", cut ? 0 : x * y);
+        for (i = 0; !cut && i < x * y; i++) { pixel(i % x, i / x, shrink, small, p); fprintf(f, "%02x%02x%02x ", p[2], p[1], p[0]); }
+        fprintf(f, "\n");
+    }
+    return fclose(f) != 0;
+}
+
 int main(int argc, char **argv) {
     int shrink = 0, fmt = 2, fancy = 0, i, e; FILE *f;
     static const char *names[] = { "ok", "kind", "broken", "data" };
     if (argc == 2 && !strcmp(argv[1], "ieee")) return ieee();
+    if (argc == 5 && !strcmp(argv[1], "mcus")) return !(f = fopen(argv[2], "w")) || mcus(f, atoi(argv[3]), atoi(argv[4]));
     if (argc < 3) return 2;
     for (i = 3; i < argc; i++)
         if (!strncmp(argv[i], "shrink=", 7)) shrink = atoi(argv[i] + 7) & 3; else if (!strncmp(argv[i], "fmt=", 4)) fmt = atoi(argv[i] + 4); else if (!strcmp(argv[i], "fancy")) fancy = 1;
