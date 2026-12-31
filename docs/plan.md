@@ -363,7 +363,8 @@ The details (operations, the queue, registers): `../display/blitter.md`.
    | 23, 24 | timers 2, 3: slow ones, for example for switching tasks |
    | 25 | the board's buttons |
    | 26 | the MP3 decoder (`../audio/mp3.md`) |
-   | 27 .. 31 | reserved |
+   | 27 | the picture decoder (`../picture/jpeg.md`; planned) |
+   | 28 .. 31 | reserved |
    | 32 .. 49 | XINT0 .. XINT17 (32 .. 38 the PMODs, 39 .. 49 the expansion header) |
    | 50 .. 61 | reserved |
    | 62, 63 | software interrupts |
@@ -575,3 +576,4 @@ The details (operations, the queue, registers): `../display/blitter.md`.
 | 2026-12-31 | The MP3 device is built (`audio/mp3.v`), not yet in the computer: registers, 1,024 samples, interrupt 26. ON = 0, CLEAR and a change of FILTER empty everything. A store into the stream takes all its bytes or none (exception 7); so does a GO or a value while the filters work. |
 | 2026-12-31 | The MP3 decoder is in the computer: page `7004_0000`, interrupt 26, and the third source of `audio/sound.v`. All sources share RATE. The sum of queue, bank and decoder is held at 17 bits before the line between two samples, so the multiplier stays 18 x 18. The test program plays 4 frames and compares the samples' sum with the model's. Synthesis only so far: some 326 of 340 block RAMs, a new area is to be looked for when the board is there |
 | 2026-12-31 | The boot RAM has 16 KB (was 64) and the font RAM 8 fonts (was 16), to leave block RAMs free for a picture decoder (JPEG, perhaps MPEG-1/2; not decided): 40 fewer, about 286 of 340. The boot RAM gives half a line a tick, as 16 KB with whole lines would take 16 block RAMs, not 8; its copies up to `0000_FFFF` are not to be used, the DDR3 still begins at `0001_0000`. Fonts 8 .. 15 are fonts 0 .. 7 with each row twice, made by the hardware, so nothing is lost on the screen |
+| 2026-12-31 | A picture decoder as a device (`picture/jpeg.md`, designed, not built): baseline JPEG first, MPEG-1/2 video later with the same parts. Page `7005_0000`, interrupt 27 with four reasons. The program brings the bytes and says where the picture goes once its header is read; the device writes RGB565 or ARGB8888 into the DDR3, on request 2, 4 or 8 times smaller. Progressive JPEG is refused. The model in whole numbers (`picture/jpegmodel.c`) is what the hardware must match bit for bit |
