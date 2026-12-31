@@ -2,6 +2,7 @@
 //   jpegmodel in.jpg out.raw [shrink=0..3] [fmt=1|2]    a line for each picture; its pixels, one picture after the other
 //   jpegmodel in.jpg out.raw fancy                      only to compare with libjpeg: the colours made smooth as it does
 //   jpegmodel mcus out.txt SEED COUNT                   random blocks, their samples and pixels, for pixels_tb.v
+//   jpegmodel trace in.jpg out.txt SKIP                 what the stream's part gives, for jpegstream_tb.v; every SKIPth picture is left out (0: none)
 //   jpegmodel ieee                                      the transform against IEEE 1180's limits (jpeg.md, "The numbers")
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,7 +21,8 @@ static const u8 zigzag[64] = {
 // ================================================================ the file and its bits
 static u8  *file;
 static long size, at;
-static int  byte_(void) { return at < size ? file[at++] : -1; }
+static int  eof;                                // somebody wanted a byte behind the end
+static int  byte_(void) { if (at < size) return file[at++]; eof = 1; return -1; }
 
 static unsigned long long bits; static int have_bits, marker, over;    // marker: the one that has stopped the bits, -1 the file's end, 0 none
 static void bits_begin(void) { bits = 0; have_bits = 0; marker = 0; over = 0; }
@@ -58,6 +60,7 @@ static int tables(int m, int n) {               // DQT, DHT: n bytes
         if (m == 0xDB) {
             if ((t & 15) > 3 || t >> 4 > 1 || n < 64 << (t >> 4)) return BROKEN;
             for (i = 0; i < 64; i++) quant[t & 3][i] = t >> 4 ? word() : byte_();
+            if (eof) return BROKEN;
             n -= 64 << (t >> 4); quant_have |= 1 << (t & 3);
         } else {
             Huff *h; int sum = 0, code = 0;
@@ -65,7 +68,8 @@ static int tables(int m, int n) {               // DQT, DHT: n bytes
             h = &huff[t >> 4][t & 1]; h->have = 0;
             if (n < 16) return BROKEN;
             for (i = 1; i <= 16; i++) {
-                h->count[i] = byte_(); h->first[i] = sum; h->code[i] = code;
+                h->count[i] = byte_(); if (eof) return BROKEN;
+                h->first[i] = sum; h->code[i] = code;
                 sum += h->count[i]; code += h->count[i];
                 if (code > 1 << i) return BROKEN;
                 code <<= 1;
@@ -73,6 +77,7 @@ static int tables(int m, int n) {               // DQT, DHT: n bytes
             n -= 16;
             if (sum > (t >> 4 ? 256 : 16) || n < sum) return BROKEN;
             for (j = 0; j < sum; j++) h->symbol[j] = byte_();
+            if (eof) return BROKEN;
             n -= sum; h->have = 1;
         }
     }
@@ -84,12 +89,13 @@ static int frame(int m, int n) {                // SOF
     if (m != 0xC0 && m != 0xC1) return KIND;
     if (n < 6) return BROKEN;
     p = byte_(); height = word(); width = word(); parts = byte_();
+    if (eof) return BROKEN;
     if (p != 8 || !height || (parts != 1 && parts != 3)) return KIND;
     if (!width || n != 6 + 3 * parts) return BROKEN;
     hs = vs = 0;
     for (i = 0; i < parts; i++) {
         part[i].id = byte_(); s = byte_(); part[i].q = byte_();
-        if (part[i].q > 3) return BROKEN;
+        if (eof || part[i].q > 3) return BROKEN;
         if (parts == 1) continue;               // alone: a block is a block
         if (i == 0) { if ((s & 0xCC) || !(s & 15) || !(s >> 4) || (s & 15) == 3 || s >> 4 == 3) return KIND; hs = s >> 5; vs = s >> 1 & 1; }
         else if (s != 0x11) return KIND;
@@ -100,16 +106,18 @@ static int frame(int m, int n) {                // SOF
 static int scan(int n) {                        // SOS
     int i;
     if (!parts || n < 1) return BROKEN;
-    if (byte_() != parts) return KIND;          // a picture in several scans
+    i = byte_(); if (eof) return BROKEN;
+    if (i != parts) return KIND;          // a picture in several scans
     if (n != 4 + 2 * parts) return BROKEN;
     for (i = 0; i < parts; i++) {
         int id = byte_(), t = byte_();
+        if (eof) return BROKEN;
         if (id != part[i].id) return KIND;
         if (t & 0xEE) return BROKEN;
         part[i].dc = t >> 4; part[i].ac = t & 1;
         if (!huff[0][t >> 4].have || !huff[1][t & 1].have || !(quant_have >> part[i].q & 1)) return BROKEN;
     }
-    at += 3;
+    at += 3; if (at > size) { at = size; return BROKEN; }
     rgb = parts == 3 && (adobe == 0 || (adobe < 0 && part[0].id == 'R' && part[1].id == 'G' && part[2].id == 'B'));
     return OK;
 }
@@ -130,7 +138,7 @@ found:
         if (m < 0 || m == 0 || m == 0xD9) return BROKEN;
         if (m == 1 || (m >= 0xD0 && m <= 0xD8)) continue;       // without a length
         n = word() - 2; if (n < 0) return BROKEN;
-        next = at + n; if (next > size) return BROKEN;
+        next = at + n;
         e = OK;
         if (m == 0xDB || m == 0xC4) e = tables(m, n);
         else if (m >= 0xC0 && m <= 0xCF && m != 0xC8 && m != 0xCC) e = frame(m, n);
@@ -140,6 +148,7 @@ found:
             for (i = 0; i < 12; i++) { int b = byte_(); if (i < 5) same &= b == name[i]; if (i == 11 && same) adobe = b; }
         } else if (m == 0xDA) return scan(n);
         if (e) return e;
+        if (next > size) { at = size; return BROKEN; }          // the file ends in a segment
         at = next;
     }
 }
@@ -203,6 +212,7 @@ static u8  *plane[3];                           // only for fancy
 static int  pw[3];
 static u8  *out;
 static int  bad, drawn, error;
+static FILE *trace;                             // then no pixels are made
 
 static void colour(int y, int cb, int cr, u8 *p) {              // blue, green, red
     int r = y, g = y, b = y;
@@ -238,7 +248,7 @@ static void picture(int shrink, int fmt, int fancy) {
     int mw = 8 << hs, mh = 8 << vs, across = (width + mw - 1) / mw, down = (height + mh - 1) / mh;
     int ow = (width + (1 << shrink) - 1) >> shrink, oh = (height + (1 << shrink) - 1) >> shrink, bytes = fmt == 1 ? 2 : 4;
     int mx = 0, my = 0, left = restart_, expect = 0, i, c, x, y, bx, by;
-    out = calloc((size_t)ow * oh + 1, bytes); bad = drawn = error = 0;
+    out = trace ? NULL : calloc((size_t)ow * oh + 1, bytes); bad = drawn = error = 0;
     if (fancy) for (c = 0; c < parts; c++) { pw[c] = across * (c ? 8 : mw); plane[c] = calloc((size_t)pw[c] * down, c ? 8 : mh); }
     bits_begin(); for (c = 0; c < 3; c++) part[c].pred = 0;
     while (my < down) {
@@ -247,7 +257,13 @@ static void picture(int shrink, int fmt, int fancy) {
             int h = c ? 0 : hs, v = c ? 0 : vs;                 // how many blocks
             for (by = 0; by <= v && good; by++) for (bx = 0; bx <= h && good; bx++) {
                 int val[64], s[64];
-                if (!block(c, val)) { good = 0; break; }
+                i = block(c, val);
+                if (trace) {
+                    fprintf(trace, "3 %x %x %x\n", !i << 5 | (!i || (c == parts - 1 && bx == h && by == v)) << 4 | by << 3 | bx << 2 | c, mx, my);
+                    for (x = 0; i && x < 64; x++) fprintf(trace, x < 63 ? "%x " : "%x\n", val[x] & 0xFFF);
+                }
+                if (!i) { good = 0; break; }
+                if (trace) continue;
                 transform(val, s);
                 for (i = 0; i < 64; i++) s[i] = hold(s[i] + 128, 0, 255);
                 if (fancy) for (i = 0; i < 64; i++) plane[c][((size_t)my * 8 * (v + 1) + 8 * by + i / 8) * pw[c] + mx * 8 * (h + 1) + 8 * bx + i % 8] = s[i];
@@ -256,6 +272,7 @@ static void picture(int shrink, int fmt, int fancy) {
         }
         if (good) {                                             // its pixels
             drawn++;
+            if (!trace)
             for (y = 0; y < mh >> shrink; y++) for (x = 0; x < mw >> shrink; x++) {
                 int X = mx * (mw >> shrink) + x, Y = my * (mh >> shrink) + y; u8 p[4], *o;
                 if (X >= ow || Y >= oh) continue;
@@ -404,16 +421,32 @@ static int mcus(FILE *f, int seed_, int count) {
     return fclose(f) != 0;
 }
 
+// 1 width height kind: a header; 2 error: a bad one; 3 tag column row, and 64 values if it is good: a block; 4 error, left out: a picture's end; 5: no picture any more
+static int traces(int every) {
+    int e, n = 0;
+    while ((e = header()) >= 0) {
+        if (e) { fprintf(trace, "2 %x\n", e); continue; }
+        fprintf(trace, "1 %x %x %x\n", width, height, restart_ << 16 | rgb << 3 | (parts == 3) << 2 | vs << 1 | hs);
+        if (every && ++n % every == 0) continue;
+        picture(0, 2, 0);
+        fprintf(trace, "4 %x %x\n", error, bad);
+    }
+    fprintf(trace, "5\n");
+    return fclose(trace) != 0;
+}
+
 int main(int argc, char **argv) {
-    int shrink = 0, fmt = 2, fancy = 0, i, e; FILE *f;
+    int shrink = 0, fmt = 2, fancy = 0, every = 0, i, e; FILE *f;
     static const char *names[] = { "ok", "kind", "broken", "data" };
     if (argc == 2 && !strcmp(argv[1], "ieee")) return ieee();
     if (argc == 5 && !strcmp(argv[1], "mcus")) return !(f = fopen(argv[2], "w")) || mcus(f, atoi(argv[3]), atoi(argv[4]));
+    if (argc == 5 && !strcmp(argv[1], "trace")) { trace = fopen(argv[3], "w"); every = atoi(argv[4]); argv++; argc = 3; if (!trace) return 2; }
     if (argc < 3) return 2;
     for (i = 3; i < argc; i++)
         if (!strncmp(argv[i], "shrink=", 7)) shrink = atoi(argv[i] + 7) & 3; else if (!strncmp(argv[i], "fmt=", 4)) fmt = atoi(argv[i] + 4); else if (!strcmp(argv[i], "fancy")) fancy = 1;
     if (!(f = fopen(argv[1], "rb"))) return 2;
     fseek(f, 0, SEEK_END); size = ftell(f); rewind(f); file = malloc(size + 1); if (fread(file, 1, size, f) != (size_t)size) return 2; fclose(f);
+    if (trace) return traces(every);
     if (!(f = fopen(argv[2], "wb"))) return 2;
     while ((e = header()) >= 0) {
         if (e) { printf("%s\n", names[e]); continue; }
